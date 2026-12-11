@@ -269,6 +269,12 @@ components:
             The minimum boot disk size is `30` GB. Defaults to `50` GB.
           format: int32
           type: integer
+        enableAutomaticFailover:
+          description: >-
+            Optional. Indicates if this boost config is eligible for automatic
+            failover when the service cannot provision the default VM type.
+            Defaults to `false`.
+          type: boolean
         enableNestedVirtualization:
           description: >-
             Optional. Whether to enable nested virtualization on boosted Cloud
@@ -354,9 +360,10 @@ components:
             publicly accessible.
           type: string
         runAsUser:
+          deprecated: true
           description: >-
-            Optional. If set, overrides the USER specified in the image with the
-            given uid.
+            Optional. Deprecated: Specify USER in your container image instead.
+            This still runs the container in privileged mode.
           format: int32
           type: integer
         workingDir:
@@ -497,6 +504,20 @@ components:
             quotas and limits of the underlying disk type.
           format: int32
           type: integer
+        provisionedIops:
+          description: >-
+            Optional. Indicates how many IOPS to provision for the disk. This
+            sets the number of I/O operations per second that the disk can
+            handle. Values must be between 3,000 and 100,000.
+          format: int64
+          type: string
+        provisionedThroughput:
+          description: >-
+            Optional. Indicates how much throughput to provision for the disk.
+            This sets the number of throughput MB per second that the disk can
+            handle. Values must be between 1 and 2,400.
+          format: int64
+          type: string
         reclaimPolicy:
           description: >-
             Optional. Whether the persistent disk should be deleted when the
@@ -1421,6 +1442,21 @@ components:
             do not actually apply it.
           type: boolean
       type: object
+    SuspendWorkstationRequest:
+      description: Request message for SuspendWorkstation.
+      id: SuspendWorkstationRequest
+      properties:
+        etag:
+          description: >-
+            Optional. If set, the request will be rejected if the latest version
+            of the workstation on the server does not have this ETag.
+          type: string
+        validateOnly:
+          description: >-
+            Optional. If set, validate the request and preview the result, but
+            do not actually apply it.
+          type: boolean
+      type: object
     TestIamPermissionsRequest:
       description: Request message for `TestIamPermissions` method.
       id: TestIamPermissionsRequest
@@ -1550,6 +1586,8 @@ components:
             - STATE_RUNNING
             - STATE_STOPPING
             - STATE_STOPPED
+            - STATE_SUSPENDING
+            - STATE_SUSPENDED
           enumDescriptions:
             - Do not use.
             - >-
@@ -1560,6 +1598,8 @@ components:
             - >-
               The workstation is stopped and will not be able to receive
               requests until it is started.
+            - The workstation is being suspended.
+            - The workstation is suspended.
           readOnly: true
           type: string
         uid:
@@ -1594,6 +1634,15 @@ components:
             $ref: '#/components/schemas/Status'
           readOnly: true
           type: array
+        consoleBaseUrl:
+          description: >-
+            Optional. Specifies a custom base URL for the Google Cloud Console.
+            This field is intended to be user-configurable to support data
+            residency for Cloud Workstations users. This will be used generally
+            for user journeys where users need to go to the Cloud Console from
+            Code OSS. When the Auth and Launch URLs are unset, this will be used
+            as the base URL for those endpoints if set.
+          type: string
         controlPlaneIp:
           description: >-
             Output only. The private IP address of the control plane for this
@@ -1835,12 +1884,27 @@ components:
         host:
           $ref: '#/components/schemas/Host'
           description: Optional. Runtime host for the workstation.
+        idleAction:
+          description: >-
+            Optional. The action to take when the workstation has been idle for
+            the duration specified in idle_timeout. Defaults to STOP.
+          enum:
+            - IDLE_ACTION_UNSPECIFIED
+            - STOP
+            - SUSPEND
+          enumDescriptions:
+            - Defaults to STOP.
+            - Stop the workstation after idle_timeout.
+            - Suspend the workstation after idle_timeout.
+          type: string
         idleTimeout:
           description: >-
-            Optional. Number of seconds to wait before automatically stopping a
-            workstation after it last received user traffic. A value of `"0s"`
-            indicates that Cloud Workstations VMs created with this
-            configuration should never time out due to idleness. Provide
+            Optional. Number of seconds to wait before automatically stopping or
+            suspending a workstation after it last received user traffic. See
+            idle_action to configure whether to stop or suspend idle
+            workstations. A value of `"0s"` indicates that Cloud Workstations
+            VMs created with this configuration should never time out due to
+            idleness. Provide
             [duration](https://developers.google.com/protocol-buffers/docs/reference/google.protobuf#duration)
             terminated by `s` for seconds—for example, `"7200s"` (2 hours). The
             default is `"1200s"` (20 minutes).
@@ -1908,16 +1972,18 @@ components:
             security updates can be applied upon restart. The idle_timeout and
             running_timeout fields are independent of each other. Note that the
             running_timeout field stops workstations after the specified time,
-            regardless of whether or not the workstations are idle. Provide
-            duration terminated by `s` for seconds—for example, `"54000s"` (15
-            hours). Defaults to `"43200s"` (12 hours). A value of `"0s"`
-            indicates that workstations using this configuration should never
-            time out. If encryption_key is set, it must be greater than `"0s"`
-            and less than `"86400s"` (24 hours). Warning: A value of `"0s"`
-            indicates that Cloud Workstations VMs created with this
-            configuration have no maximum running time. This is strongly
-            discouraged because you incur costs and will not pick up security
-            updates.
+            regardless of whether or not the workstations are idle. Note: This
+            timeout applies to workstations in the following states: -
+            STATE_RUNNING - STATE_SUSPENDED Suspending a workstation does not
+            reset this timeout. Provide duration terminated by `s` for
+            seconds—for example, `"54000s"` (15 hours). Defaults to `"43200s"`
+            (12 hours). A value of `"0s"` indicates that workstations using this
+            configuration should never time out. If encryption_key is set, it
+            must be greater than `"0s"` and less than `"86400s"` (24 hours).
+            Warning: A value of `"0s"` indicates that Cloud Workstations VMs
+            created with this configuration have no maximum running time. This
+            is strongly discouraged because you incur costs and will not pick up
+            security updates.
           format: google-duration
           type: string
         uid:
@@ -1975,13 +2041,17 @@ components:
       methods:
         get:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}/get'
+            $ref: '#/paths/~1locations~1{locationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1locations/get'
+            $ref: '#/paths/~1locations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.locations
@@ -2002,28 +2072,35 @@ components:
         cancel:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}:cancel/post
+              #/paths/~1locations~1{locationsId}~1operations~1{operationsId}:cancel/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}/delete
+              #/paths/~1locations~1{locationsId}~1operations~1{operationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1operations~1{operationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations/get
+            $ref: '#/paths/~1locations~1{locationsId}~1operations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -2044,29 +2121,36 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters/post
+            $ref: '#/paths/~1locations~1{locationsId}~1workstationClusters/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}/delete
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}/get
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters/get
+            $ref: '#/paths/~1locations~1{locationsId}~1workstationClusters/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.workstationClusters
@@ -2074,7 +2158,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}/patch
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2100,28 +2187,37 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs/post
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}/delete
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}/get
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs/get
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.workstationConfigs
@@ -2129,7 +2225,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}/patch
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2154,7 +2253,9 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}:getIamPolicy/get
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}:getIamPolicy/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -2162,14 +2263,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}:testIamPermissions/post
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2191,7 +2298,9 @@ components:
         list_usable:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs:listUsable/get
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs:listUsable/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.workstationConfigs
@@ -2212,35 +2321,47 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations/post
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}/delete
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         generate_access_token:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}:generateAccessToken/post
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}:generateAccessToken/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}/get
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations/get
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.workstations
@@ -2248,21 +2369,40 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}/patch
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         start:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}:start/post
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}:start/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         stop:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}:stop/post
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}:stop/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        suspend:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}:suspend/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2285,7 +2425,9 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}:getIamPolicy/get
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}:getIamPolicy/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -2293,14 +2435,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}:testIamPermissions/post
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations~1{workstationsId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2322,7 +2470,9 @@ components:
         list_usable:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations:listUsable/get
+              #/paths/~1locations~1{locationsId}~1workstationClusters~1{workstationClustersId}~1workstationConfigs~1{workstationConfigsId}~1workstations:listUsable/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.workstations
@@ -2349,11 +2499,11 @@ info:
     cloud. 
   title: Cloud Workstations API
   version: v1
-  x-discovery-doc-revision: '20260807'
-  x-generated-date: '2026-08-20'
+  x-discovery-doc-revision: '20261202'
+  x-generated-date: '2026-12-11'
 openapi: 3.1.0
 paths:
-  /v1/projects/{projectsId}/locations:
+  /locations:
     get:
       description: >-
         Lists information about the supported locations for this service. This
@@ -2370,11 +2520,6 @@ paths:
         version.
       operationId: workstations.projects.locations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: extraLocationTypes
           schema:
@@ -2416,16 +2561,11 @@ paths:
       - $ref: '#/components/parameters/quotaUser'
       - $ref: '#/components/parameters/uploadType'
       - $ref: '#/components/parameters/upload_protocol'
-  /v1/projects/{projectsId}/locations/{locationsId}:
+  /locations/{locationsId}:
     get:
       description: Gets information about a location.
       operationId: workstations.projects.locations.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2444,18 +2584,13 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/operations:
+  /locations/{locationsId}/operations:
     get:
       description: >-
         Lists operations that match the specified filter in the request. If the
         server doesn't support this method, it returns `UNIMPLEMENTED`.
       operationId: workstations.projects.locations.operations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2491,7 +2626,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/operations/{operationsId}:
+  /locations/{locationsId}/operations/{operationsId}:
     delete:
       description: >-
         Deletes a long-running operation. This method indicates that the client
@@ -2500,11 +2635,6 @@ paths:
         `google.rpc.Code.UNIMPLEMENTED`.
       operationId: workstations.projects.locations.operations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2535,11 +2665,6 @@ paths:
       operationId: workstations.projects.locations.operations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2562,7 +2687,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/operations/{operationsId}:cancel:
+  /locations/{locationsId}/operations/{operationsId}:cancel:
     parameters: *ref_1
     post:
       description: >-
@@ -2577,11 +2702,6 @@ paths:
         `1`, corresponding to `Code.CANCELLED`.
       operationId: workstations.projects.locations.operations.cancel
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2609,16 +2729,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters:
+  /locations/{locationsId}/workstationClusters:
     get:
       description: Returns all workstation clusters in the specified location.
       operationId: workstations.projects.locations.workstationClusters.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2655,11 +2770,6 @@ paths:
       operationId: workstations.projects.locations.workstationClusters.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2689,16 +2799,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}:
     delete:
       description: Deletes the specified workstation cluster.
       operationId: workstations.projects.locations.workstationClusters.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2738,11 +2843,6 @@ paths:
       operationId: workstations.projects.locations.workstationClusters.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2769,11 +2869,6 @@ paths:
       description: Updates an existing workstation cluster.
       operationId: workstations.projects.locations.workstationClusters.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2814,17 +2909,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs:
     get:
       description: Returns all workstation configurations in the specified cluster.
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2867,11 +2957,6 @@ paths:
         workstations.projects.locations.workstationClusters.workstationConfigs.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2906,17 +2991,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}:
     delete:
       description: Deletes the specified workstation configuration.
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2962,11 +3042,6 @@ paths:
         workstations.projects.locations.workstationClusters.workstationConfigs.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2999,11 +3074,6 @@ paths:
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3049,17 +3119,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations:
     get:
       description: Returns all Workstations using the specified workstation configuration.
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.workstations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3107,11 +3172,6 @@ paths:
         workstations.projects.locations.workstationClusters.workstationConfigs.workstations.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3151,17 +3211,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations/{workstationsId}:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations/{workstationsId}:
     delete:
       description: Deletes the specified workstation.
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.workstations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3208,11 +3263,6 @@ paths:
         workstations.projects.locations.workstationClusters.workstationConfigs.workstations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3250,11 +3300,6 @@ paths:
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.workstations.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3305,7 +3350,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations/{workstationsId}:generateAccessToken:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations/{workstationsId}:generateAccessToken:
     parameters: *ref_1
     post:
       description: >-
@@ -3315,11 +3360,6 @@ paths:
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.workstations.generateAccessToken
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3357,7 +3397,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations/{workstationsId}:getIamPolicy:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations/{workstationsId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. Returns an empty policy
@@ -3365,11 +3405,6 @@ paths:
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.workstations.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3408,7 +3443,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations/{workstationsId}:setIamPolicy:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations/{workstationsId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -3418,11 +3453,6 @@ paths:
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.workstations.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3460,18 +3490,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations/{workstationsId}:start:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations/{workstationsId}:start:
     parameters: *ref_1
     post:
       description: Starts running a workstation so that users can connect to it.
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.workstations.start
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3509,18 +3534,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations/{workstationsId}:stop:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations/{workstationsId}:stop:
     parameters: *ref_1
     post:
       description: Stops running a workstation, reducing costs.
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.workstations.stop
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3558,7 +3578,51 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations/{workstationsId}:testIamPermissions:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations/{workstationsId}:suspend:
+    parameters: *ref_1
+    post:
+      description: Suspends a workstation to reduce costs.
+      operationId: >-
+        workstations.projects.locations.workstationClusters.workstationConfigs.workstations.suspend
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: workstationClustersId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: workstationConfigsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: workstationsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuspendWorkstationRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations/{workstationsId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -3570,11 +3634,6 @@ paths:
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.workstations.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3612,7 +3671,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations:listUsable:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}/workstations:listUsable:
     get:
       description: >-
         Returns all workstations using the specified workstation configuration
@@ -3620,11 +3679,6 @@ paths:
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.workstations.listUsable
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3662,7 +3716,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}:getIamPolicy:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. Returns an empty policy
@@ -3670,11 +3724,6 @@ paths:
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3708,7 +3757,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}:setIamPolicy:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -3718,11 +3767,6 @@ paths:
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3755,7 +3799,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}:testIamPermissions:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs/{workstationConfigsId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -3767,11 +3811,6 @@ paths:
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3804,7 +3843,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs:listUsable:
+  /locations/{locationsId}/workstationClusters/{workstationClustersId}/workstationConfigs:listUsable:
     get:
       description: >-
         Returns all workstation configurations in the specified cluster on which
@@ -3812,11 +3851,6 @@ paths:
       operationId: >-
         workstations.projects.locations.workstationClusters.workstationConfigs.listUsable
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3850,4 +3884,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
 servers:
-  - url: https://workstations.googleapis.com
+  - url: https://workstations.googleapis.com/v1/projects/{projectsId}
+    variables:
+      projectsId:
+        description: >-
+          Google Cloud project id. Resolved from the GOOGLE_PROJECT environment
+          variable when it is set (x-stackQL-envVar); otherwise it must be
+          supplied on every query as WHERE projectsId = '<project>'. A WHERE
+          value always takes precedence over the environment.
+        x-stackQL-envVar: GOOGLE_PROJECT

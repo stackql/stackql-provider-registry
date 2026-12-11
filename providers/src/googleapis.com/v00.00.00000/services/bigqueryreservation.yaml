@@ -91,6 +91,12 @@ components:
             Optional. The resource which will use the reservation. E.g.
             `projects/myproject`, `folders/123`, or `organizations/456`.
           type: string
+        condition:
+          $ref: '#/components/schemas/Expr'
+          description: >-
+            Optional. Common Expression Language (CEL) condition that defines
+            the matching criteria for this assignment. The condition must
+            resolve to a boolean value. Supported variables will be added later.
         enableGeminiInBigquery:
           deprecated: true
           description: >-
@@ -159,21 +165,32 @@ components:
             characters or dashes and the max length is 64 characters.
           readOnly: true
           type: string
+        precedence:
+          description: >-
+            Optional. Specifies the priority precedence for this assignment.
+            Used to resolve ambiguity when multiple assignments match a single
+            job. Higher numerical values represent higher priority (e.g., 20 is
+            higher than 10). If unspecified, it defaults to 0. Multiple
+            assignments can share the same precedence, but it is recommended to
+            use unique precedence values for assignments within the same
+            assignee scope.
+          format: int64
+          type: string
         principal:
           description: >-
             Optional. Represents the principal for this assignment. If not
-            empty, jobs run by this principal will utilize the associated
-            reservation. Otherwise, jobs will fall back to using the reservation
-            assigned to the project, folder, or organization (in that order). If
+            empty, jobs run by this principal utilize the associated
+            reservation. Otherwise, jobs fall back to using the reservation
+            assigned to the project, folder, or organization, in that order. If
             no reservation is assigned at any of these levels, on-demand
-            capacity will be used. The supported formats are: *
+            capacity is used. The supported formats are: *
             `principal://goog/subject/USER_EMAIL_ADDRESS` for users, *
             `principal://iam.googleapis.com/projects/-/serviceAccounts/SA_EMAIL_ADDRESS`
             for service accounts, *
             `principal://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/POOL_ID/subject/SUBJECT_ID`
             for workload identity pool identities. * The special value
             `unknown_or_deleted_user` represents principals which cannot be read
-            from the user info service, for example deleted users.
+            from the user info service, for example, deleted users.
           type: string
         schedulingPolicy:
           $ref: '#/components/schemas/SchedulingPolicy'
@@ -684,6 +701,19 @@ components:
             expression.
           type: string
       type: object
+    FailoverEvent:
+      description: >-
+        Describes the most recent failover operation on a reservation, including
+        one that is still in progress.
+      id: FailoverEvent
+      properties:
+        softFailoverStatus:
+          $ref: '#/components/schemas/SoftFailoverStatus'
+          description: >-
+            Output only. Status of the most recent soft failover. Retained after
+            completion until the next failover operation overwrites it.
+          readOnly: true
+      type: object
     FailoverReservationRequest:
       description: The request for ReservationService.FailoverReservation.
       id: FailoverReservationRequest
@@ -979,6 +1009,12 @@ components:
             - Enterprise edition.
             - Enterprise Plus edition.
           type: string
+        failoverEvent:
+          $ref: '#/components/schemas/FailoverEvent'
+          description: >-
+            Output only. Information about the most recent failover operation on
+            this reservation.
+          readOnly: true
         ignoreIdleSlots:
           description: >-
             Optional. If false, any query or pipeline job using this reservation
@@ -1202,6 +1238,11 @@ components:
       description: A reservation group is a container for reservations.
       id: ReservationGroup
       properties:
+        creationTime:
+          description: Output only. Creation time of the reservation group.
+          format: google-datetime
+          readOnly: true
+          type: string
         name:
           description: >-
             Identifier. The resource name of the reservation group, e.g.,
@@ -1216,6 +1257,16 @@ components:
             Format: `projects/*/locations/*/reservationGroups/team1-prod` for
             non-root reservation groups, or `projects/*/locations/*` for root
             reservation groups.
+          type: string
+        updateTime:
+          description: >-
+            Output only. Last update time of the reservation group via a user
+            operation. This timestamp is updated only when an update operation
+            explicitly targets this reservation group directly. It is not
+            updated when parent or child groups are created, updated, or
+            deleted.
+          format: google-datetime
+          readOnly: true
           type: string
       type: object
     SchedulingPolicy:
@@ -1288,6 +1339,43 @@ components:
             provided, the following default mask is used: `paths: "bindings,
             etag"`
           format: google-fieldmask
+          type: string
+      type: object
+    SoftFailoverStatus:
+      description: Status of a soft failover operation on a reservation.
+      id: SoftFailoverStatus
+      properties:
+        currentState:
+          description: Output only. The current stage of the soft failover.
+          enum:
+            - STATE_UNSPECIFIED
+            - INITIATING_FAILOVER
+            - REPLICATING_DATASET
+            - ACTIVATING_RESERVATION
+            - UPDATING_ROUTING
+            - FINALIZING_FAILOVER
+            - COMPLETED
+          enumDescriptions:
+            - Default value. This value is unused.
+            - The failover has been initiated and is being processed.
+            - >-
+              Datasets are being replicated to the new primary. This is
+              typically the longest stage; its duration depends on the volume of
+              data.
+            - >-
+              The current secondary reservation is being promoted to new
+              primary.
+            - Query routing is being switched to the new primary.
+            - The last stage of the soft failover process.
+            - The failover completed successfully.
+          readOnly: true
+          type: string
+        lastStateChangeTime:
+          description: >-
+            Output only. The time at which the reservation entered the current
+            stage.
+          format: google-datetime
+          readOnly: true
           type: string
       type: object
     SplitCapacityCommitmentRequest:
@@ -1384,6 +1472,67 @@ components:
             type: string
           type: array
       type: object
+    UpgradeEditionRequest:
+      description: >-
+        The request for ReservationService.UpgradeEdition. You must specify at
+        least one reservation or capacity commitment.
+      id: UpgradeEditionRequest
+      properties:
+        capacityCommitments:
+          description: >-
+            Optional. The resource names of the capacity commitments to upgrade,
+            in the format
+            `projects/{project}/locations/{location}/capacityCommitments/{capacity_commitment}`.
+            For example,
+            `projects/myproject/locations/us-west1/capacityCommitments/123`.
+            These capacity commitments must be in the `ACTIVE` state and must
+            exist under the specified `parent`. The `commitment_start_time` and
+            `commitment_end_time` fields don't change after the upgrade.
+          items:
+            type: string
+          type: array
+        reservations:
+          description: >-
+            Optional. The resource names of the reservations to upgrade, in the
+            format
+            `projects/{project}/locations/{location}/reservations/{reservation}`.
+            For example,
+            `projects/myproject/locations/us-west1/reservations/team1-prod`.
+            These reservations must exist under the specified `parent`.
+          items:
+            type: string
+          type: array
+        targetEdition:
+          description: >-
+            The edition to upgrade the capacity commitments and reservations to.
+            Supported values are `ENTERPRISE` and `ENTERPRISE_PLUS`.
+          enum:
+            - EDITION_UNSPECIFIED
+            - STANDARD
+            - ENTERPRISE
+            - ENTERPRISE_PLUS
+          enumDescriptions:
+            - Default value, which will be treated as ENTERPRISE.
+            - Standard edition.
+            - Enterprise edition.
+            - Enterprise Plus edition.
+          type: string
+      type: object
+    UpgradeEditionResponse:
+      description: The response for ReservationService.UpgradeEdition.
+      id: UpgradeEditionResponse
+      properties:
+        capacityCommitments:
+          description: The updated capacity commitments after the upgrade.
+          items:
+            $ref: '#/components/schemas/CapacityCommitment'
+          type: array
+        reservations:
+          description: The updated reservations after the upgrade.
+          items:
+            $ref: '#/components/schemas/Reservation'
+          type: array
+      type: object
   securitySchemes:
     Oauth2:
       description: Oauth 2.0 implicit authentication
@@ -1408,26 +1557,36 @@ components:
       type: oauth2
   x-stackQL-resources:
     assignments:
+      config:
+        lifecycle:
+          state_derivation: none
       id: google.bigqueryreservation.assignments
       methods:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments/post
+              #/paths/~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments~1{assignmentsId}/delete
+              #/paths/~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments~1{assignmentsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments/get
+              #/paths/~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.assignments
@@ -1435,14 +1594,20 @@ components:
         move:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments~1{assignmentsId}:move/post
+              #/paths/~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments~1{assignmentsId}:move/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments~1{assignmentsId}/patch
+              #/paths/~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments~1{assignmentsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1464,7 +1629,9 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments~1{assignmentsId}:getIamPolicy/get
+              #/paths/~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments~1{assignmentsId}:getIamPolicy/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -1472,14 +1639,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments~1{assignmentsId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments~1{assignmentsId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments~1{assignmentsId}:testIamPermissions/post
+              #/paths/~1locations~1{locationsId}~1reservations~1{reservationsId}~1assignments~1{assignmentsId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1500,15 +1673,18 @@ components:
       methods:
         get_bi_reservation:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1biReservation/get
+            $ref: '#/paths/~1locations~1{locationsId}~1biReservation/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         update_bi_reservation:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1biReservation/patch
+            $ref: '#/paths/~1locations~1{locationsId}~1biReservation/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1529,51 +1705,66 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1capacityCommitments/post
+            $ref: '#/paths/~1locations~1{locationsId}~1capacityCommitments/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1capacityCommitments~1{capacityCommitmentsId}/delete
+              #/paths/~1locations~1{locationsId}~1capacityCommitments~1{capacityCommitmentsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1capacityCommitments~1{capacityCommitmentsId}/get
+              #/paths/~1locations~1{locationsId}~1capacityCommitments~1{capacityCommitmentsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1capacityCommitments/get
+            $ref: '#/paths/~1locations~1{locationsId}~1capacityCommitments/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.capacityCommitments
             openAPIDocKey: '200'
         merge:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1capacityCommitments:merge/post
+            $ref: '#/paths/~1locations~1{locationsId}~1capacityCommitments:merge/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1capacityCommitments~1{capacityCommitmentsId}/patch
+              #/paths/~1locations~1{locationsId}~1capacityCommitments~1{capacityCommitmentsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         split:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1capacityCommitments~1{capacityCommitmentsId}:split/post
+              #/paths/~1locations~1{locationsId}~1capacityCommitments~1{capacityCommitmentsId}:split/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1598,15 +1789,26 @@ components:
       methods:
         search_all_assignments:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}:searchAllAssignments/get
+            $ref: '#/paths/~1locations~1{locationsId}:searchAllAssignments/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         search_assignments:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}:searchAssignments/get
+            $ref: '#/paths/~1locations~1{locationsId}:searchAssignments/get'
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        upgrade_edition:
+          operation:
+            $ref: '#/paths/~1locations~1{locationsId}:upgradeEdition/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1623,29 +1825,36 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservationGroups/post
+            $ref: '#/paths/~1locations~1{locationsId}~1reservationGroups/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservationGroups~1{reservationGroupsId}/delete
+              #/paths/~1locations~1{locationsId}~1reservationGroups~1{reservationGroupsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservationGroups~1{reservationGroupsId}/get
+              #/paths/~1locations~1{locationsId}~1reservationGroups~1{reservationGroupsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservationGroups/get
+            $ref: '#/paths/~1locations~1{locationsId}~1reservationGroups/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.reservationGroups
@@ -1653,7 +1862,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservationGroups~1{reservationGroupsId}/patch
+              #/paths/~1locations~1{locationsId}~1reservationGroups~1{reservationGroupsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1675,36 +1887,46 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations/post
+            $ref: '#/paths/~1locations~1{locationsId}~1reservations/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations~1{reservationsId}/delete
+              #/paths/~1locations~1{locationsId}~1reservations~1{reservationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         failover_reservation:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations~1{reservationsId}:failoverReservation/post
+              #/paths/~1locations~1{locationsId}~1reservations~1{reservationsId}:failoverReservation/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations~1{reservationsId}/get
+              #/paths/~1locations~1{locationsId}~1reservations~1{reservationsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations/get
+            $ref: '#/paths/~1locations~1{locationsId}~1reservations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.reservations
@@ -1712,7 +1934,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations~1{reservationsId}/patch
+              #/paths/~1locations~1{locationsId}~1reservations~1{reservationsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1735,7 +1960,9 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations~1{reservationsId}:getIamPolicy/get
+              #/paths/~1locations~1{locationsId}~1reservations~1{reservationsId}:getIamPolicy/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -1743,14 +1970,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations~1{reservationsId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1reservations~1{reservationsId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1reservations~1{reservationsId}:testIamPermissions/post
+              #/paths/~1locations~1{locationsId}~1reservations~1{reservationsId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1776,20 +2009,15 @@ info:
   description: A service to modify your BigQuery reservations.
   title: BigQuery Reservation API
   version: v1
-  x-discovery-doc-revision: '20260812'
-  x-generated-date: '2026-08-20'
+  x-discovery-doc-revision: '20261206'
+  x-generated-date: '2026-12-11'
 openapi: 3.1.0
 paths:
-  /v1/projects/{projectsId}/locations/{locationsId}/biReservation:
+  /locations/{locationsId}/biReservation:
     get:
       description: Retrieves a BI reservation.
       operationId: bigqueryreservation.projects.locations.getBiReservation
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -1833,11 +2061,6 @@ paths:
       operationId: bigqueryreservation.projects.locations.updateBiReservation
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -1868,16 +2091,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/capacityCommitments:
+  /locations/{locationsId}/capacityCommitments:
     get:
       description: Lists all the capacity commitments for the admin project.
       operationId: bigqueryreservation.projects.locations.capacityCommitments.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -1914,11 +2132,6 @@ paths:
       operationId: bigqueryreservation.projects.locations.capacityCommitments.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -1952,7 +2165,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/capacityCommitments/{capacityCommitmentsId}:
+  /locations/{locationsId}/capacityCommitments/{capacityCommitmentsId}:
     delete:
       description: >-
         Deletes a capacity commitment. Attempting to delete capacity commitment
@@ -1960,11 +2173,6 @@ paths:
         `google.rpc.Code.FAILED_PRECONDITION`.
       operationId: bigqueryreservation.projects.locations.capacityCommitments.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -1999,11 +2207,6 @@ paths:
       description: Returns information about the capacity commitment.
       operationId: bigqueryreservation.projects.locations.capacityCommitments.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2041,11 +2244,6 @@ paths:
       operationId: bigqueryreservation.projects.locations.capacityCommitments.patch
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2081,7 +2279,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/capacityCommitments/{capacityCommitmentsId}:split:
+  /locations/{locationsId}/capacityCommitments/{capacityCommitmentsId}:split:
     parameters: *ref_1
     post:
       description: >-
@@ -2093,11 +2291,6 @@ paths:
         time passes.
       operationId: bigqueryreservation.projects.locations.capacityCommitments.split
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2129,7 +2322,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/capacityCommitments:merge:
+  /locations/{locationsId}/capacityCommitments:merge:
     parameters: *ref_1
     post:
       description: >-
@@ -2140,11 +2333,6 @@ paths:
         `google.rpc.Code.FAILED_PRECONDITION`.
       operationId: bigqueryreservation.projects.locations.capacityCommitments.merge
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2171,18 +2359,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/reservationGroups:
+  /locations/{locationsId}/reservationGroups:
     get:
       description: >-
         Lists all the reservation groups for the project in the specified
         location.
       operationId: bigqueryreservation.projects.locations.reservationGroups.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2219,11 +2402,6 @@ paths:
       operationId: bigqueryreservation.projects.locations.reservationGroups.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2253,18 +2431,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/reservationGroups/{reservationGroupsId}:
+  /locations/{locationsId}/reservationGroups/{reservationGroupsId}:
     delete:
       description: >-
         Deletes a reservation. Returns `google.rpc.Code.FAILED_PRECONDITION`
         when reservation has assignments.
       operationId: bigqueryreservation.projects.locations.reservationGroups.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2296,11 +2469,6 @@ paths:
       operationId: bigqueryreservation.projects.locations.reservationGroups.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2331,11 +2499,6 @@ paths:
       description: Updates an existing reservation group resource.
       operationId: bigqueryreservation.projects.locations.reservationGroups.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2372,19 +2535,18 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/reservations:
+  /locations/{locationsId}/reservations:
     get:
       description: Lists all the reservations for the project in the specified location.
       operationId: bigqueryreservation.projects.locations.reservations.list
       parameters:
         - in: path
-          name: projectsId
+          name: locationsId
           required: true
           schema:
             type: string
-        - in: path
-          name: locationsId
-          required: true
+        - in: query
+          name: filter
           schema:
             type: string
         - in: query
@@ -2418,11 +2580,6 @@ paths:
       operationId: bigqueryreservation.projects.locations.reservations.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2452,18 +2609,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/reservations/{reservationsId}:
+  /locations/{locationsId}/reservations/{reservationsId}:
     delete:
       description: >-
         Deletes a reservation. Returns `google.rpc.Code.FAILED_PRECONDITION`
         when reservation has assignments.
       operationId: bigqueryreservation.projects.locations.reservations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2495,11 +2647,6 @@ paths:
       operationId: bigqueryreservation.projects.locations.reservations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2530,11 +2677,6 @@ paths:
       description: Updates an existing reservation resource.
       operationId: bigqueryreservation.projects.locations.reservations.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2571,7 +2713,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/reservations/{reservationsId}/assignments:
+  /locations/{locationsId}/reservations/{reservationsId}/assignments:
     get:
       description: >-
         Lists assignments. Only explicitly created assignments will be returned.
@@ -2586,11 +2728,6 @@ paths:
         listed. **Note** "-" cannot be used for projects nor locations.
       operationId: bigqueryreservation.projects.locations.reservations.assignments.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2655,11 +2792,6 @@ paths:
       operationId: bigqueryreservation.projects.locations.reservations.assignments.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2694,7 +2826,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/reservations/{reservationsId}/assignments/{assignmentsId}:
+  /locations/{locationsId}/reservations/{reservationsId}/assignments/{assignmentsId}:
     delete:
       description: >-
         Deletes a assignment. No expansion will happen. Example: * Organization
@@ -2707,11 +2839,6 @@ paths:
         `project2` will switch to use on-demand mode.
       operationId: bigqueryreservation.projects.locations.reservations.assignments.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2746,15 +2873,10 @@ paths:
     parameters: *ref_1
     patch:
       description: >-
-        Updates an existing assignment. Only the `priority` field can be
-        updated.
+        Updates an existing assignment. You can update only the
+        `scheduling_policy` field on scheduling policy assignments.
       operationId: bigqueryreservation.projects.locations.reservations.assignments.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2796,7 +2918,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/reservations/{reservationsId}/assignments/{assignmentsId}:getIamPolicy:
+  /locations/{locationsId}/reservations/{reservationsId}/assignments/{assignmentsId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. May return: *
@@ -2810,11 +2932,6 @@ paths:
       operationId: >-
         bigqueryreservation.projects.locations.reservations.assignments.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2852,7 +2969,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/reservations/{reservationsId}/assignments/{assignmentsId}:move:
+  /locations/{locationsId}/reservations/{reservationsId}/assignments/{assignmentsId}:move:
     parameters: *ref_1
     post:
       description: >-
@@ -2862,11 +2979,6 @@ paths:
         reservation.
       operationId: bigqueryreservation.projects.locations.reservations.assignments.move
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2903,7 +3015,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/reservations/{reservationsId}/assignments/{assignmentsId}:setIamPolicy:
+  /locations/{locationsId}/reservations/{reservationsId}/assignments/{assignmentsId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -2915,11 +3027,6 @@ paths:
       operationId: >-
         bigqueryreservation.projects.locations.reservations.assignments.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2956,7 +3063,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/reservations/{reservationsId}/assignments/{assignmentsId}:testIamPermissions:
+  /locations/{locationsId}/reservations/{reservationsId}/assignments/{assignmentsId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -2966,11 +3073,6 @@ paths:
       operationId: >-
         bigqueryreservation.projects.locations.reservations.assignments.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3007,7 +3109,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/reservations/{reservationsId}:failoverReservation:
+  /locations/{locationsId}/reservations/{reservationsId}:failoverReservation:
     parameters: *ref_1
     post:
       description: >-
@@ -3018,11 +3120,6 @@ paths:
         code `google.rpc.Code.FAILED_PRECONDITION`.
       operationId: bigqueryreservation.projects.locations.reservations.failoverReservation
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3054,7 +3151,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/reservations/{reservationsId}:getIamPolicy:
+  /locations/{locationsId}/reservations/{reservationsId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. May return: *
@@ -3067,11 +3164,6 @@ paths:
         reservations.
       operationId: bigqueryreservation.projects.locations.reservations.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3104,7 +3196,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/reservations/{reservationsId}:setIamPolicy:
+  /locations/{locationsId}/reservations/{reservationsId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -3115,11 +3207,6 @@ paths:
         reservations.
       operationId: bigqueryreservation.projects.locations.reservations.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3151,7 +3238,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/reservations/{reservationsId}:testIamPermissions:
+  /locations/{locationsId}/reservations/{reservationsId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -3160,11 +3247,6 @@ paths:
         No Google IAM permissions are required to call this method.
       operationId: bigqueryreservation.projects.locations.reservations.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3196,7 +3278,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}:searchAllAssignments:
+  /locations/{locationsId}:searchAllAssignments:
     get:
       description: >-
         Looks up assignments for a specified resource for a particular region.
@@ -3213,11 +3295,6 @@ paths:
         `projects/*/locations/*reservations/*`.
       operationId: bigqueryreservation.projects.locations.searchAllAssignments
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3253,7 +3330,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}:searchAssignments:
+  /locations/{locationsId}:searchAssignments:
     get:
       description: >-
         Deprecated: Looks up assignments for a specified resource for a
@@ -3272,11 +3349,6 @@ paths:
         projects nor locations.
       operationId: bigqueryreservation.projects.locations.searchAssignments
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3312,5 +3384,57 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
+  /locations/{locationsId}:upgradeEdition:
+    parameters: *ref_1
+    post:
+      description: >-
+        Upgrades the edition for a list of reservations and capacity
+        commitments. You can only upgrade to a higher edition (from `STANDARD`
+        to `ENTERPRISE` or `ENTERPRISE_PLUS`, from `ENTERPRISE` to
+        `ENTERPRISE_PLUS`, or from `EDITION_UNSPECIFIED` to `ENTERPRISE` or
+        `ENTERPRISE_PLUS`). You can't downgrade an edition. The upgrade must not
+        cause an overall flexible slot increase across the original and target
+        editions (for example, by upgrading a reservation without upgrading its
+        corresponding capacity commitment). Otherwise, the method fails with a
+        `google.rpc.Code.FAILED_PRECONDITION` error. Before the upgrade, the
+        service validates that the resources meet the requirements of the target
+        edition (for example, all reservations within a reservation group must
+        be upgraded together).
+      operationId: bigqueryreservation.projects.locations.upgradeEdition
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpgradeEditionRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpgradeEditionResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
 servers:
-  - url: https://bigqueryreservation.googleapis.com
+  - url: https://bigqueryreservation.googleapis.com/v1/projects/{projectsId}
+    variables:
+      projectsId:
+        description: >-
+          Google Cloud project id. Resolved from the GOOGLE_PROJECT environment
+          variable when it is set (x-stackQL-envVar); otherwise it must be
+          supplied on every query as WHERE projectsId = '<project>'. A WHERE
+          value always takes precedence over the environment.
+        x-stackQL-envVar: GOOGLE_PROJECT

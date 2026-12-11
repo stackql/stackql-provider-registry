@@ -196,6 +196,68 @@ components:
           readOnly: true
           type: string
       type: object
+    BigQueryUnitTest:
+      description: Represents a BigQuery unit test.
+      id: BigQueryUnitTest
+      properties:
+        dependencyTargets:
+          description: A list of actions that this action depends on.
+          items:
+            $ref: '#/components/schemas/Target'
+          type: array
+        disabled:
+          description: Whether this action is disabled (i.e. should not be run).
+          type: boolean
+        displayName:
+          description: The name of the unit test.
+          type: string
+        expectedOutputQuery:
+          description: Expected output query to compare against the test query.
+          type: string
+        tags:
+          description: Arbitrary, user-defined tags on this action.
+          items:
+            type: string
+          type: array
+        testQuery:
+          description: Test query to execute.
+          type: string
+      type: object
+    BigQueryUnitTestAction:
+      description: Represents a workflow action that will run a BigQuery unit test.
+      id: BigQueryUnitTestAction
+      properties:
+        actualResultsJobId:
+          description: Output only. Job ID for the actual results.
+          readOnly: true
+          type: string
+        actualResultsSqlScript:
+          description: Output only. SQL script for the actual results.
+          readOnly: true
+          type: string
+        expectedResultsJobId:
+          description: Output only. Job ID for the expected results.
+          readOnly: true
+          type: string
+        expectedResultsSqlScript:
+          description: Output only. SQL script for the expected results.
+          readOnly: true
+          type: string
+        totalBilledBytes:
+          description: >-
+            Output only. Total bytes billed for this action. Combined total for
+            actual and expected jobs.
+          format: int64
+          readOnly: true
+          type: string
+        totalProcessedBytes:
+          description: >-
+            Output only. Total bytes processed for this action. Combined total
+            for actual and expected jobs.
+          format: int64
+          readOnly: true
+          type: string
+      type: object
     Binding:
       description: Associates `members`, or principals, with a `role`.
       id: Binding
@@ -574,6 +636,9 @@ components:
         assertion:
           $ref: '#/components/schemas/Assertion'
           description: The assertion executed by this action.
+        bigqueryUnitTest:
+          $ref: '#/components/schemas/BigQueryUnitTest'
+          description: The unit test executed by this action.
         canonicalTarget:
           $ref: '#/components/schemas/Target'
           description: >-
@@ -802,6 +867,30 @@ components:
       id: Empty
       properties: {}
       type: object
+    EndUserAuthConfig:
+      description: Includes configuration options for repository end user authentication.
+      id: EndUserAuthConfig
+      properties:
+        oauthConfig:
+          $ref: '#/components/schemas/OAuthConfig'
+          description: >-
+            Optional. OAuth configuration for repository end user
+            authentication.
+      type: object
+    EndUserAuthenticationConfig:
+      description: Includes configuration options for end user authentication.
+      id: EndUserAuthenticationConfig
+      properties:
+        oauthConfig:
+          $ref: '#/components/schemas/OAuthConfig'
+          description: Optional. OAuth configuration for end user authentication.
+        userEmail:
+          description: >-
+            Output only. Email address of the user to run workflow invocations
+            under.
+          readOnly: true
+          type: string
+      type: object
     ErrorTable:
       description: Error table information, used to write error data into a BigQuery table.
       id: ErrorTable
@@ -936,7 +1025,7 @@ components:
       id: FileSearchResult
       properties:
         path:
-          description: File system path relative to the workspace root.
+          description: File system path relative to the file tree root.
           type: string
       type: object
     FilesystemEntryMetadata:
@@ -1225,6 +1314,32 @@ components:
         be included.
       id: InvocationConfig
       properties:
+        concurrentActionsLimit:
+          description: >-
+            Optional. Maximum number of actions that can be executed
+            concurrently.
+          format: int32
+          type: integer
+        endUserAuthConfig:
+          $ref: '#/components/schemas/EndUserAuthenticationConfig'
+          description: >-
+            Optional. Configuration for end user authentication. Do not set if
+            `service_account` is used.
+        executionMode:
+          description: Optional. Specifies the execution mode for the workflow invocation.
+          enum:
+            - EXECUTION_MODE_UNSPECIFIED
+            - DEFAULT
+            - ALL_EXCEPT_UNIT_TESTS
+            - UNIT_TESTS_ONLY
+          enumDescriptions:
+            - Default value.
+            - >-
+              Default execution mode, which runs all actions except unit tests.
+              Same as ALL_EXCEPT_UNIT_TESTS.
+            - Run all actions except unit tests.
+            - Run unit tests only.
+          type: string
         fullyRefreshIncrementalTablesEnabled:
           description: >-
             Optional. When set to true, any incremental tables will be fully
@@ -1631,6 +1746,18 @@ components:
             Optional. The Google Cloud Storage destination to upload the
             snapshot to. For empty URI it defaults to the provided
             gcs_output_bucket. Format: `gs://bucket-name/path/`.
+      type: object
+    OAuthConfig:
+      description: OAuth configuration for end user authentication.
+      id: OAuthConfig
+      properties:
+        additionalOauthScopes:
+          description: >-
+            Optional. Additional OAuth scopes to use for BigQuery executions.
+            Scopes always in use: `https://www.googleapis.com/auth/bigquery`
+          items:
+            type: string
+          type: array
       type: object
     Operation:
       description: >-
@@ -2318,6 +2445,11 @@ components:
         displayName:
           description: Optional. The repository's user-friendly name.
           type: string
+        endUserAuthConfig:
+          $ref: '#/components/schemas/EndUserAuthConfig'
+          description: >-
+            Optional. Includes configuration options for end user
+            authentication.
         gitRemoteSettings:
           $ref: '#/components/schemas/GitRemoteSettings'
           description: >-
@@ -2854,6 +2986,10 @@ components:
           $ref: '#/components/schemas/BigQueryAction'
           description: Output only. The workflow action's bigquery action details.
           readOnly: true
+        bigqueryUnitTestAction:
+          $ref: '#/components/schemas/BigQueryUnitTestAction'
+          description: Output only. The workflow action's unit test details.
+          readOnly: true
         canonicalTarget:
           $ref: '#/components/schemas/Target'
           description: >-
@@ -2900,6 +3036,7 @@ components:
             - SUCCEEDED
             - CANCELLED
             - FAILED
+            - QUEUED
           enumDescriptions:
             - The action has not yet been considered for invocation.
             - The action is currently running.
@@ -2912,6 +3049,9 @@ components:
             - The action succeeded. A terminal state.
             - The action was cancelled. A terminal state.
             - The action failed. A terminal state.
+            - >-
+              Execution of the action was queued waiting for an available
+              concurrency slot.
           readOnly: true
           type: string
         target:
@@ -3030,21 +3170,28 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1compilationResults/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1compilationResults/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1compilationResults~1{compilationResultsId}/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1compilationResults~1{compilationResultsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1compilationResults/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1compilationResults/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.compilationResults
@@ -3052,7 +3199,9 @@ components:
         query:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1compilationResults~1{compilationResultsId}:query/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1compilationResults~1{compilationResultsId}:query/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3065,24 +3214,52 @@ components:
         replace: []
         select:
           - $ref: '#/components/x-stackQL-resources/compilation_results/methods/get'
-          - $ref: '#/components/x-stackQL-resources/compilation_results/methods/query'
           - $ref: '#/components/x-stackQL-resources/compilation_results/methods/list'
         update: []
       title: Compilation_results
+    compilation_results_long_running:
+      config:
+        lifecycle:
+          state_derivation: none
+      id: google.dataform.compilation_results_long_running
+      methods:
+        create_long_running:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1compilationResults:createLongRunning/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+      name: compilation_results_long_running
+      sqlVerbs:
+        delete: []
+        insert:
+          - $ref: >-
+              #/components/x-stackQL-resources/compilation_results_long_running/methods/create_long_running
+        replace: []
+        select: []
+        update: []
+      title: Compilation_results_long_running
     config:
       id: google.dataform.config
       methods:
         get_config:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1config/get
+            $ref: '#/paths/~1locations~1{locationsId}~1config/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         update_config:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1config/patch
+            $ref: '#/paths/~1locations~1{locationsId}~1config/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3101,43 +3278,53 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1folders/post
+            $ref: '#/paths/~1locations~1{locationsId}~1folders/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1folders~1{foldersId}/delete
+            $ref: '#/paths/~1locations~1{locationsId}~1folders~1{foldersId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1folders~1{foldersId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1folders~1{foldersId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         move:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1folders~1{foldersId}:move/post
+            $ref: '#/paths/~1locations~1{locationsId}~1folders~1{foldersId}:move/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1folders~1{foldersId}/patch
+            $ref: '#/paths/~1locations~1{locationsId}~1folders~1{foldersId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         query_folder_contents:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1folders~1{foldersId}:queryFolderContents/get
+              #/paths/~1locations~1{locationsId}~1folders~1{foldersId}:queryFolderContents/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3150,8 +3337,6 @@ components:
         replace: []
         select:
           - $ref: '#/components/x-stackQL-resources/folders/methods/get'
-          - $ref: >-
-              #/components/x-stackQL-resources/folders/methods/query_folder_contents
         update:
           - $ref: '#/components/x-stackQL-resources/folders/methods/patch'
       title: Folders
@@ -3161,7 +3346,9 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1folders~1{foldersId}:getIamPolicy/get
+              #/paths/~1locations~1{locationsId}~1folders~1{foldersId}:getIamPolicy/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -3169,14 +3356,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1folders~1{foldersId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1folders~1{foldersId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1folders~1{foldersId}:testIamPermissions/post
+              #/paths/~1locations~1{locationsId}~1folders~1{foldersId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3198,7 +3391,10 @@ components:
         delete_tree:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1folders~1{foldersId}:deleteTree/post
+              #/paths/~1locations~1{locationsId}~1folders~1{foldersId}:deleteTree/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3216,21 +3412,26 @@ components:
       methods:
         get:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}/get'
+            $ref: '#/paths/~1locations~1{locationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1locations/get'
+            $ref: '#/paths/~1locations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.locations
             openAPIDocKey: '200'
         query_user_root_contents:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}:queryUserRootContents/get
+            $ref: '#/paths/~1locations~1{locationsId}:queryUserRootContents/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3241,8 +3442,6 @@ components:
         replace: []
         select:
           - $ref: '#/components/x-stackQL-resources/locations/methods/get'
-          - $ref: >-
-              #/components/x-stackQL-resources/locations/methods/query_user_root_contents
           - $ref: '#/components/x-stackQL-resources/locations/methods/list'
         update: []
       title: Locations
@@ -3252,28 +3451,35 @@ components:
         cancel:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}:cancel/post
+              #/paths/~1locations~1{locationsId}~1operations~1{operationsId}:cancel/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}/delete
+              #/paths/~1locations~1{locationsId}~1operations~1{operationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1operations~1{operationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations/get
+            $ref: '#/paths/~1locations~1{locationsId}~1operations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -3295,28 +3501,37 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1releaseConfigs/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1releaseConfigs/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1releaseConfigs~1{releaseConfigsId}/delete
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1releaseConfigs~1{releaseConfigsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1releaseConfigs~1{releaseConfigsId}/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1releaseConfigs~1{releaseConfigsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1releaseConfigs/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1releaseConfigs/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.releaseConfigs
@@ -3324,7 +3539,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1releaseConfigs~1{releaseConfigsId}/patch
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1releaseConfigs~1{releaseConfigsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3347,42 +3565,54 @@ components:
         commit:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}:commit/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}:commit/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         compute_access_token_status:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}:computeAccessTokenStatus/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}:computeAccessTokenStatus/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories/post
+            $ref: '#/paths/~1locations~1{locationsId}~1repositories/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}/delete
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories/get
+            $ref: '#/paths/~1locations~1{locationsId}~1repositories/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.repositories
@@ -3390,28 +3620,38 @@ components:
         move:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}:move/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}:move/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}/patch
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         query_directory_contents:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}:queryDirectoryContents/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}:queryDirectoryContents/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         read_file:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}:readFile/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}:readFile/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3424,8 +3664,6 @@ components:
         replace: []
         select:
           - $ref: '#/components/x-stackQL-resources/repositories/methods/get'
-          - $ref: >-
-              #/components/x-stackQL-resources/repositories/methods/query_directory_contents
           - $ref: '#/components/x-stackQL-resources/repositories/methods/list'
         update:
           - $ref: '#/components/x-stackQL-resources/repositories/methods/patch'
@@ -3436,7 +3674,9 @@ components:
         fetch_history:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}:fetchHistory/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}:fetchHistory/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3456,7 +3696,9 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}:getIamPolicy/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}:getIamPolicy/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -3464,14 +3706,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}:testIamPermissions/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3493,7 +3741,9 @@ components:
         fetch_remote_branches:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}:fetchRemoteBranches/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}:fetchRemoteBranches/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3512,43 +3762,55 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1teamFolders/post
+            $ref: '#/paths/~1locations~1{locationsId}~1teamFolders/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}/delete
+              #/paths/~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}/get
+              #/paths/~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}/patch
+              #/paths/~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         query_contents:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}:queryContents/get
+              #/paths/~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}:queryContents/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         search:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1teamFolders:search/get
+            $ref: '#/paths/~1locations~1{locationsId}~1teamFolders:search/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3561,8 +3823,6 @@ components:
         replace: []
         select:
           - $ref: '#/components/x-stackQL-resources/team_folders/methods/get'
-          - $ref: >-
-              #/components/x-stackQL-resources/team_folders/methods/query_contents
         update:
           - $ref: '#/components/x-stackQL-resources/team_folders/methods/patch'
       title: Team_folders
@@ -3572,7 +3832,9 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}:getIamPolicy/get
+              #/paths/~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}:getIamPolicy/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -3580,14 +3842,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}:testIamPermissions/post
+              #/paths/~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3609,7 +3877,10 @@ components:
         delete_tree:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}:deleteTree/post
+              #/paths/~1locations~1{locationsId}~1teamFolders~1{teamFoldersId}:deleteTree/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3629,28 +3900,37 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowConfigs/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowConfigs/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowConfigs~1{workflowConfigsId}/delete
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowConfigs~1{workflowConfigsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowConfigs~1{workflowConfigsId}/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowConfigs~1{workflowConfigsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowConfigs/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowConfigs/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.workflowConfigs
@@ -3658,7 +3938,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowConfigs~1{workflowConfigsId}/patch
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowConfigs~1{workflowConfigsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3681,35 +3964,47 @@ components:
         cancel:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowInvocations~1{workflowInvocationsId}:cancel/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowInvocations~1{workflowInvocationsId}:cancel/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowInvocations/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowInvocations/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowInvocations~1{workflowInvocationsId}/delete
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowInvocations~1{workflowInvocationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowInvocations~1{workflowInvocationsId}/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowInvocations~1{workflowInvocationsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowInvocations/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowInvocations/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.workflowInvocations
@@ -3717,7 +4012,9 @@ components:
         query:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowInvocations~1{workflowInvocationsId}:query/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workflowInvocations~1{workflowInvocationsId}:query/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3732,8 +4029,6 @@ components:
         replace: []
         select:
           - $ref: '#/components/x-stackQL-resources/workflow_invocations/methods/get'
-          - $ref: >-
-              #/components/x-stackQL-resources/workflow_invocations/methods/query
           - $ref: '#/components/x-stackQL-resources/workflow_invocations/methods/list'
         update: []
       title: Workflow_invocations
@@ -3743,42 +4038,57 @@ components:
         commit:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:commit/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:commit/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}/delete
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         install_npm_packages:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:installNpmPackages/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:installNpmPackages/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.workspaces
@@ -3786,84 +4096,117 @@ components:
         make_directory:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:makeDirectory/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:makeDirectory/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         move_directory:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:moveDirectory/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:moveDirectory/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         move_file:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:moveFile/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:moveFile/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         pull:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:pull/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:pull/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         push:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:push/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:push/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         query_directory_contents:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:queryDirectoryContents/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:queryDirectoryContents/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         read_file:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:readFile/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:readFile/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         remove_directory:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:removeDirectory/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:removeDirectory/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         remove_file:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:removeFile/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:removeFile/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         reset:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:reset/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:reset/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         search_files:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:searchFiles/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:searchFiles/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         write_file:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:writeFile/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:writeFile/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3876,8 +4219,6 @@ components:
         replace: []
         select:
           - $ref: '#/components/x-stackQL-resources/workspaces/methods/get'
-          - $ref: >-
-              #/components/x-stackQL-resources/workspaces/methods/query_directory_contents
           - $ref: '#/components/x-stackQL-resources/workspaces/methods/list'
         update: []
       title: Workspaces
@@ -3887,7 +4228,9 @@ components:
         fetch_file_diff:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:fetchFileDiff/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:fetchFileDiff/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3907,7 +4250,9 @@ components:
         fetch_file_git_statuses:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:fetchFileGitStatuses/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:fetchFileGitStatuses/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3927,7 +4272,9 @@ components:
         fetch_git_ahead_behind:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:fetchGitAheadBehind/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:fetchGitAheadBehind/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3947,7 +4294,9 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:getIamPolicy/get
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:getIamPolicy/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -3955,14 +4304,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:testIamPermissions/post
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces~1{workspacesId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3978,6 +4333,32 @@ components:
               #/components/x-stackQL-resources/workspaces_iam_policies/methods/get_iam_policy
         update: []
       title: Workspaces_iam_policies
+    workspaces_long_running:
+      config:
+        lifecycle:
+          state_derivation: none
+      id: google.dataform.workspaces_long_running
+      methods:
+        create_long_running:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1repositories~1{repositoriesId}~1workspaces:createLongRunning/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+      name: workspaces_long_running
+      sqlVerbs:
+        delete: []
+        insert:
+          - $ref: >-
+              #/components/x-stackQL-resources/workspaces_long_running/methods/create_long_running
+        replace: []
+        select: []
+        update: []
+      title: Workspaces_long_running
 externalDocs:
   url: https://cloud.google.com/dataform/docs
 info:
@@ -3990,11 +4371,11 @@ info:
     BigQuery.
   title: Dataform API
   version: v1
-  x-discovery-doc-revision: '20260811'
-  x-generated-date: '2026-08-20'
+  x-discovery-doc-revision: '20261115'
+  x-generated-date: '2026-12-11'
 openapi: 3.1.0
 paths:
-  /v1/projects/{projectsId}/locations:
+  /locations:
     get:
       description: >-
         Lists information about the supported locations for this service. This
@@ -4011,11 +4392,6 @@ paths:
         version.
       operationId: dataform.projects.locations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: extraLocationTypes
           schema:
@@ -4061,16 +4437,11 @@ paths:
       - $ref: '#/components/parameters/quotaUser'
       - $ref: '#/components/parameters/uploadType'
       - $ref: '#/components/parameters/upload_protocol'
-  /v1/projects/{projectsId}/locations/{locationsId}:
+  /locations/{locationsId}:
     get:
       description: Gets information about a location.
       operationId: dataform.projects.locations.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4093,16 +4464,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/config:
+  /locations/{locationsId}/config:
     get:
       description: Get default config for a given project and location.
       operationId: dataform.projects.locations.getConfig
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4135,11 +4501,6 @@ paths:
       operationId: dataform.projects.locations.updateConfig
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4170,17 +4531,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/folders:
+  /locations/{locationsId}/folders:
     parameters: *ref_1
     post:
       description: Creates a new Folder in a given project and location.
       operationId: dataform.projects.locations.folders.create
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4207,16 +4563,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/folders/{foldersId}:
+  /locations/{locationsId}/folders/{foldersId}:
     delete:
       description: Deletes a single Folder.
       operationId: dataform.projects.locations.folders.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4247,11 +4598,6 @@ paths:
       description: Fetches a single Folder.
       operationId: dataform.projects.locations.folders.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4284,11 +4630,6 @@ paths:
       operationId: dataform.projects.locations.folders.patch
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4324,7 +4665,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/folders/{foldersId}:deleteTree:
+  /locations/{locationsId}/folders/{foldersId}:deleteTree:
     parameters: *ref_1
     post:
       description: >-
@@ -4332,11 +4673,6 @@ paths:
         ReleaseConfigs, and WorkflowConfigs).
       operationId: dataform.projects.locations.folders.deleteTree
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4368,18 +4704,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/folders/{foldersId}:getIamPolicy:
+  /locations/{locationsId}/folders/{foldersId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. Returns an empty policy
         if the resource exists and does not have a policy set.
       operationId: dataform.projects.locations.folders.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4412,17 +4743,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/folders/{foldersId}:move:
+  /locations/{locationsId}/folders/{foldersId}:move:
     parameters: *ref_1
     post:
       description: Moves a Folder to a new Folder, TeamFolder, or the root location.
       operationId: dataform.projects.locations.folders.move
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4454,16 +4780,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/folders/{foldersId}:queryFolderContents:
+  /locations/{locationsId}/folders/{foldersId}:queryFolderContents:
     get:
       description: Returns the contents of a given Folder.
       operationId: dataform.projects.locations.folders.queryFolderContents
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4508,7 +4829,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/folders/{foldersId}:setIamPolicy:
+  /locations/{locationsId}/folders/{foldersId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -4517,11 +4838,6 @@ paths:
         `PERMISSION_DENIED` errors.
       operationId: dataform.projects.locations.folders.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4553,7 +4869,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/folders/{foldersId}:testIamPermissions:
+  /locations/{locationsId}/folders/{foldersId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -4564,11 +4880,6 @@ paths:
         authorization checking. This operation may "fail open" without warning.
       operationId: dataform.projects.locations.folders.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4600,18 +4911,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/operations:
+  /locations/{locationsId}/operations:
     get:
       description: >-
         Lists operations that match the specified filter in the request. If the
         server doesn't support this method, it returns `UNIMPLEMENTED`.
       operationId: dataform.projects.locations.operations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4651,7 +4957,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/operations/{operationsId}:
+  /locations/{locationsId}/operations/{operationsId}:
     delete:
       description: >-
         Deletes a long-running operation. This method indicates that the client
@@ -4660,11 +4966,6 @@ paths:
         `google.rpc.Code.UNIMPLEMENTED`.
       operationId: dataform.projects.locations.operations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4699,11 +5000,6 @@ paths:
       operationId: dataform.projects.locations.operations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4730,7 +5026,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/operations/{operationsId}:cancel:
+  /locations/{locationsId}/operations/{operationsId}:cancel:
     parameters: *ref_1
     post:
       description: >-
@@ -4745,11 +5041,6 @@ paths:
         `1`, corresponding to `Code.CANCELLED`.
       operationId: dataform.projects.locations.operations.cancel
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4781,7 +5072,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories:
+  /locations/{locationsId}/repositories:
     get:
       description: >-
         Lists Repositories in a given project and location. **Note:** *This
@@ -4789,11 +5080,6 @@ paths:
         UI](https://console.cloud.google.com/bigquery/dataform)*.
       operationId: dataform.projects.locations.repositories.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4838,11 +5124,6 @@ paths:
       operationId: dataform.projects.locations.repositories.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4872,16 +5153,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}:
+  /locations/{locationsId}/repositories/{repositoriesId}:
     delete:
       description: Deletes a single Repository.
       operationId: dataform.projects.locations.repositories.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4916,11 +5192,6 @@ paths:
       description: Fetches a single Repository.
       operationId: dataform.projects.locations.repositories.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4957,11 +5228,6 @@ paths:
       operationId: dataform.projects.locations.repositories.patch
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4997,16 +5263,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/compilationResults:
+  /locations/{locationsId}/repositories/{repositoriesId}/compilationResults:
     get:
       description: Lists CompilationResults in a given Repository.
       operationId: dataform.projects.locations.repositories.compilationResults.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5056,11 +5317,6 @@ paths:
       operationId: dataform.projects.locations.repositories.compilationResults.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -5091,16 +5347,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/compilationResults/{compilationResultsId}:
+  /locations/{locationsId}/repositories/{repositoriesId}/compilationResults/{compilationResultsId}:
     get:
       description: Fetches a single CompilationResult.
       operationId: dataform.projects.locations.repositories.compilationResults.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5133,16 +5384,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/compilationResults/{compilationResultsId}:query:
+  /locations/{locationsId}/repositories/{repositoriesId}/compilationResults/{compilationResultsId}:query:
     get:
       description: Returns CompilationResultActions in a given CompilationResult.
       operationId: dataform.projects.locations.repositories.compilationResults.query
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5188,16 +5434,51 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/releaseConfigs:
+  /locations/{locationsId}/repositories/{repositoriesId}/compilationResults:createLongRunning:
+    parameters: *ref_1
+    post:
+      description: >-
+        Creates a new CompilationResult in a given project and location
+        asynchronously.
+      operationId: >-
+        dataform.projects.locations.repositories.compilationResults.createLongRunning
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: repositoriesId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompilationResult'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/repositories/{repositoriesId}/releaseConfigs:
     get:
       description: Lists ReleaseConfigs in a given Repository.
       operationId: dataform.projects.locations.repositories.releaseConfigs.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5239,11 +5520,6 @@ paths:
       operationId: dataform.projects.locations.repositories.releaseConfigs.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -5278,16 +5554,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/releaseConfigs/{releaseConfigsId}:
+  /locations/{locationsId}/repositories/{repositoriesId}/releaseConfigs/{releaseConfigsId}:
     delete:
       description: Deletes a single ReleaseConfig.
       operationId: dataform.projects.locations.repositories.releaseConfigs.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5323,11 +5594,6 @@ paths:
       description: Fetches a single ReleaseConfig.
       operationId: dataform.projects.locations.repositories.releaseConfigs.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5369,11 +5635,6 @@ paths:
       operationId: dataform.projects.locations.repositories.releaseConfigs.patch
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -5414,16 +5675,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workflowConfigs:
+  /locations/{locationsId}/repositories/{repositoriesId}/workflowConfigs:
     get:
       description: Lists WorkflowConfigs in a given Repository.
       operationId: dataform.projects.locations.repositories.workflowConfigs.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5465,11 +5721,6 @@ paths:
       operationId: dataform.projects.locations.repositories.workflowConfigs.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -5504,16 +5755,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workflowConfigs/{workflowConfigsId}:
+  /locations/{locationsId}/repositories/{repositoriesId}/workflowConfigs/{workflowConfigsId}:
     delete:
       description: Deletes a single WorkflowConfig.
       operationId: dataform.projects.locations.repositories.workflowConfigs.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5549,11 +5795,6 @@ paths:
       description: Fetches a single WorkflowConfig.
       operationId: dataform.projects.locations.repositories.workflowConfigs.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5595,11 +5836,6 @@ paths:
       operationId: dataform.projects.locations.repositories.workflowConfigs.patch
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -5640,16 +5876,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workflowInvocations:
+  /locations/{locationsId}/repositories/{repositoriesId}/workflowInvocations:
     get:
       description: Lists WorkflowInvocations in a given Repository.
       operationId: dataform.projects.locations.repositories.workflowInvocations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5699,11 +5930,6 @@ paths:
       operationId: dataform.projects.locations.repositories.workflowInvocations.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -5734,16 +5960,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workflowInvocations/{workflowInvocationsId}:
+  /locations/{locationsId}/repositories/{repositoriesId}/workflowInvocations/{workflowInvocationsId}:
     delete:
       description: Deletes a single WorkflowInvocation.
       operationId: dataform.projects.locations.repositories.workflowInvocations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5780,11 +6001,6 @@ paths:
       operationId: dataform.projects.locations.repositories.workflowInvocations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -5816,17 +6032,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workflowInvocations/{workflowInvocationsId}:cancel:
+  /locations/{locationsId}/repositories/{repositoriesId}/workflowInvocations/{workflowInvocationsId}:cancel:
     parameters: *ref_1
     post:
       description: Requests cancellation of a running WorkflowInvocation.
       operationId: dataform.projects.locations.repositories.workflowInvocations.cancel
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5863,16 +6074,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workflowInvocations/{workflowInvocationsId}:query:
+  /locations/{locationsId}/repositories/{repositoriesId}/workflowInvocations/{workflowInvocationsId}:query:
     get:
       description: Returns WorkflowInvocationActions in a given WorkflowInvocation.
       operationId: dataform.projects.locations.repositories.workflowInvocations.query
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5914,16 +6120,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces:
     get:
       description: Lists Workspaces in a given Repository.
       operationId: dataform.projects.locations.repositories.workspaces.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5973,11 +6174,6 @@ paths:
       operationId: dataform.projects.locations.repositories.workspaces.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -6012,16 +6208,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:
     delete:
       description: Deletes a single Workspace.
       operationId: dataform.projects.locations.repositories.workspaces.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6058,11 +6249,6 @@ paths:
       operationId: dataform.projects.locations.repositories.workspaces.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -6094,17 +6280,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:commit:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:commit:
     parameters: *ref_1
     post:
       description: Applies a Git commit for uncommitted files in a Workspace.
       operationId: dataform.projects.locations.repositories.workspaces.commit
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6141,16 +6322,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:fetchFileDiff:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:fetchFileDiff:
     get:
       description: Fetches Git diff for an uncommitted file in a Workspace.
       operationId: dataform.projects.locations.repositories.workspaces.fetchFileDiff
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6187,16 +6363,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:fetchFileGitStatuses:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:fetchFileGitStatuses:
     get:
       description: Fetches Git statuses for the files in a Workspace.
       operationId: dataform.projects.locations.repositories.workspaces.fetchFileGitStatuses
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6229,16 +6400,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:fetchGitAheadBehind:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:fetchGitAheadBehind:
     get:
       description: Fetches Git ahead/behind against a remote branch.
       operationId: dataform.projects.locations.repositories.workspaces.fetchGitAheadBehind
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6275,18 +6441,13 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:getIamPolicy:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. Returns an empty policy
         if the resource exists and does not have a policy set.
       operationId: dataform.projects.locations.repositories.workspaces.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6324,17 +6485,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:installNpmPackages:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:installNpmPackages:
     parameters: *ref_1
     post:
       description: Installs dependency NPM packages (inside a Workspace).
       operationId: dataform.projects.locations.repositories.workspaces.installNpmPackages
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6371,17 +6527,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:makeDirectory:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:makeDirectory:
     parameters: *ref_1
     post:
       description: Creates a directory inside a Workspace.
       operationId: dataform.projects.locations.repositories.workspaces.makeDirectory
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6418,7 +6569,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:moveDirectory:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:moveDirectory:
     parameters: *ref_1
     post:
       description: >-
@@ -6426,11 +6577,6 @@ paths:
         new location.
       operationId: dataform.projects.locations.repositories.workspaces.moveDirectory
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6467,17 +6613,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:moveFile:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:moveFile:
     parameters: *ref_1
     post:
       description: Moves a file (inside a Workspace) to a new location.
       operationId: dataform.projects.locations.repositories.workspaces.moveFile
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6514,17 +6655,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:pull:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:pull:
     parameters: *ref_1
     post:
       description: Pulls Git commits from the Repository's remote into a Workspace.
       operationId: dataform.projects.locations.repositories.workspaces.pull
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6561,17 +6697,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:push:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:push:
     parameters: *ref_1
     post:
       description: Pushes Git commits from a Workspace to the Repository's remote.
       operationId: dataform.projects.locations.repositories.workspaces.push
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6608,17 +6739,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:queryDirectoryContents:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:queryDirectoryContents:
     get:
       description: Returns the contents of a given Workspace directory.
       operationId: >-
         dataform.projects.locations.repositories.workspaces.queryDirectoryContents
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6668,16 +6794,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:readFile:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:readFile:
     get:
       description: Returns the contents of a file (inside a Workspace).
       operationId: dataform.projects.locations.repositories.workspaces.readFile
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6718,17 +6839,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:removeDirectory:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:removeDirectory:
     parameters: *ref_1
     post:
       description: Deletes a directory (inside a Workspace) and all of its contents.
       operationId: dataform.projects.locations.repositories.workspaces.removeDirectory
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6765,17 +6881,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:removeFile:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:removeFile:
     parameters: *ref_1
     post:
       description: Deletes a file (inside a Workspace).
       operationId: dataform.projects.locations.repositories.workspaces.removeFile
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6812,17 +6923,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:reset:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:reset:
     parameters: *ref_1
     post:
       description: Performs a Git reset for uncommitted files in a Workspace.
       operationId: dataform.projects.locations.repositories.workspaces.reset
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6859,16 +6965,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:searchFiles:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:searchFiles:
     get:
       description: Finds the contents of a given Workspace directory by filter.
       operationId: dataform.projects.locations.repositories.workspaces.searchFiles
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6914,7 +7015,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:setIamPolicy:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -6923,11 +7024,6 @@ paths:
         `PERMISSION_DENIED` errors.
       operationId: dataform.projects.locations.repositories.workspaces.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6964,7 +7060,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:testIamPermissions:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -6975,11 +7071,6 @@ paths:
         authorization checking. This operation may "fail open" without warning.
       operationId: dataform.projects.locations.repositories.workspaces.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7016,17 +7107,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:writeFile:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces/{workspacesId}:writeFile:
     parameters: *ref_1
     post:
       description: Writes to a file (inside a Workspace).
       operationId: dataform.projects.locations.repositories.workspaces.writeFile
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7063,7 +7149,48 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}:commit:
+  /locations/{locationsId}/repositories/{repositoriesId}/workspaces:createLongRunning:
+    parameters: *ref_1
+    post:
+      description: Creates a new Workspace in a given Repository asynchronously.
+      operationId: dataform.projects.locations.repositories.workspaces.createLongRunning
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: repositoriesId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: workspaceId
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Workspace'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/repositories/{repositoriesId}:commit:
     parameters: *ref_1
     post:
       description: >-
@@ -7071,11 +7198,6 @@ paths:
         value for `git_remote_settings.url`.
       operationId: dataform.projects.locations.repositories.commit
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7107,16 +7229,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}:computeAccessTokenStatus:
+  /locations/{locationsId}/repositories/{repositoriesId}:computeAccessTokenStatus:
     get:
       description: Computes a Repository's Git access token status.
       operationId: dataform.projects.locations.repositories.computeAccessTokenStatus
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7145,18 +7262,13 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}:fetchHistory:
+  /locations/{locationsId}/repositories/{repositoriesId}:fetchHistory:
     get:
       description: >-
         Fetches a Repository's history of commits. The Repository must not have
         a value for `git_remote_settings.url`.
       operationId: dataform.projects.locations.repositories.fetchHistory
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7193,16 +7305,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}:fetchRemoteBranches:
+  /locations/{locationsId}/repositories/{repositoriesId}:fetchRemoteBranches:
     get:
       description: Fetches a Repository's remote branches.
       operationId: dataform.projects.locations.repositories.fetchRemoteBranches
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7230,18 +7337,13 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}:getIamPolicy:
+  /locations/{locationsId}/repositories/{repositoriesId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. Returns an empty policy
         if the resource exists and does not have a policy set.
       operationId: dataform.projects.locations.repositories.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7274,17 +7376,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}:move:
+  /locations/{locationsId}/repositories/{repositoriesId}:move:
     parameters: *ref_1
     post:
       description: Moves a Repository to a new location.
       operationId: dataform.projects.locations.repositories.move
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7316,18 +7413,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}:queryDirectoryContents:
+  /locations/{locationsId}/repositories/{repositoriesId}:queryDirectoryContents:
     get:
       description: >-
         Returns the contents of a given Repository directory. The Repository
         must not have a value for `git_remote_settings.url`.
       operationId: dataform.projects.locations.repositories.queryDirectoryContents
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7372,18 +7464,13 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}:readFile:
+  /locations/{locationsId}/repositories/{repositoriesId}:readFile:
     get:
       description: >-
         Returns the contents of a file (inside a Repository). The Repository
         must not have a value for `git_remote_settings.url`.
       operationId: dataform.projects.locations.repositories.readFile
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7419,7 +7506,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}:setIamPolicy:
+  /locations/{locationsId}/repositories/{repositoriesId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -7428,11 +7515,6 @@ paths:
         `PERMISSION_DENIED` errors.
       operationId: dataform.projects.locations.repositories.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7464,7 +7546,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/repositories/{repositoriesId}:testIamPermissions:
+  /locations/{locationsId}/repositories/{repositoriesId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -7475,11 +7557,6 @@ paths:
         authorization checking. This operation may "fail open" without warning.
       operationId: dataform.projects.locations.repositories.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7511,17 +7588,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/teamFolders:
+  /locations/{locationsId}/teamFolders:
     parameters: *ref_1
     post:
       description: Creates a new TeamFolder in a given project and location.
       operationId: dataform.projects.locations.teamFolders.create
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7548,16 +7620,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/teamFolders/{teamFoldersId}:
+  /locations/{locationsId}/teamFolders/{teamFoldersId}:
     delete:
       description: Deletes a single TeamFolder.
       operationId: dataform.projects.locations.teamFolders.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7589,11 +7656,6 @@ paths:
       operationId: dataform.projects.locations.teamFolders.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -7624,11 +7686,6 @@ paths:
       description: Updates a single TeamFolder.
       operationId: dataform.projects.locations.teamFolders.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7665,7 +7722,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/teamFolders/{teamFoldersId}:deleteTree:
+  /locations/{locationsId}/teamFolders/{teamFoldersId}:deleteTree:
     parameters: *ref_1
     post:
       description: >-
@@ -7673,11 +7730,6 @@ paths:
         Workspaces, ReleaseConfigs, and WorkflowConfigs).
       operationId: dataform.projects.locations.teamFolders.deleteTree
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7709,18 +7761,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/teamFolders/{teamFoldersId}:getIamPolicy:
+  /locations/{locationsId}/teamFolders/{teamFoldersId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. Returns an empty policy
         if the resource exists and does not have a policy set.
       operationId: dataform.projects.locations.teamFolders.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7753,16 +7800,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/teamFolders/{teamFoldersId}:queryContents:
+  /locations/{locationsId}/teamFolders/{teamFoldersId}:queryContents:
     get:
       description: Returns the contents of a given TeamFolder.
       operationId: dataform.projects.locations.teamFolders.queryContents
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7807,7 +7849,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/teamFolders/{teamFoldersId}:setIamPolicy:
+  /locations/{locationsId}/teamFolders/{teamFoldersId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -7816,11 +7858,6 @@ paths:
         `PERMISSION_DENIED` errors.
       operationId: dataform.projects.locations.teamFolders.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7852,7 +7889,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/teamFolders/{teamFoldersId}:testIamPermissions:
+  /locations/{locationsId}/teamFolders/{teamFoldersId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -7863,11 +7900,6 @@ paths:
         authorization checking. This operation may "fail open" without warning.
       operationId: dataform.projects.locations.teamFolders.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7899,18 +7931,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/teamFolders:search:
+  /locations/{locationsId}/teamFolders:search:
     get:
       description: >-
         Returns all TeamFolders in a given location that the caller has access
         to and match the provided filter.
       operationId: dataform.projects.locations.teamFolders.search
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7950,7 +7977,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}:queryUserRootContents:
+  /locations/{locationsId}:queryUserRootContents:
     get:
       description: >-
         Returns the contents of a caller's root folder in a given location. The
@@ -7958,11 +7985,6 @@ paths:
         contained in any other folder.
       operationId: dataform.projects.locations.queryUserRootContents
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -8003,4 +8025,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
 servers:
-  - url: https://dataform.googleapis.com
+  - url: https://dataform.googleapis.com/v1/projects/{projectsId}
+    variables:
+      projectsId:
+        description: >-
+          Google Cloud project id. Resolved from the GOOGLE_PROJECT environment
+          variable when it is set (x-stackQL-envVar); otherwise it must be
+          supplied on every query as WHERE projectsId = '<project>'. A WHERE
+          value always takes precedence over the environment.
+        x-stackQL-envVar: GOOGLE_PROJECT
