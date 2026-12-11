@@ -85,15 +85,68 @@ components:
       id: AdminSettings
       properties:
         allowedEmailDomains:
-          description: Email domain allowlist for the instance.
+          description: Optional. Email domain allowlist for the instance.
           items:
             type: string
           type: array
+      type: object
+    AuthType:
+      description: Auth type for the Looker instance.
+      id: AuthType
+      properties:
+        googleAuthEnabled:
+          description: Optional. Whether google auth is enabled on the Looker instance.
+          type: boolean
+        workforceAuthEnabled:
+          description: Optional. Whether Workforce auth is enabled on the Looker instance.
+          type: boolean
       type: object
     CancelOperationRequest:
       description: The request message for Operations.CancelOperation.
       id: CancelOperationRequest
       properties: {}
+      type: object
+    ComponentMetrics:
+      description: >-
+        ComponentMetrics contains sizing, timing, retries, and metrics for an
+        exported component.
+      id: ComponentMetrics
+      properties:
+        duration:
+          description: Duration of the component export.
+          format: google-duration
+          type: string
+        endTime:
+          description: End timestamp of the component export.
+          format: google-datetime
+          type: string
+        retryCount:
+          description: Number of retries during the component export.
+          format: int32
+          type: integer
+        sizeGb:
+          description: Size of the exported component in gigabytes.
+          format: double
+          type: number
+        startTime:
+          description: Start timestamp of the component export.
+          format: google-datetime
+          type: string
+        type:
+          description: Type of the exported component.
+          enum:
+            - TYPE_UNSPECIFIED
+            - BQ_ESA
+            - DB
+            - FS
+            - ALL
+          enumDescriptions:
+            - Unspecified component type.
+            - BigQuery Elite System Activity component.
+            - Database component.
+            - File system component.
+            - Overall Export Job.
+          type: string
       type: object
     ControlledEgressConfig:
       description: Controlled egress configuration.
@@ -123,10 +176,10 @@ components:
       id: CustomDomain
       properties:
         domain:
-          description: Domain name.
+          description: Optional. Domain name.
           type: string
         state:
-          description: Domain state.
+          description: Output only. Domain state.
           enum:
             - CUSTOM_DOMAIN_STATE_UNSPECIFIED
             - UNVERIFIED
@@ -143,6 +196,7 @@ components:
             - ManagedCertificate is ready.
             - ManagedCertificate is not ready.
             - Status is not known.
+          readOnly: true
           type: string
       type: object
     Date:
@@ -206,7 +260,7 @@ components:
       id: EncryptionConfig
       properties:
         kmsKeyName:
-          description: Name of the CMEK key in KMS (input parameter).
+          description: Optional. Immutable. Name of the CMEK key in KMS (input parameter).
           type: string
         kmsKeyNameVersion:
           description: >-
@@ -260,6 +314,16 @@ components:
         metadata.json file in export artifact can be parsed as this message
       id: ExportMetadata
       properties:
+        esaMigrationToken:
+          description: >-
+            Opaque capability token for O2C Elite System Activity (ESA) direct
+            dataset migration, encrypted by the exporter with the export
+            encryption key (base64-encoded Cloud KMS ciphertext). It is minted
+            by the exporter together with the cloned source dataset; Looker Core
+            CLH decrypts it with the import's service account and presents the
+            plaintext to Looker Original when the import requests access to that
+            dataset.
+          type: string
         esaSourceDatasetId:
           description: >-
             Source BigQuery dataset (formatted as `project_id:dataset_id`) for
@@ -268,6 +332,16 @@ components:
         exportEncryptionKey:
           $ref: '#/components/schemas/ExportMetadataEncryptionKey'
           description: Encryption key that was used to encrypt the export artifacts.
+        exportMetrics:
+          $ref: '#/components/schemas/ExportMetrics'
+          description: Overall export metrics, timing, and component telemetry.
+        exportTime:
+          description: >-
+            A string of digits representing the number of microseconds since the
+            Unix epoch when the export was created. Used to identify the cloned
+            source Elite System Activity (ESA) BigQuery dataset for O2C direct
+            dataset migration.
+          type: string
         filePaths:
           description: >-
             List of files created as part of export artifact (excluding the
@@ -299,10 +373,12 @@ components:
             - SOURCE_UNSPECIFIED
             - LOOKER_CORE
             - LOOKER_ORIGINAL
+            - LOOKER_SELF_HOSTED
           enumDescriptions:
             - Source not specified
             - Source of export is Looker Core
             - Source of export is Looker Original
+            - Source of export is Self-Hosted Looker
           type: string
       type: object
     ExportMetadataEncryptionKey:
@@ -314,6 +390,21 @@ components:
           type: string
         version:
           description: Version of the CMEK.
+          type: string
+      type: object
+    ExportMetrics:
+      description: >-
+        ExportMetrics contains overall export execution metrics, timing, and
+        component telemetry.
+      id: ExportMetrics
+      properties:
+        componentMetrics:
+          description: Metrics and telemetry for each exported component.
+          items:
+            $ref: '#/components/schemas/ComponentMetrics'
+          type: array
+        instanceInternalName:
+          description: Internal name of the instance being exported.
           type: string
       type: object
     ImportInstanceRequest:
@@ -366,7 +457,10 @@ components:
           type: boolean
         adminSettings:
           $ref: '#/components/schemas/AdminSettings'
-          description: Looker Instance Admin settings.
+          description: Optional. Looker Instance Admin settings.
+        authType:
+          $ref: '#/components/schemas/AuthType'
+          description: Optional. Auth type for the Looker instance.
         catalogIntegrationOptOut:
           description: >-
             Optional. Indicates whether catalog integration is disabled for the
@@ -385,7 +479,7 @@ components:
           type: string
         consumerNetwork:
           description: >-
-            Network name in the consumer project. Format:
+            Optional. Network name in the consumer project. Format:
             `projects/{project}/global/networks/{network}`. Note that the
             consumer network may be in a different GCP project than the consumer
             project that is hosting the Looker Instance.
@@ -407,10 +501,10 @@ components:
           type: string
         customDomain:
           $ref: '#/components/schemas/CustomDomain'
-          description: Custom domain configuration for the instance.
+          description: Optional. Custom domain configuration for the instance.
         denyMaintenancePeriod:
           $ref: '#/components/schemas/DenyMaintenancePeriod'
-          description: Maintenance denial period for this instance.
+          description: Optional. Maintenance denial period for this instance.
         egressPublicIp:
           description: Output only. Public Egress IP (IPv4).
           readOnly: true
@@ -418,8 +512,8 @@ components:
         encryptionConfig:
           $ref: '#/components/schemas/EncryptionConfig'
           description: >-
-            Encryption configuration (CMEK). Only set if CMEK has been enabled
-            on the instance.
+            Optional. Encryption configuration (CMEK). Only set if CMEK has been
+            enabled on the instance.
         fipsEnabled:
           description: Optional. Whether FIPS is enabled on the Looker instance.
           type: boolean
@@ -463,10 +557,11 @@ components:
           type: string
         maintenanceSchedule:
           $ref: '#/components/schemas/MaintenanceSchedule'
-          description: Maintenance schedule for this instance.
+          description: Output only. Maintenance schedule for this instance.
+          readOnly: true
         maintenanceWindow:
           $ref: '#/components/schemas/MaintenanceWindow'
-          description: Maintenance window for this instance.
+          description: Optional. Maintenance window for this instance.
         name:
           description: >-
             Output only. Format:
@@ -475,12 +570,14 @@ components:
           type: string
         oauthConfig:
           $ref: '#/components/schemas/OAuthConfig'
-          description: Looker instance OAuth login settings.
+          description: Optional. Looker instance OAuth login settings.
         periodicExportConfig:
           $ref: '#/components/schemas/PeriodicExportConfig'
           description: Optional. Configuration for periodic export.
         platformEdition:
-          description: Platform edition.
+          description: >-
+            Optional. Platform edition. Marked as OPTIONAL for backward
+            compatibility, though it is required during instance creation.
           enum:
             - PLATFORM_EDITION_UNSPECIFIED
             - LOOKER_CORE_TRIAL
@@ -509,7 +606,7 @@ components:
             - Represents the Looker Core Trial Embed edition.
           type: string
         privateIpEnabled:
-          description: Whether private IP is enabled on the Looker instance.
+          description: Optional. Whether private IP is enabled on the Looker instance.
           type: boolean
         pscConfig:
           $ref: '#/components/schemas/PscConfig'
@@ -521,7 +618,7 @@ components:
             `private_ip_enabled` can be true.
           type: boolean
         publicIpEnabled:
-          description: Whether public IP is enabled on the Looker instance.
+          description: Optional. Whether public IP is enabled on the Looker instance.
           type: boolean
         releaseChannel:
           description: Optional. The selected release channel for the instance.
@@ -538,7 +635,7 @@ components:
           type: string
         reservedRange:
           description: >-
-            Name of a reserved IP address range within the
+            Optional. Name of a reserved IP address range within the
             Instance.consumer_network, to be used for private services access
             connection. May or may not be specified in a create request.
           type: string
@@ -1143,28 +1240,37 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1instances~1{instancesId}~1backups/post
+              #/paths/~1locations~1{locationsId}~1instances~1{instancesId}~1backups/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1instances~1{instancesId}~1backups~1{backupsId}/delete
+              #/paths/~1locations~1{locationsId}~1instances~1{instancesId}~1backups~1{backupsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1instances~1{instancesId}~1backups~1{backupsId}/get
+              #/paths/~1locations~1{locationsId}~1instances~1{instancesId}~1backups~1{backupsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1instances~1{instancesId}~1backups/get
+              #/paths/~1locations~1{locationsId}~1instances~1{instancesId}~1backups/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.instanceBackups
@@ -1186,72 +1292,95 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1instances/post
+            $ref: '#/paths/~1locations~1{locationsId}~1instances/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1instances~1{instancesId}/delete
+              #/paths/~1locations~1{locationsId}~1instances~1{instancesId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         export:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1instances~1{instancesId}:export/post
+              #/paths/~1locations~1{locationsId}~1instances~1{instancesId}:export/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1instances~1{instancesId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1instances~1{instancesId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         import:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1instances~1{instancesId}:import/post
+              #/paths/~1locations~1{locationsId}~1instances~1{instancesId}:import/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1instances/get
+            $ref: '#/paths/~1locations~1{locationsId}~1instances/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.instances
             openAPIDocKey: '200'
         patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1instances~1{instancesId}/patch
+            $ref: '#/paths/~1locations~1{locationsId}~1instances~1{instancesId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         restart:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1instances~1{instancesId}:restart/post
+              #/paths/~1locations~1{locationsId}~1instances~1{instancesId}:restart/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         restore:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1instances~1{instancesId}:restore/post
+              #/paths/~1locations~1{locationsId}~1instances~1{instancesId}:restore/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         undelete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1instances~1{instancesId}:undelete/post
+              #/paths/~1locations~1{locationsId}~1instances~1{instancesId}:undelete/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1273,13 +1402,17 @@ components:
       methods:
         get:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}/get'
+            $ref: '#/paths/~1locations~1{locationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1locations/get'
+            $ref: '#/paths/~1locations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.locations
@@ -1300,28 +1433,35 @@ components:
         cancel:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}:cancel/post
+              #/paths/~1locations~1{locationsId}~1operations~1{operationsId}:cancel/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}/delete
+              #/paths/~1locations~1{locationsId}~1operations~1{operationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1operations~1{operationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations/get
+            $ref: '#/paths/~1locations~1{locationsId}~1operations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -1347,11 +1487,11 @@ info:
   description: ''
   title: Looker (Google Cloud core) API
   version: v1
-  x-discovery-doc-revision: '20260812'
-  x-generated-date: '2026-08-20'
+  x-discovery-doc-revision: '20261202'
+  x-generated-date: '2026-12-11'
 openapi: 3.1.0
 paths:
-  /v1/projects/{projectsId}/locations:
+  /locations:
     get:
       description: >-
         Lists information about the supported locations for this service. This
@@ -1368,11 +1508,6 @@ paths:
         version.
       operationId: looker.projects.locations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: extraLocationTypes
           schema:
@@ -1414,16 +1549,11 @@ paths:
       - $ref: '#/components/parameters/quotaUser'
       - $ref: '#/components/parameters/uploadType'
       - $ref: '#/components/parameters/upload_protocol'
-  /v1/projects/{projectsId}/locations/{locationsId}:
+  /locations/{locationsId}:
     get:
       description: Gets information about a location.
       operationId: looker.projects.locations.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -1442,16 +1572,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/instances:
+  /locations/{locationsId}/instances:
     get:
       description: Lists Instances in a given project and location.
       operationId: looker.projects.locations.instances.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -1488,11 +1613,6 @@ paths:
       operationId: looker.projects.locations.instances.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -1518,16 +1638,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/instances/{instancesId}:
+  /locations/{locationsId}/instances/{instancesId}:
     delete:
       description: Delete instance.
       operationId: looker.projects.locations.instances.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -1559,11 +1674,6 @@ paths:
       operationId: looker.projects.locations.instances.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -1590,11 +1700,6 @@ paths:
       description: Update Instance.
       operationId: looker.projects.locations.instances.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -1627,16 +1732,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/instances/{instancesId}/backups:
+  /locations/{locationsId}/instances/{instancesId}/backups:
     get:
       description: List backups of Looker instance.
       operationId: looker.projects.locations.instances.backups.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -1678,11 +1778,6 @@ paths:
       operationId: looker.projects.locations.instances.backups.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -1709,16 +1804,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/instances/{instancesId}/backups/{backupsId}:
+  /locations/{locationsId}/instances/{instancesId}/backups/{backupsId}:
     delete:
       description: Delete backup.
       operationId: looker.projects.locations.instances.backups.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -1751,11 +1841,6 @@ paths:
       operationId: looker.projects.locations.instances.backups.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -1783,17 +1868,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/instances/{instancesId}:export:
+  /locations/{locationsId}/instances/{instancesId}:export:
     parameters: *ref_1
     post:
       description: Export instance.
       operationId: looker.projects.locations.instances.export
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -1821,17 +1901,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/instances/{instancesId}:import:
+  /locations/{locationsId}/instances/{instancesId}:import:
     parameters: *ref_1
     post:
       description: Import instance.
       operationId: looker.projects.locations.instances.import
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -1859,17 +1934,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/instances/{instancesId}:restart:
+  /locations/{locationsId}/instances/{instancesId}:restart:
     parameters: *ref_1
     post:
       description: Restart instance.
       operationId: looker.projects.locations.instances.restart
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -1897,17 +1967,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/instances/{instancesId}:restore:
+  /locations/{locationsId}/instances/{instancesId}:restore:
     parameters: *ref_1
     post:
       description: Restore Looker instance.
       operationId: looker.projects.locations.instances.restore
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -1935,17 +2000,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/instances/{instancesId}:undelete:
+  /locations/{locationsId}/instances/{instancesId}:undelete:
     parameters: *ref_1
     post:
       description: Undeletes Looker instance.
       operationId: looker.projects.locations.instances.undelete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -1973,18 +2033,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/operations:
+  /locations/{locationsId}/operations:
     get:
       description: >-
         Lists operations that match the specified filter in the request. If the
         server doesn't support this method, it returns `UNIMPLEMENTED`.
       operationId: looker.projects.locations.operations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2020,7 +2075,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/operations/{operationsId}:
+  /locations/{locationsId}/operations/{operationsId}:
     delete:
       description: >-
         Deletes a long-running operation. This method indicates that the client
@@ -2029,11 +2084,6 @@ paths:
         `google.rpc.Code.UNIMPLEMENTED`.
       operationId: looker.projects.locations.operations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2064,11 +2114,6 @@ paths:
       operationId: looker.projects.locations.operations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2091,7 +2136,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/operations/{operationsId}:cancel:
+  /locations/{locationsId}/operations/{operationsId}:cancel:
     parameters: *ref_1
     post:
       description: >-
@@ -2106,11 +2151,6 @@ paths:
         `1`, corresponding to `Code.CANCELLED`.
       operationId: looker.projects.locations.operations.cancel
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2139,4 +2179,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
 servers:
-  - url: https://looker.googleapis.com
+  - url: https://looker.googleapis.com/v1/projects/{projectsId}
+    variables:
+      projectsId:
+        description: >-
+          Google Cloud project id. Resolved from the GOOGLE_PROJECT environment
+          variable when it is set (x-stackQL-envVar); otherwise it must be
+          supplied on every query as WHERE projectsId = '<project>'. A WHERE
+          value always takes precedence over the environment.
+        x-stackQL-envVar: GOOGLE_PROJECT

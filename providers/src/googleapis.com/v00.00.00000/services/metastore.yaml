@@ -264,6 +264,39 @@ components:
             projects/{project_id}/locations/{location}/services/{service_id}
           type: string
       type: object
+    BackfillStatus:
+      description: Backfill status for the migration execution.
+      id: BackfillStatus
+      properties:
+        migrationSummary:
+          $ref: '#/components/schemas/MigrationSummary'
+          description: >-
+            Output only. Summary of the migration results. This is populated
+            after the backfill or dry run is finished.
+          readOnly: true
+        reportPath:
+          description: >-
+            Output only. The Cloud Storage path where the backfill or dry run
+            report is written. Format: "gs://path-to-report".
+          readOnly: true
+          type: string
+        state:
+          description: Output only. The current state of the backfill (or dry run).
+          enum:
+            - STATE_UNSPECIFIED
+            - PENDING
+            - RUNNING
+            - SUCCEEDED
+            - FAILED
+          enumDescriptions:
+            - The backfill state is unspecified.
+            - Waiting to start.
+            - Backfill in progress.
+            - Backfill complete, report is available
+            - Backfill failed; check report for details
+          readOnly: true
+          type: string
+      type: object
     Backup:
       description: The details of a backup resource.
       id: Backup
@@ -314,6 +347,68 @@ components:
             - The backup failed.
             - The backup is being restored.
           readOnly: true
+          type: string
+      type: object
+    BigLakeMetastoreMigrationConfig:
+      description: >-
+        Defines the configuration required to migrate metadata from a Dataproc
+        Metastore service to BigLake Metastore.
+      id: BigLakeMetastoreMigrationConfig
+      properties:
+        backfillStatus:
+          $ref: '#/components/schemas/BackfillStatus'
+          description: 'Output only. '
+          readOnly: true
+        conflictPolicy:
+          description: >-
+            Optional. The policy to handle conflicts when migrating resources,
+            defaults to SKIP if not specified.
+          enum:
+            - CONFLICT_POLICY_UNSPECIFIED
+            - SKIP
+            - OVERWRITE
+          enumDescriptions:
+            - The conflict policy is unspecified.
+            - Skip migrating resources that already exist in the target catalog.
+            - Update resources that already exist in the target catalog.
+          type: string
+        dryRun:
+          description: >-
+            Optional. If true, performs discovery of requested resources and
+            analysis against the target catalog to come up with a plan for each
+            resource (e.g. Create, Update, Skip, etc.). No metadata is actually
+            migrated.
+          type: boolean
+        hiveConfig:
+          $ref: '#/components/schemas/HiveConfig'
+          description: >-
+            Optional. At least one of hive_config or iceberg_config must be
+            provided, otherwise, a validation error will be thrown. If only one
+            is provided, the service only migrates tables of that specific type.
+            If both are provided, both Hive and Iceberg tables will be
+            migrated.Configuration for migrating Hive tables to a BigLake Hive
+            catalog.
+        icebergConfig:
+          $ref: '#/components/schemas/IcebergConfig'
+          description: >-
+            Optional. Configuration for migrating Iceberg tables to a BigLake
+            Iceberg REST catalog.
+        mode:
+          description: Required. Defines the behavior of the migration execution.
+          enum:
+            - MIGRATION_MODE_UNSPECIFIED
+            - BACKFILL
+          enumDescriptions:
+            - The migration mode is unspecified.
+            - >-
+              Performs the metadata migration of requested resources. The
+              migration completes once the backfill is finished.
+          type: string
+        reportPath:
+          description: >-
+            Optional. The Cloud Storage path where the backfill / dry run report
+            should be written. If not provided, the report will be generated in
+            the service's artifacts bucket. Format: "gs://path/to/folder"
           type: string
       type: object
     Binding:
@@ -411,134 +506,58 @@ components:
       id: CancelOperationRequest
       properties: {}
       type: object
-    CdcConfig:
-      description: >-
-        Configuration information to start the Change Data Capture (CDC) streams
-        from customer database to backend database of Dataproc Metastore.
-      id: CdcConfig
+    CatalogReport:
+      description: Aggregated report at the catalog level.
+      id: CatalogReport
       properties:
-        bucket:
-          description: >-
-            Optional. The bucket to write the intermediate stream event data in.
-            The bucket name must be without any prefix like "gs://". See the
-            bucket naming requirements
-            (https://cloud.google.com/storage/docs/buckets#naming). This field
-            is optional. If not set, the Artifacts Cloud Storage bucket will be
-            used.
+        catalog:
+          description: 'The name of the catalog (format: projects/*/catalogs/*).'
           type: string
-        password:
-          description: >-
-            Required. Input only. The password for the user that Datastream
-            service should use for the MySQL connection. This field is not
-            returned on request.
+        catalogType:
+          description: The type of catalog.
+          enum:
+            - CATALOG_TYPE_UNSPECIFIED
+            - HIVE
+            - ICEBERG
+          enumDescriptions:
+            - The catalog type is unspecified.
+            - BigLake Metastore Hive catalog.
+            - BigLake Metastore Iceberg REST catalog.
           type: string
-        reverseProxySubnet:
-          description: >-
-            Required. The URL of the subnetwork resource to create the VM
-            instance hosting the reverse proxy in. More context in
-            https://cloud.google.com/datastream/docs/private-connectivity#reverse-csql-proxy
-            The subnetwork should reside in the network provided in the request
-            that Datastream will peer to and should be in the same region as
-            Datastream, in the following format.
-            projects/{project_id}/regions/{region_id}/subnetworks/{subnetwork_id}
-          type: string
-        rootPath:
-          description: >-
-            Optional. The root path inside the Cloud Storage bucket. The stream
-            event data will be written to this path. The default value is
-            /migration.
-          type: string
-        subnetIpRange:
-          description: Required. A /29 CIDR IP range for peering with datastream.
-          type: string
-        username:
-          description: >-
-            Required. The username that the Datastream service should use for
-            the MySQL connection.
-          type: string
-        vpcNetwork:
-          description: >-
-            Required. Fully qualified name of the Cloud SQL instance's VPC
-            network or the shared VPC network that Datastream will peer to, in
-            the following format:
-            projects/{project_id}/locations/global/networks/{network_id}. More
-            context in
-            https://cloud.google.com/datastream/docs/network-connectivity-options#privateconnectivity
-          type: string
+        databaseReports:
+          additionalProperties:
+            $ref: '#/components/schemas/DatabaseReport'
+          description: A map of database names to their respective reports.
+          type: object
       type: object
-    CloudSQLConnectionConfig:
-      description: >-
-        Configuration information to establish customer database connection
-        before the cutover phase of migration
-      id: CloudSQLConnectionConfig
+    CatalogSummary:
+      description: Summary of results for a specific destination catalog.
+      id: CatalogSummary
       properties:
-        hiveDatabaseName:
-          description: Required. The hive database name.
-          type: string
-        instanceConnectionName:
+        catalog:
           description: >-
-            Required. Cloud SQL database connection name
-            (project_id:region:instance_name)
+            Output only. The catalog resource name (format:
+            projects/*/catalogs/*).
+          readOnly: true
           type: string
-        ipAddress:
-          description: Required. The private IP address of the Cloud SQL instance.
+        catalogType:
+          description: Output only. The type of the catalog.
+          enum:
+            - CATALOG_TYPE_UNSPECIFIED
+            - HIVE
+            - ICEBERG
+          enumDescriptions:
+            - The catalog type is unspecified.
+            - BigLake Metastore Hive catalog.
+            - BigLake Metastore Iceberg REST catalog.
+          readOnly: true
           type: string
-        natSubnet:
-          description: >-
-            Required. The relative resource name of the subnetwork to be used
-            for Private Service Connect. Note that this cannot be a regular
-            subnet and is used only for NAT.
-            (https://cloud.google.com/vpc/docs/about-vpc-hosted-services#psc-subnets)
-            This subnet is used to publish the SOCKS5 proxy service. The subnet
-            size must be at least /29 and it should reside in a network through
-            which the Cloud SQL instance is accessible. The resource name should
-            be in the format,
-            projects/{project_id}/regions/{region_id}/subnetworks/{subnetwork_id}
-          type: string
-        password:
-          description: >-
-            Required. Input only. The password for the user that Dataproc
-            Metastore service will be using to connect to the database. This
-            field is not returned on request.
-          type: string
-        port:
-          description: Required. The network port of the database.
-          format: int32
-          type: integer
-        proxySubnet:
-          description: >-
-            Required. The relative resource name of the subnetwork to deploy the
-            SOCKS5 proxy service in. The subnetwork should reside in a network
-            through which the Cloud SQL instance is accessible. The resource
-            name should be in the format,
-            projects/{project_id}/regions/{region_id}/subnetworks/{subnetwork_id}
-          type: string
-        username:
-          description: >-
-            Required. The username that Dataproc Metastore service will use to
-            connect to the database.
-          type: string
-      type: object
-    CloudSQLMigrationConfig:
-      description: >-
-        Deprecated: Migrations to Dataproc Metastore are no longer supported.
-        Use BigLake Metastore migration instead. Configuration information for
-        migrating from self-managed hive metastore on Google Cloud using Cloud
-        SQL as the backend database to Dataproc Metastore.
-      id: CloudSQLMigrationConfig
-      properties:
-        cdcConfig:
-          $ref: '#/components/schemas/CdcConfig'
-          description: >-
-            Required. Configuration information to start the Change Data Capture
-            (CDC) streams from customer database to backend database of Dataproc
-            Metastore. Dataproc Metastore switches to using its backend database
-            after the cutover phase of migration.
-        cloudSqlConnectionConfig:
-          $ref: '#/components/schemas/CloudSQLConnectionConfig'
-          description: >-
-            Required. Configuration information to establish customer database
-            connection before the cutover phase of migration
+        databaseSummaries:
+          description: Output only. Summary of results for each database in the catalog.
+          items:
+            $ref: '#/components/schemas/DatabaseSummary'
+          readOnly: true
+          type: array
       type: object
     CompleteMigrationRequest:
       description: Request message for DataprocMetastore.CompleteMigration.
@@ -646,6 +665,80 @@ components:
             - Database dump contains Avro files.
           type: string
       type: object
+    DatabaseReport:
+      description: Aggregated report at the database level.
+      id: DatabaseReport
+      properties:
+        database:
+          description: The name of the database.
+          type: string
+        executionPlan:
+          $ref: '#/components/schemas/ExecutionPlan'
+          description: >-
+            The discovered intent for the database (what we found and what we
+            planned).
+        executionResult:
+          $ref: '#/components/schemas/ExecutionResult'
+          description: The actual outcome of the database migration.
+        tableReports:
+          additionalProperties:
+            $ref: '#/components/schemas/TableReport'
+          description: A map of table names to their respective reports.
+          type: object
+      type: object
+    DatabaseSummary:
+      description: Summary of results for a specific database in a catalog.
+      id: DatabaseSummary
+      properties:
+        database:
+          description: Output only. The name of the database.
+          readOnly: true
+          type: string
+        planAction:
+          description: Output only. The migration plan action for the database.
+          enum:
+            - ACTION_UNSPECIFIED
+            - CREATE
+            - UPDATE
+            - SKIP
+            - DEPENDENCY_FAILURE
+            - ERROR
+          enumDescriptions:
+            - The action is unspecified.
+            - Resource missing; will be created.
+            - >-
+              Resource exists at the target, but differs from the source; will
+              be updated.
+            - Resource exists at the target; no changes will be made.
+            - >-
+              Resource cannot be migrated due to a dependency failure (e.g.,
+              parent resource missing).
+            - Resource cannot be migrated due to an error during discovery.
+          readOnly: true
+          type: string
+        resultStatus:
+          description: >-
+            Output only. The migration result status for the database. This is
+            only set if the migration is not a dry run.
+          enum:
+            - STATE_UNSPECIFIED
+            - SUCCEEDED
+            - FAILED
+            - SKIPPED
+          enumDescriptions:
+            - The state is unspecified.
+            - The resource was migrated successfully.
+            - The resource failed to migrate.
+            - The resource was skipped and will not be migrated.
+          readOnly: true
+          type: string
+        tableSummary:
+          $ref: '#/components/schemas/TableSummary'
+          description: >-
+            Output only. Aggregated summary of results for all tables in the
+            database.
+          readOnly: true
+      type: object
     Empty:
       description: >-
         A generic empty message that you can re-use to avoid defining duplicated
@@ -679,6 +772,69 @@ components:
             Additional structured details about this error.Keys define the
             failure items. Value describes the exception or details of the item.
           type: object
+      type: object
+    ExecutionPlan:
+      description: >-
+        Represents the migration plan for a specific resource (e.g. Database,
+        Table).
+      id: ExecutionPlan
+      properties:
+        action:
+          description: The action that will be taken for a resource during migration.
+          enum:
+            - ACTION_UNSPECIFIED
+            - CREATE
+            - UPDATE
+            - SKIP
+            - DEPENDENCY_FAILURE
+            - ERROR
+          enumDescriptions:
+            - The action is unspecified.
+            - Resource missing; will be created.
+            - >-
+              Resource exists at the target, but differs from the source; will
+              be updated.
+            - Resource exists at the target; no changes will be made.
+            - >-
+              Resource cannot be migrated due to a dependency failure (e.g.,
+              parent resource missing).
+            - Resource cannot be migrated due to an error during discovery.
+          type: string
+        diffs:
+          additionalProperties:
+            $ref: '#/components/schemas/ValueDiff'
+          description: A map of field names to their respective value diff.
+          type: object
+        reason:
+          description: A human-readable string explaining why the action was chosen.
+          type: string
+      type: object
+    ExecutionResult:
+      description: >-
+        Represents the actual migration result for a specific resource (e.g.
+        Database, Table).
+      id: ExecutionResult
+      properties:
+        errorMessage:
+          description: Description of the error if the state is FAILED.
+          type: string
+        remediation:
+          description: Remediation steps for the error if the state is FAILED.
+          type: string
+        state:
+          description: Output only. The state of the migration for a resource.
+          enum:
+            - STATE_UNSPECIFIED
+            - SUCCEEDED
+            - FAILED
+            - SKIPPED
+          enumDescriptions:
+            - The state is unspecified.
+            - The resource was migrated successfully.
+            - The resource failed to migrate.
+            - The resource was skipped and will not be migrated.
+          readOnly: true
+          type: string
       type: object
     ExportMetadataRequest:
       description: Request message for DataprocMetastore.ExportMetadata.
@@ -852,6 +1008,25 @@ components:
             version.
           type: string
       type: object
+    HiveConfig:
+      description: Configuration for migrating Hive metadata.
+      id: HiveConfig
+      properties:
+        catalog:
+          description: >-
+            Required. The target catalog for migrated databases and tables.
+            Format: "projects/{project_id_or_number}/catalogs/{catalog_id}"
+          type: string
+        databases:
+          description: >-
+            Required. The list of databases to migrate to the Hive catalog. Use
+            "*" to migrate all databases. Note: If Iceberg tables exist in these
+            databases, they will only be migrated if iceberg_config is also
+            specified.
+          items:
+            type: string
+          type: array
+      type: object
     HiveMetastoreConfig:
       description: >-
         Specifies configuration information specific to running Hive metastore
@@ -925,6 +1100,25 @@ components:
           description: The semantic version of the Hive Metastore software.
           type: string
       type: object
+    IcebergConfig:
+      description: Configuration for migrating Iceberg metadata.
+      id: IcebergConfig
+      properties:
+        catalog:
+          description: >-
+            Required. The target catalog for migrated Iceberg metadata. Format:
+            "projects/{project_id_or_number}/catalogs/{catalog_id}"
+          type: string
+        namespaces:
+          description: >-
+            Required. The list of namespaces to migrate to the Iceberg REST
+            catalog. Use "*" to migrate all namespaces. Note: If Hive tables
+            exist in these namespaces, they will only be migrated if hive_config
+            is also specified.
+          items:
+            type: string
+          type: array
+      type: object
     KerberosConfig:
       description: Configuration information for a Kerberos principal.
       id: KerberosConfig
@@ -946,6 +1140,33 @@ components:
             the KDC to authenticate as. A typical principal is of the form
             primary/instance@REALM, but there is no exact format.
           type: string
+      type: object
+    LakehouseProxyConfig:
+      description: >-
+        Configuration for Dataproc Metastore to Lakehouse proxy routing.In a
+        phased migration, namespaces are migrated from Dataproc Metastore to a
+        Lakehouse Iceberg REST Catalog in batches. Between and after migration
+        phases, the metastore service operates in PROXY state where requests for
+        migrated namespaces are forwarded to the Lakehouse catalog while
+        unmigrated namespaces continue to be served locally by DPMS.
+      id: LakehouseProxyConfig
+      properties:
+        catalog:
+          description: >-
+            Output only. The Lakehouse Iceberg REST Catalog where requests are
+            being proxied to. Format:
+            projects/{project_id_or_number}/catalogs/{catalog_id}.
+          readOnly: true
+          type: string
+        namespaces:
+          description: >-
+            Output only. The list of namespaces currently proxied to the
+            Lakehouse catalog. As each migration batch completes, newly migrated
+            namespaces are added to this list.
+          items:
+            type: string
+          readOnly: true
+          type: array
       type: object
     LatestBackup:
       description: The details of the latest scheduled backup.
@@ -1378,15 +1599,11 @@ components:
       description: The details of a migration execution resource.
       id: MigrationExecution
       properties:
-        cloudSqlMigrationConfig:
-          $ref: '#/components/schemas/CloudSQLMigrationConfig'
-          deprecated: true
+        biglakeMetastoreMigrationConfig:
+          $ref: '#/components/schemas/BigLakeMetastoreMigrationConfig'
           description: >-
-            Deprecated: Migrations to Dataproc Metastore are no longer
-            supported. Use BigLake Metastore migration instead. Configuration
-            information specific to migrating from self-managed hive metastore
-            on Google Cloud using Cloud SQL as the backend database to Dataproc
-            Metastore.
+            Configuration information specific to migrating from Dataproc
+            Metastore to BigLake Metastore.
         createTime:
           description: Output only. The time when the migration execution was started.
           format: google-datetime
@@ -1465,6 +1682,62 @@ components:
           description: >-
             Output only. Additional information about the current state of the
             migration execution.
+          readOnly: true
+          type: string
+      type: object
+    MigrationReport:
+      description: >-
+        Report containing the results of a migration run. This report is
+        generated at the specified path in the BigLakeMetastoreMigrationConfig
+        after the backfill is complete, or when a dry run is executed.
+      id: MigrationReport
+      properties:
+        catalogReports:
+          description: >-
+            Output only. Detailed results for each catalog involved in the
+            migration.
+          items:
+            $ref: '#/components/schemas/CatalogReport'
+          readOnly: true
+          type: array
+        summary:
+          $ref: '#/components/schemas/MigrationSummary'
+          description: Output only. High-level summary of the migration results.
+          readOnly: true
+      type: object
+    MigrationSummary:
+      description: Summary of the migration results.
+      id: MigrationSummary
+      properties:
+        catalogSummaries:
+          description: >-
+            Output only. Summary of results for each catalog involved in the
+            migration.
+          items:
+            $ref: '#/components/schemas/CatalogSummary'
+          readOnly: true
+          type: array
+        createTime:
+          description: >-
+            Output only. The UTC time when the source metadata read was
+            initiated.
+          format: google-datetime
+          readOnly: true
+          type: string
+        dryRun:
+          description: Output only. Whether the migration was a dry run.
+          readOnly: true
+          type: boolean
+        endTime:
+          description: Output only. The UTC time when the report was written.
+          format: google-datetime
+          readOnly: true
+          type: string
+        service:
+          description: >-
+            Output only. The Dataproc Metastore service name (format:
+            projects/*/locations/*/services/*) on which the migration was
+            executed.
           readOnly: true
           type: string
       type: object
@@ -1608,6 +1881,35 @@ components:
           type: string
         verb:
           description: Output only. Name of the verb executed by the operation.
+          readOnly: true
+          type: string
+      type: object
+    PartitionReport:
+      description: Partition migration report for a Hive table.
+      id: PartitionReport
+      properties:
+        partitionFailedCount:
+          description: The number of partitions that failed to migrate at the target.
+          format: int64
+          type: string
+        partitionSuccessCount:
+          description: The number of partitions successfully migrated at the target.
+          format: int64
+          type: string
+        state:
+          description: Output only. The state of the partition migration.
+          enum:
+            - STATE_UNSPECIFIED
+            - SUCCEEDED
+            - PARTIALLY_SUCCEEDED
+            - FAILED
+          enumDescriptions:
+            - The state is unspecified.
+            - All partitions migrated successfully at the target.
+            - >-
+              Some partitions migrated successfully at the target, but others
+              failed.
+            - All partitions failed to migrate at the target.
           readOnly: true
           type: string
       type: object
@@ -1974,6 +2276,12 @@ components:
             type: string
           description: User-defined labels for the metastore service.
           type: object
+        lakehouseProxyConfig:
+          $ref: '#/components/schemas/LakehouseProxyConfig'
+          description: >-
+            Output only. The Lakehouse proxy routing configuration for the
+            metastore service.
+          readOnly: true
         maintenanceWindow:
           $ref: '#/components/schemas/MaintenanceWindow'
           description: >-
@@ -2152,6 +2460,14 @@ components:
         migrationExecution:
           $ref: '#/components/schemas/MigrationExecution'
           description: Required. The configuration details for the migration.
+        migrationExecutionId:
+          description: >-
+            Optional. The ID to use for the migration execution, which will
+            become the final component of the migration execution's resource
+            name. If not specified, a UUID will be generated.This value must be
+            between 2 and 63 characters long inclusive, begin with a letter, end
+            with a letter or number, and valid characters are a-z0-9-.
+          type: string
         requestId:
           description: >-
             Optional. A request ID. Specify a unique request ID to allow the
@@ -2233,6 +2549,79 @@ components:
             to which this status belongs
           type: string
       type: object
+    TableReport:
+      description: Aggregated report at the table level.
+      id: TableReport
+      properties:
+        executionPlan:
+          $ref: '#/components/schemas/ExecutionPlan'
+          description: >-
+            The discovered intent for the table (what we found and what we
+            planned).
+        executionResult:
+          $ref: '#/components/schemas/ExecutionResult'
+          description: The actual outcome of the table migration.
+        partitionDiscoveredCount:
+          description: >-
+            The total number of partitions identified at the source during
+            discovery. This is only relevant for Hive Partitioned tables.
+          format: int64
+          type: string
+        partitionReport:
+          $ref: '#/components/schemas/PartitionReport'
+          description: >-
+            Report containing the results of partition migration for this table.
+            This is only relevant for Hive Partitioned tables.
+        table:
+          description: The name of the table.
+          type: string
+      type: object
+    TableSummary:
+      description: Aggregated summary of results for all tables in a database.
+      id: TableSummary
+      properties:
+        partitionDiscoveredCount:
+          description: >-
+            Output only. Partition migration summary across all Hive tables in
+            the database.The total number of partitions discovered at the
+            source.
+          format: int64
+          readOnly: true
+          type: string
+        partitionFailedCount:
+          description: >-
+            Output only. The total number of partitions that failed to migrate
+            at the target.
+          format: int64
+          readOnly: true
+          type: string
+        partitionSuccessCount:
+          description: >-
+            Output only. The total number of partitions successfully migrated at
+            the target.
+          format: int64
+          readOnly: true
+          type: string
+        planCounts:
+          additionalProperties:
+            format: int64
+            type: string
+          description: >-
+            Output only. Number of tables with a specific migration plan action.
+            The key is the action name (e.g. CREATE, UPDATE, SKIP, etc.).
+          readOnly: true
+          type: object
+        resultCounts:
+          additionalProperties:
+            format: int64
+            type: string
+          description: >-
+            Output only. Number of tables with a specific migration result
+            status. The key is the status name (e.g. SUCCEEDED, FAILED, SKIPPED,
+            etc.). This is only set if the migration is not a dry run.
+          readOnly: true
+          type: object
+      type: object
     TelemetryConfig:
       description: Telemetry Configuration for the Dataproc Metastore service.
       id: TelemetryConfig
@@ -2277,6 +2666,19 @@ components:
             type: string
           type: array
       type: object
+    ValueDiff:
+      description: >-
+        A field-level metadata mismatch for a resource between the source and
+        target.
+      id: ValueDiff
+      properties:
+        sourceValue:
+          description: The value of the field at the source.
+          type: string
+        targetValue:
+          description: The value of the field at the target.
+          type: string
+      type: object
   securitySchemes:
     Oauth2:
       description: Oauth 2.0 implicit authentication
@@ -2303,28 +2705,37 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1backups/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1backups/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1backups~1{backupsId}/delete
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1backups~1{backupsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1backups~1{backupsId}/get
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1backups~1{backupsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1backups/get
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1backups/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.backups
@@ -2347,7 +2758,9 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1backups~1{backupsId}:getIamPolicy/get
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1backups~1{backupsId}:getIamPolicy/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -2355,7 +2768,10 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1backups~1{backupsId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1backups~1{backupsId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2377,7 +2793,9 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1databases~1{databasesId}:getIamPolicy/get
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1databases~1{databasesId}:getIamPolicy/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -2385,7 +2803,10 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1databases~1{databasesId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1databases~1{databasesId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2406,29 +2827,36 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1federations/post
+            $ref: '#/paths/~1locations~1{locationsId}~1federations/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1federations~1{federationsId}/delete
+              #/paths/~1locations~1{locationsId}~1federations~1{federationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1federations~1{federationsId}/get
+              #/paths/~1locations~1{locationsId}~1federations~1{federationsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1federations/get
+            $ref: '#/paths/~1locations~1{locationsId}~1federations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.federations
@@ -2436,7 +2864,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1federations~1{federationsId}/patch
+              #/paths/~1locations~1{locationsId}~1federations~1{federationsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2459,7 +2890,9 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1federations~1{federationsId}:getIamPolicy/get
+              #/paths/~1locations~1{locationsId}~1federations~1{federationsId}:getIamPolicy/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -2467,14 +2900,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1federations~1{federationsId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1federations~1{federationsId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1federations~1{federationsId}:testIamPermissions/post
+              #/paths/~1locations~1{locationsId}~1federations~1{federationsId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2495,13 +2934,17 @@ components:
       methods:
         get:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}/get'
+            $ref: '#/paths/~1locations~1{locationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1locations/get'
+            $ref: '#/paths/~1locations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.locations
@@ -2522,21 +2965,28 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1metadataImports/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1metadataImports/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1metadataImports~1{metadataImportsId}/get
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1metadataImports~1{metadataImportsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1metadataImports/get
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1metadataImports/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.metadataImports
@@ -2544,7 +2994,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1metadataImports~1{metadataImportsId}/patch
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1metadataImports~1{metadataImportsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2566,21 +3019,27 @@ components:
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1migrationExecutions~1{migrationExecutionsId}/delete
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1migrationExecutions~1{migrationExecutionsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1migrationExecutions~1{migrationExecutionsId}/get
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1migrationExecutions~1{migrationExecutionsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1migrationExecutions/get
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1migrationExecutions/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.migrationExecutions
@@ -2603,28 +3062,35 @@ components:
         cancel:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}:cancel/post
+              #/paths/~1locations~1{locationsId}~1operations~1{operationsId}:cancel/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}/delete
+              #/paths/~1locations~1{locationsId}~1operations~1{operationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1operations~1{operationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations/get
+            $ref: '#/paths/~1locations~1{locationsId}~1operations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -2646,63 +3112,83 @@ components:
         alter_location:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}:alterLocation/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}:alterLocation/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         alter_table_properties:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}:alterTableProperties/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}:alterTableProperties/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         cancel_migration:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}:cancelMigration/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}:cancelMigration/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         complete_migration:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}:completeMigration/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}:completeMigration/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services/post
+            $ref: '#/paths/~1locations~1{locationsId}~1services/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}/delete
+            $ref: '#/paths/~1locations~1{locationsId}~1services~1{servicesId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         export_metadata:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}:exportMetadata/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}:exportMetadata/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1services~1{servicesId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services/get
+            $ref: '#/paths/~1locations~1{locationsId}~1services/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.services
@@ -2710,35 +3196,49 @@ components:
         move_table_to_database:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}:moveTableToDatabase/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}:moveTableToDatabase/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}/patch
+            $ref: '#/paths/~1locations~1{locationsId}~1services~1{servicesId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         query_metadata:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}:queryMetadata/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}:queryMetadata/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         restore:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}:restore/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}:restore/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         start_migration:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}:startMigration/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}:startMigration/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2761,7 +3261,9 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}:getIamPolicy/get
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}:getIamPolicy/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -2769,14 +3271,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}:testIamPermissions/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2798,7 +3306,9 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1databases~1{databasesId}~1tables~1{tablesId}:getIamPolicy/get
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1databases~1{databasesId}~1tables~1{tablesId}:getIamPolicy/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -2806,7 +3316,10 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1services~1{servicesId}~1databases~1{databasesId}~1tables~1{tablesId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1services~1{servicesId}~1databases~1{databasesId}~1tables~1{tablesId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2834,11 +3347,11 @@ info:
     of metastore services.
   title: Dataproc Metastore API
   version: v1
-  x-discovery-doc-revision: '20260811'
-  x-generated-date: '2026-08-20'
+  x-discovery-doc-revision: '20261201'
+  x-generated-date: '2026-12-11'
 openapi: 3.1.0
 paths:
-  /v1/projects/{projectsId}/locations:
+  /locations:
     get:
       description: >-
         Lists information about the supported locations for this service.This
@@ -2854,11 +3367,6 @@ paths:
         path based on the specific service implementation and version.
       operationId: metastore.projects.locations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: extraLocationTypes
           schema:
@@ -2900,16 +3408,11 @@ paths:
       - $ref: '#/components/parameters/quotaUser'
       - $ref: '#/components/parameters/uploadType'
       - $ref: '#/components/parameters/upload_protocol'
-  /v1/projects/{projectsId}/locations/{locationsId}:
+  /locations/{locationsId}:
     get:
       description: Gets information about a location.
       operationId: metastore.projects.locations.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2928,16 +3431,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/federations:
+  /locations/{locationsId}/federations:
     get:
       description: Lists federations in a project and location.
       operationId: metastore.projects.locations.federations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2978,11 +3476,6 @@ paths:
       operationId: metastore.projects.locations.federations.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3012,16 +3505,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/federations/{federationsId}:
+  /locations/{locationsId}/federations/{federationsId}:
     delete:
       description: Deletes a single federation.
       operationId: metastore.projects.locations.federations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3053,11 +3541,6 @@ paths:
       operationId: metastore.projects.locations.federations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3084,11 +3567,6 @@ paths:
       description: Updates the fields of a federation.
       operationId: metastore.projects.locations.federations.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3125,18 +3603,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/federations/{federationsId}:getIamPolicy:
+  /locations/{locationsId}/federations/{federationsId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. Returns an empty policy
         if the resource exists and does not have a policy set.
       operationId: metastore.projects.locations.federations.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3165,7 +3638,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/federations/{federationsId}:setIamPolicy:
+  /locations/{locationsId}/federations/{federationsId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -3174,11 +3647,6 @@ paths:
         PERMISSION_DENIED errors.
       operationId: metastore.projects.locations.federations.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3206,7 +3674,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/federations/{federationsId}:testIamPermissions:
+  /locations/{locationsId}/federations/{federationsId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -3217,11 +3685,6 @@ paths:
         authorization checking. This operation may "fail open" without warning.
       operationId: metastore.projects.locations.federations.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3249,18 +3712,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/operations:
+  /locations/{locationsId}/operations:
     get:
       description: >-
         Lists operations that match the specified filter in the request. If the
         server doesn't support this method, it returns UNIMPLEMENTED.
       operationId: metastore.projects.locations.operations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3296,7 +3754,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/operations/{operationsId}:
+  /locations/{locationsId}/operations/{operationsId}:
     delete:
       description: >-
         Deletes a long-running operation. This method indicates that the client
@@ -3305,11 +3763,6 @@ paths:
         google.rpc.Code.UNIMPLEMENTED.
       operationId: metastore.projects.locations.operations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3340,11 +3793,6 @@ paths:
       operationId: metastore.projects.locations.operations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3367,7 +3815,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/operations/{operationsId}:cancel:
+  /locations/{locationsId}/operations/{operationsId}:cancel:
     parameters: *ref_1
     post:
       description: >-
@@ -3382,11 +3830,6 @@ paths:
         1, corresponding to Code.CANCELLED.
       operationId: metastore.projects.locations.operations.cancel
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3414,16 +3857,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services:
+  /locations/{locationsId}/services:
     get:
       description: Lists services in a project and location.
       operationId: metastore.projects.locations.services.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3464,11 +3902,6 @@ paths:
       operationId: metastore.projects.locations.services.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3498,16 +3931,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}:
+  /locations/{locationsId}/services/{servicesId}:
     delete:
       description: Deletes a single service.
       operationId: metastore.projects.locations.services.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3539,11 +3967,6 @@ paths:
       operationId: metastore.projects.locations.services.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3570,11 +3993,6 @@ paths:
       description: Updates the parameters of a single service.
       operationId: metastore.projects.locations.services.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3611,16 +4029,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}/backups:
+  /locations/{locationsId}/services/{servicesId}/backups:
     get:
       description: Lists backups in a service.
       operationId: metastore.projects.locations.services.backups.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3666,11 +4079,6 @@ paths:
       operationId: metastore.projects.locations.services.backups.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3705,16 +4113,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}/backups/{backupsId}:
+  /locations/{locationsId}/services/{servicesId}/backups/{backupsId}:
     delete:
       description: Deletes a single backup.
       operationId: metastore.projects.locations.services.backups.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3751,11 +4154,6 @@ paths:
       operationId: metastore.projects.locations.services.backups.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3783,18 +4181,13 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}/backups/{backupsId}:getIamPolicy:
+  /locations/{locationsId}/services/{servicesId}/backups/{backupsId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. Returns an empty policy
         if the resource exists and does not have a policy set.
       operationId: metastore.projects.locations.services.backups.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3828,7 +4221,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}/backups/{backupsId}:setIamPolicy:
+  /locations/{locationsId}/services/{servicesId}/backups/{backupsId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -3838,11 +4231,6 @@ paths:
       operationId: metastore.projects.locations.services.backups.setIamPolicy
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3874,18 +4262,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}/databases/{databasesId}/tables/{tablesId}:getIamPolicy:
+  /locations/{locationsId}/services/{servicesId}/databases/{databasesId}/tables/{tablesId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. Returns an empty policy
         if the resource exists and does not have a policy set.
       operationId: metastore.projects.locations.services.databases.tables.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3924,7 +4307,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}/databases/{databasesId}/tables/{tablesId}:setIamPolicy:
+  /locations/{locationsId}/services/{servicesId}/databases/{databasesId}/tables/{tablesId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -3934,11 +4317,6 @@ paths:
       operationId: metastore.projects.locations.services.databases.tables.setIamPolicy
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3975,18 +4353,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}/databases/{databasesId}:getIamPolicy:
+  /locations/{locationsId}/services/{servicesId}/databases/{databasesId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. Returns an empty policy
         if the resource exists and does not have a policy set.
       operationId: metastore.projects.locations.services.databases.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4020,7 +4393,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}/databases/{databasesId}:setIamPolicy:
+  /locations/{locationsId}/services/{servicesId}/databases/{databasesId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -4029,11 +4402,6 @@ paths:
         PERMISSION_DENIED errors.
       operationId: metastore.projects.locations.services.databases.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4066,16 +4434,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}/metadataImports:
+  /locations/{locationsId}/services/{servicesId}/metadataImports:
     get:
       description: Lists imports in a service.
       operationId: metastore.projects.locations.services.metadataImports.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4121,11 +4484,6 @@ paths:
       operationId: metastore.projects.locations.services.metadataImports.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4160,16 +4518,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}/metadataImports/{metadataImportsId}:
+  /locations/{locationsId}/services/{servicesId}/metadataImports/{metadataImportsId}:
     get:
       description: Gets details of a single import.
       operationId: metastore.projects.locations.services.metadataImports.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4204,11 +4557,6 @@ paths:
         supported to be updated.
       operationId: metastore.projects.locations.services.metadataImports.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4250,16 +4598,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}/migrationExecutions:
+  /locations/{locationsId}/services/{servicesId}/migrationExecutions:
     get:
       description: Lists migration executions on a service.
       operationId: metastore.projects.locations.services.migrationExecutions.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4300,16 +4643,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}/migrationExecutions/{migrationExecutionsId}:
+  /locations/{locationsId}/services/{servicesId}/migrationExecutions/{migrationExecutionsId}:
     delete:
       description: Deletes a single migration execution.
       operationId: metastore.projects.locations.services.migrationExecutions.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4346,11 +4684,6 @@ paths:
       operationId: metastore.projects.locations.services.migrationExecutions.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4378,7 +4711,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}:alterLocation:
+  /locations/{locationsId}/services/{servicesId}:alterLocation:
     parameters: *ref_1
     post:
       description: >-
@@ -4388,11 +4721,6 @@ paths:
         transfer any existing data to the new location.
       operationId: metastore.projects.locations.services.alterLocation
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4420,17 +4748,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}:alterTableProperties:
+  /locations/{locationsId}/services/{servicesId}:alterTableProperties:
     parameters: *ref_1
     post:
       description: Alter metadata table properties.
       operationId: metastore.projects.locations.services.alterTableProperties
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4458,17 +4781,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}:cancelMigration:
+  /locations/{locationsId}/services/{servicesId}:cancelMigration:
     parameters: *ref_1
     post:
       description: Cancels the ongoing Managed Migration process.
       operationId: metastore.projects.locations.services.cancelMigration
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4496,7 +4814,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}:completeMigration:
+  /locations/{locationsId}/services/{servicesId}:completeMigration:
     parameters: *ref_1
     post:
       description: >-
@@ -4505,11 +4823,6 @@ paths:
         migration.
       operationId: metastore.projects.locations.services.completeMigration
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4537,17 +4850,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}:exportMetadata:
+  /locations/{locationsId}/services/{servicesId}:exportMetadata:
     parameters: *ref_1
     post:
       description: Exports metadata from a service.
       operationId: metastore.projects.locations.services.exportMetadata
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4575,18 +4883,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}:getIamPolicy:
+  /locations/{locationsId}/services/{servicesId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. Returns an empty policy
         if the resource exists and does not have a policy set.
       operationId: metastore.projects.locations.services.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4615,17 +4918,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}:moveTableToDatabase:
+  /locations/{locationsId}/services/{servicesId}:moveTableToDatabase:
     parameters: *ref_1
     post:
       description: Move a table to another database.
       operationId: metastore.projects.locations.services.moveTableToDatabase
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4653,17 +4951,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}:queryMetadata:
+  /locations/{locationsId}/services/{servicesId}:queryMetadata:
     parameters: *ref_1
     post:
       description: Query Dataproc Metastore metadata.
       operationId: metastore.projects.locations.services.queryMetadata
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4691,17 +4984,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}:restore:
+  /locations/{locationsId}/services/{servicesId}:restore:
     parameters: *ref_1
     post:
       description: Restores a service from a backup.
       operationId: metastore.projects.locations.services.restore
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4729,7 +5017,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}:setIamPolicy:
+  /locations/{locationsId}/services/{servicesId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -4738,11 +5026,6 @@ paths:
         PERMISSION_DENIED errors.
       operationId: metastore.projects.locations.services.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4770,17 +5053,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}:startMigration:
+  /locations/{locationsId}/services/{servicesId}:startMigration:
     parameters: *ref_1
     post:
       description: Starts the Managed Migration process.
       operationId: metastore.projects.locations.services.startMigration
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4808,7 +5086,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/services/{servicesId}:testIamPermissions:
+  /locations/{locationsId}/services/{servicesId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -4819,11 +5097,6 @@ paths:
         authorization checking. This operation may "fail open" without warning.
       operationId: metastore.projects.locations.services.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4852,4 +5125,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
 servers:
-  - url: https://metastore.googleapis.com
+  - url: https://metastore.googleapis.com/v1/projects/{projectsId}
+    variables:
+      projectsId:
+        description: >-
+          Google Cloud project id. Resolved from the GOOGLE_PROJECT environment
+          variable when it is set (x-stackQL-envVar); otherwise it must be
+          supplied on every query as WHERE projectsId = '<project>'. A WHERE
+          value always takes precedence over the environment.
+        x-stackQL-envVar: GOOGLE_PROJECT

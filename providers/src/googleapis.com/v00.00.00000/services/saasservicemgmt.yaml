@@ -95,19 +95,37 @@ components:
           description: Required. Group by which to aggregate.
           type: string
       type: object
+    AppParams:
+      description: AppParams contains the parameters for creating an AppHub Application.
+      id: AppParams
+      properties:
+        group:
+          description: >-
+            Optional. Grouping used to construct the name of the AppHub
+            Application. Multiple UnitKinds can specify the same group to use
+            the same Application across their respective units. Corresponds to
+            the app_boundary_id in the ADC composite ApplicationTemplate.
+            Defaults to UnitKind.name
+          type: string
+        scope:
+          $ref: '#/components/schemas/Scope'
+          description: >-
+            Optional. Corresponds to the scope in the ADC composite
+            ApplicationTemplate. Defaults to TYPE_REGIONAL.
+      type: object
     Blueprint:
       description: >-
         Blueprints are OCI Images that contain all of the artifacts needed to
         provision a unit. Metadata such as, type of the engine used to actuate
-        the blueprint (e.g. terraform, helm etc) and version will come from the
+        the blueprint (Terraform, for example) and version will come from the
         image manifest. If the hostname is omitted, it will be assumed to be the
         regional path to Artifact Registry (eg. us-east1-docker.pkg.dev).
       id: Blueprint
       properties:
         engine:
           description: >-
-            Output only. Type of the engine used to actuate the blueprint. e.g.
-            terraform, helm etc.
+            Output only. Type of the engine used to actuate the blueprint.
+            (Terraform, for example)
           readOnly: true
           type: string
         package:
@@ -117,6 +135,44 @@ components:
           type: string
         version:
           description: Output only. Version metadata if present on the blueprint.
+          readOnly: true
+          type: string
+      type: object
+    ComponentRef:
+      description: ComponentRef represents a reference to a component resource.
+      id: ComponentRef
+      properties:
+        component:
+          description: Optional. Name of the component in composite.Components
+          type: string
+        compositeRef:
+          $ref: '#/components/schemas/CompositeRef'
+          description: Optional. Reference to the Composite ApplicationTemplate.
+        revision:
+          description: >-
+            Optional. Revision of the component. If the component does not have
+            a revision, this field will be explicitly set to the revision of the
+            composite ApplicationTemplate.
+          type: string
+      type: object
+    CompositeRef:
+      description: CompositeRef represents a reference to a composite resource.
+      id: CompositeRef
+      properties:
+        applicationTemplate:
+          description: Required. Reference to the ApplicationTemplate resource.
+          type: string
+        revision:
+          description: >-
+            Optional. Revision of the ApplicationTemplate to use. Changes to
+            revision will trigger manual resynchronization. If empty,
+            ApplicationTemplate will be ignored.
+          type: string
+        syncOperation:
+          description: >-
+            Output only. Reference to on-going AppTemplate import and
+            replication operation (i.e. the operation_id for the long-running
+            operation). This field is opaque for external usage.
           readOnly: true
           type: string
       type: object
@@ -196,6 +252,25 @@ components:
       id: Deprovision
       properties: {}
       type: object
+    DurationLimits:
+      description: >-
+        DurationLimits defines the time-related constraints for a
+        UnitOperation's execution. This allows users to control how long an
+        operation can run before being cancelled by the system.
+      id: DurationLimits
+      properties:
+        unitOperationTimeout:
+          description: >-
+            Optional. The maximum duration a UnitOperation is allowed to execute
+            in the RUNNING state. - Minimum value: 60 seconds (1 minute) -
+            Maximum value: 604800 seconds (7 days) If this field is not set, or
+            if the provided value falls outside the allowed range, the system
+            will use a default timeout of 10800 seconds (3 hours). Upon
+            exceeding this time limit, the UnitOperation will be best-effort
+            cancelled, and its state will be set to FAILED.
+          format: google-duration
+          type: string
+      type: object
     Empty:
       description: >-
         A generic empty message that you can re-use to avoid defining duplicated
@@ -224,14 +299,6 @@ components:
             within a location without pausing the rollout.
           format: int32
           type: integer
-      type: object
-    FlagUpdate:
-      description: FlagUpdate is a UnitOperation that pushes new flag values to Units.
-      id: FlagUpdate
-      properties:
-        flagRelease:
-          description: Required. Flag release being applied by UnitOperation.
-          type: string
       type: object
     FromMapping:
       description: Output variables whose values will be passed on to dependencies
@@ -509,8 +576,7 @@ components:
     Release:
       description: >-
         A new version to be propagated and deployed to units. This includes
-        pointers to packaged blueprints for actuation (e.g Helm or Terraform
-        configuration packages) via artifact registry.
+        pointers to packaged blueprints for actuation via Artifact Registry.
       id: Release
       properties:
         annotations:
@@ -523,6 +589,12 @@ components:
             when modifying objects. More info:
             https://kubernetes.io/docs/user-guide/annotations
           type: object
+        applicationTemplateComponent:
+          $ref: '#/components/schemas/ComponentRef'
+          description: >-
+            Output only. Reference to component and revision in a composite
+            ApplicationTemplate.
+          readOnly: true
         blueprint:
           $ref: '#/components/schemas/Blueprint'
           description: >-
@@ -678,14 +750,6 @@ components:
             generation of a resource. It can be used to confirm that the client
             and server agree on the ordering of a resource being written.
           readOnly: true
-          type: string
-        flagRelease:
-          description: >-
-            Optional. Immutable. Name of the FlagRelease to be rolled out to the
-            target Units. Release and FlagRelease are mutually exclusive. Note:
-            `release` comment needs to be adjusted to mention that "Release and
-            FlagRelease are mutually exclusive" when visibility restriction will
-            be lifted.
           type: string
         labels:
           additionalProperties:
@@ -919,14 +983,14 @@ components:
           type: string
         unitFilter:
           description: >-
-            Optional. CEL(https://github.com/google/cel-spec) formatted filter
+            Optional. [CEL](https://github.com/google/cel-spec) formatted filter
             string against Unit. The filter will be applied to determine the
             eligible unit population. This filter can only reduce, but not
             expand the scope of the rollout.
           type: string
         unitKind:
           description: >-
-            Required. Immutable. UnitKind that this rollout kind corresponds to.
+            Optional. Immutable. UnitKind that this rollout kind corresponds to.
             Rollouts stemming from this rollout kind will target the units of
             this unit kind. In other words, this defines the population of
             target units to be upgraded by rollouts.
@@ -1010,6 +1074,21 @@ components:
             when modifying objects. More info:
             https://kubernetes.io/docs/user-guide/annotations
           type: object
+        applicationTemplate:
+          $ref: '#/components/schemas/CompositeRef'
+          description: >-
+            Optional. Reference to composite ApplicationTemplate. When
+            specified, the template components will be imported into their
+            equivalent UnitKind, Release and Blueprint resources. Deleted
+            references will not delete imported resources. Should only be
+            specified on source regions, and be unspecified on replica regions.
+        blueprintRepo:
+          description: >-
+            Output only. Name of repository in Artifact Registry for
+            system-generated Blueprints, eg. Blueprints of imported
+            ApplicationTemplates.
+          readOnly: true
+          type: string
         conditions:
           description: >-
             Output only. A set of conditions which indicate the various
@@ -1026,7 +1105,7 @@ components:
         error:
           $ref: '#/components/schemas/Status'
           description: >-
-            Output only. If the state is FAILED, the corresponding error code
+            Output only. If the state is `FAILED`, the corresponding error code
             and message. Defaults to code=OK for all other states.
           readOnly: true
         etag:
@@ -1157,6 +1236,22 @@ components:
             Optional. Start of operation. If not set, will be set to the start
             of the next window. (optional)
           format: google-datetime
+          type: string
+      type: object
+    Scope:
+      description: Scope of an application.
+      id: Scope
+      properties:
+        type:
+          description: Required. Scope Type.
+          enum:
+            - TYPE_UNSPECIFIED
+            - TYPE_REGIONAL
+            - TYPE_GLOBAL
+          enumDescriptions:
+            - Unspecified type.
+            - Regional type.
+            - Global type.
           type: string
       type: object
     Status:
@@ -1291,9 +1386,9 @@ components:
     Unit:
       description: >-
         A unit of deployment that has its lifecycle via a CRUD API using an
-        actuation engine under the hood (e.g. based on Terraform, Helm or a
-        custom implementation provided by a service producer). A building block
-        of a SaaS Tenant.
+        actuation engine under the hood (e.g. based on Terraform, or a custom
+        implementation provided by a service producer). A building block of a
+        SaaS Tenant.
       id: Unit
       properties:
         annotations:
@@ -1306,6 +1401,12 @@ components:
             when modifying objects. More info:
             https://kubernetes.io/docs/user-guide/annotations
           type: object
+        application:
+          description: >-
+            Optional. Reference to the AppHub Application this unit belongs to.
+            All resources deployed in this Unit will be associated with the
+            specified Application.
+          type: string
         conditions:
           description: >-
             Optional. Output only. A set of conditions which indicate the
@@ -1342,12 +1443,6 @@ components:
             and server agree on the ordering of a resource being written.
           readOnly: true
           type: string
-        flagRevisions:
-          description: Optional. Output only. Flag revisions used by this Unit.
-          items:
-            type: string
-          readOnly: true
-          type: array
         inputVariables:
           description: >-
             Optional. Output only. Indicates the current input variables
@@ -1404,8 +1499,8 @@ components:
           description: >-
             Optional. Output only. Set of key/value pairs corresponding to
             output variables from execution of actuation templates. The
-            variables are declared in actuation configs (e.g in helm chart or
-            terraform) and the values are fetched and returned by the actuation
+            variables are declared in actuation configs (in Terraform for
+            example) and the values are fetched and returned by the actuation
             engine upon completion of execution.
           items:
             $ref: '#/components/schemas/UnitVariable'
@@ -1614,6 +1709,16 @@ components:
             when modifying objects. More info:
             https://kubernetes.io/docs/user-guide/annotations
           type: object
+        appParams:
+          $ref: '#/components/schemas/AppParams'
+          description: >-
+            Optional. AppParams contains the parameters for creating an AppHub
+            Application.
+        applicationTemplateComponent:
+          $ref: '#/components/schemas/ComponentRef'
+          description: >-
+            Optional. Reference to component and revision in a composite
+            ApplicationTemplate.
         boundaryType:
           description: >-
             Optional. Output only. BoundaryType describes the type of boundary
@@ -1633,20 +1738,19 @@ components:
           format: google-datetime
           readOnly: true
           type: string
-        defaultFlagRevisions:
-          description: >-
-            Optional. Default revisions of flags for this UnitKind. Newly
-            created units will use the flag default_flag_revisions present at
-            the time of creation.
-          items:
-            type: string
-          type: array
         defaultRelease:
           description: >-
             Optional. A reference to the Release object to use as default for
             creating new units of this UnitKind (optional). If not specified, a
             new unit must explicitly reference which release to use for its
             creation.
+          type: string
+        deleteTime:
+          description: >-
+            Output only. The timestamp when the resource was marked for deletion
+            (deletion is an asynchronous operation).
+          format: google-datetime
+          readOnly: true
           type: string
         dependencies:
           description: >-
@@ -1656,6 +1760,18 @@ components:
           items:
             $ref: '#/components/schemas/Dependency'
           type: array
+        durationLimits:
+          $ref: '#/components/schemas/DurationLimits'
+          description: >-
+            Optional. Defines the default duration limits for UnitOperations
+            created from this UnitKind. These settings provide a baseline for
+            execution time constraints. The limits specified here can be
+            overridden by more specific settings on an individual UnitOperation
+            resource. See the DurationLimits message definition for details on
+            the constraints like minimum, maximum, and system default values for
+            unit_operation_timeout. If not set, UnitOperations will use the
+            system default duration limits unless overridden on the
+            UnitOperation.
         etag:
           description: >-
             Output only. An opaque value that uniquely identifies a version or
@@ -1726,7 +1842,7 @@ components:
         in the future for non-mutating operations). UnitOperations allow
         different actors interacting with the same unit to focus only on the
         change they have requested. This is a base object that contains the
-        common fields in all unit operations. Next: 22
+        common fields in all unit operations.
       id: UnitOperation
       properties:
         annotations:
@@ -1767,6 +1883,14 @@ components:
         deprovision:
           $ref: '#/components/schemas/Deprovision'
           description: Optional. Deprovision operation.
+        durationLimits:
+          $ref: '#/components/schemas/DurationLimits'
+          description: >-
+            Optional. Defines the duration limits for this specific
+            UnitOperation instance. These settings override any default duration
+            limits set on the UnitKind. See the DurationLimits message
+            definition for details on the constraints like minimum, maximum, and
+            system default values for unit_operation_timeout.
         engineState:
           description: >-
             Optional. Output only. The engine state for on-going deployment
@@ -1804,9 +1928,6 @@ components:
             and server agree on the ordering of a resource being written.
           readOnly: true
           type: string
-        flagUpdate:
-          $ref: '#/components/schemas/FlagUpdate'
-          description: Optional. Flag update operation.
         labels:
           additionalProperties:
             type: string
@@ -2068,13 +2189,17 @@ components:
       methods:
         get:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}/get'
+            $ref: '#/paths/~1locations~1{locationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1locations/get'
+            $ref: '#/paths/~1locations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.locations
@@ -2094,37 +2219,44 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1releases/post
+            $ref: '#/paths/~1locations~1{locationsId}~1releases/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1releases~1{releasesId}/delete
+            $ref: '#/paths/~1locations~1{locationsId}~1releases~1{releasesId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1releases~1{releasesId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1releases~1{releasesId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1releases/get
+            $ref: '#/paths/~1locations~1{locationsId}~1releases/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.releases
             openAPIDocKey: '200'
         patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1releases~1{releasesId}/patch
+            $ref: '#/paths/~1locations~1{locationsId}~1releases~1{releasesId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2146,29 +2278,36 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1rolloutKinds/post
+            $ref: '#/paths/~1locations~1{locationsId}~1rolloutKinds/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1rolloutKinds~1{rolloutKindsId}/delete
+              #/paths/~1locations~1{locationsId}~1rolloutKinds~1{rolloutKindsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1rolloutKinds~1{rolloutKindsId}/get
+              #/paths/~1locations~1{locationsId}~1rolloutKinds~1{rolloutKindsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1rolloutKinds/get
+            $ref: '#/paths/~1locations~1{locationsId}~1rolloutKinds/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.rolloutKinds
@@ -2176,7 +2315,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1rolloutKinds~1{rolloutKindsId}/patch
+              #/paths/~1locations~1{locationsId}~1rolloutKinds~1{rolloutKindsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2198,37 +2340,44 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1rollouts/post
+            $ref: '#/paths/~1locations~1{locationsId}~1rollouts/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1rollouts~1{rolloutsId}/delete
+            $ref: '#/paths/~1locations~1{locationsId}~1rollouts~1{rolloutsId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1rollouts~1{rolloutsId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1rollouts~1{rolloutsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1rollouts/get
+            $ref: '#/paths/~1locations~1{locationsId}~1rollouts/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.rollouts
             openAPIDocKey: '200'
         patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1rollouts~1{rolloutsId}/patch
+            $ref: '#/paths/~1locations~1{locationsId}~1rollouts~1{rolloutsId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2250,37 +2399,44 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1saas/post
+            $ref: '#/paths/~1locations~1{locationsId}~1saas/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1saas~1{saasId}/delete
+            $ref: '#/paths/~1locations~1{locationsId}~1saas~1{saasId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1saas~1{saasId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1saas~1{saasId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1saas/get
+            $ref: '#/paths/~1locations~1{locationsId}~1saas/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.saas
             openAPIDocKey: '200'
         patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1saas~1{saasId}/patch
+            $ref: '#/paths/~1locations~1{locationsId}~1saas~1{saasId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2302,37 +2458,44 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1tenants/post
+            $ref: '#/paths/~1locations~1{locationsId}~1tenants/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1tenants~1{tenantsId}/delete
+            $ref: '#/paths/~1locations~1{locationsId}~1tenants~1{tenantsId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1tenants~1{tenantsId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1tenants~1{tenantsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1tenants/get
+            $ref: '#/paths/~1locations~1{locationsId}~1tenants/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.tenants
             openAPIDocKey: '200'
         patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1tenants~1{tenantsId}/patch
+            $ref: '#/paths/~1locations~1{locationsId}~1tenants~1{tenantsId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2354,37 +2517,45 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1unitKinds/post
+            $ref: '#/paths/~1locations~1{locationsId}~1unitKinds/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1unitKinds~1{unitKindsId}/delete
+              #/paths/~1locations~1{locationsId}~1unitKinds~1{unitKindsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1unitKinds~1{unitKindsId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1unitKinds~1{unitKindsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1unitKinds/get
+            $ref: '#/paths/~1locations~1{locationsId}~1unitKinds/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.unitKinds
             openAPIDocKey: '200'
         patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1unitKinds~1{unitKindsId}/patch
+            $ref: '#/paths/~1locations~1{locationsId}~1unitKinds~1{unitKindsId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2406,29 +2577,36 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1unitOperations/post
+            $ref: '#/paths/~1locations~1{locationsId}~1unitOperations/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1unitOperations~1{unitOperationsId}/delete
+              #/paths/~1locations~1{locationsId}~1unitOperations~1{unitOperationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1unitOperations~1{unitOperationsId}/get
+              #/paths/~1locations~1{locationsId}~1unitOperations~1{unitOperationsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1unitOperations/get
+            $ref: '#/paths/~1locations~1{locationsId}~1unitOperations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.unitOperations
@@ -2436,7 +2614,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1unitOperations~1{unitOperationsId}/patch
+              #/paths/~1locations~1{locationsId}~1unitOperations~1{unitOperationsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2458,37 +2639,44 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1units/post
+            $ref: '#/paths/~1locations~1{locationsId}~1units/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1units~1{unitsId}/delete
+            $ref: '#/paths/~1locations~1{locationsId}~1units~1{unitsId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1units~1{unitsId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1units~1{unitsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1units/get
+            $ref: '#/paths/~1locations~1{locationsId}~1units/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.units
             openAPIDocKey: '200'
         patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1units~1{unitsId}/patch
+            $ref: '#/paths/~1locations~1{locationsId}~1units~1{unitsId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2506,7 +2694,7 @@ components:
           - $ref: '#/components/x-stackQL-resources/units/methods/patch'
       title: Units
 externalDocs:
-  url: https://cloud.google.com/saas-runtime/docs
+  url: https://docs.cloud.google.com/app-lifecycle-manager
 info:
   contact:
     email: info@stackql.io
@@ -2515,11 +2703,11 @@ info:
   description: 'Model, deploy, and operate your SaaS at scale. '
   title: App Lifecycle Manager API
   version: v1
-  x-discovery-doc-revision: '20260816'
-  x-generated-date: '2026-08-20'
+  x-discovery-doc-revision: '20261202'
+  x-generated-date: '2026-12-11'
 openapi: 3.1.0
 paths:
-  /v1/projects/{projectsId}/locations:
+  /locations:
     get:
       description: >-
         Lists information about the supported locations for this service. This
@@ -2536,11 +2724,6 @@ paths:
         version.
       operationId: saasservicemgmt.projects.locations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: extraLocationTypes
           schema:
@@ -2582,16 +2765,11 @@ paths:
       - $ref: '#/components/parameters/quotaUser'
       - $ref: '#/components/parameters/uploadType'
       - $ref: '#/components/parameters/upload_protocol'
-  /v1/projects/{projectsId}/locations/{locationsId}:
+  /locations/{locationsId}:
     get:
       description: Gets information about a location.
       operationId: saasservicemgmt.projects.locations.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2610,16 +2788,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/releases:
+  /locations/{locationsId}/releases:
     get:
       description: Retrieve a collection of releases.
       operationId: saasservicemgmt.projects.locations.releases.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2668,11 +2841,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.releases.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2710,16 +2878,11 @@ paths:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
-  /v1/projects/{projectsId}/locations/{locationsId}/releases/{releasesId}:
+  /locations/{locationsId}/releases/{releasesId}:
     delete:
       description: Delete a single release.
       operationId: saasservicemgmt.projects.locations.releases.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2763,11 +2926,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.releases.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2802,11 +2960,6 @@ paths:
       description: Update a single release.
       operationId: saasservicemgmt.projects.locations.releases.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2851,16 +3004,11 @@ paths:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
-  /v1/projects/{projectsId}/locations/{locationsId}/rolloutKinds:
+  /locations/{locationsId}/rolloutKinds:
     get:
       description: Retrieve a collection of rollout kinds.
       operationId: saasservicemgmt.projects.locations.rolloutKinds.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2909,11 +3057,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.rolloutKinds.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2951,16 +3094,11 @@ paths:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
-  /v1/projects/{projectsId}/locations/{locationsId}/rolloutKinds/{rolloutKindsId}:
+  /locations/{locationsId}/rolloutKinds/{rolloutKindsId}:
     delete:
       description: Delete a single rollout kind.
       operationId: saasservicemgmt.projects.locations.rolloutKinds.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3004,11 +3142,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.rolloutKinds.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3043,11 +3176,6 @@ paths:
       description: Update a single rollout kind.
       operationId: saasservicemgmt.projects.locations.rolloutKinds.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3092,16 +3220,11 @@ paths:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
-  /v1/projects/{projectsId}/locations/{locationsId}/rollouts:
+  /locations/{locationsId}/rollouts:
     get:
       description: Retrieve a collection of rollouts.
       operationId: saasservicemgmt.projects.locations.rollouts.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3150,11 +3273,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.rollouts.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3192,16 +3310,11 @@ paths:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
-  /v1/projects/{projectsId}/locations/{locationsId}/rollouts/{rolloutsId}:
+  /locations/{locationsId}/rollouts/{rolloutsId}:
     delete:
       description: Delete a single rollout.
       operationId: saasservicemgmt.projects.locations.rollouts.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3245,11 +3358,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.rollouts.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3284,11 +3392,6 @@ paths:
       description: Update a single rollout.
       operationId: saasservicemgmt.projects.locations.rollouts.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3333,16 +3436,11 @@ paths:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
-  /v1/projects/{projectsId}/locations/{locationsId}/saas:
+  /locations/{locationsId}/saas:
     get:
       description: Retrieve a collection of saas.
       operationId: saasservicemgmt.projects.locations.saas.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3391,11 +3489,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.saas.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3433,16 +3526,11 @@ paths:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
-  /v1/projects/{projectsId}/locations/{locationsId}/saas/{saasId}:
+  /locations/{locationsId}/saas/{saasId}:
     delete:
       description: Delete a single saas.
       operationId: saasservicemgmt.projects.locations.saas.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3486,11 +3574,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.saas.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3525,11 +3608,6 @@ paths:
       description: Update a single saas.
       operationId: saasservicemgmt.projects.locations.saas.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3574,16 +3652,11 @@ paths:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
-  /v1/projects/{projectsId}/locations/{locationsId}/tenants:
+  /locations/{locationsId}/tenants:
     get:
       description: Retrieve a collection of tenants.
       operationId: saasservicemgmt.projects.locations.tenants.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3632,11 +3705,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.tenants.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3674,16 +3742,11 @@ paths:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
-  /v1/projects/{projectsId}/locations/{locationsId}/tenants/{tenantsId}:
+  /locations/{locationsId}/tenants/{tenantsId}:
     delete:
       description: Delete a single tenant.
       operationId: saasservicemgmt.projects.locations.tenants.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3727,11 +3790,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.tenants.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3766,11 +3824,6 @@ paths:
       description: Update a single tenant.
       operationId: saasservicemgmt.projects.locations.tenants.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3815,16 +3868,11 @@ paths:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
-  /v1/projects/{projectsId}/locations/{locationsId}/unitKinds:
+  /locations/{locationsId}/unitKinds:
     get:
       description: Retrieve a collection of unit kinds.
       operationId: saasservicemgmt.projects.locations.unitKinds.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3873,11 +3921,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.unitKinds.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3915,16 +3958,11 @@ paths:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
-  /v1/projects/{projectsId}/locations/{locationsId}/unitKinds/{unitKindsId}:
+  /locations/{locationsId}/unitKinds/{unitKindsId}:
     delete:
       description: Delete a single unit kind.
       operationId: saasservicemgmt.projects.locations.unitKinds.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3968,11 +4006,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.unitKinds.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4007,11 +4040,6 @@ paths:
       description: Update a single unit kind.
       operationId: saasservicemgmt.projects.locations.unitKinds.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4056,16 +4084,11 @@ paths:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
-  /v1/projects/{projectsId}/locations/{locationsId}/unitOperations:
+  /locations/{locationsId}/unitOperations:
     get:
       description: Retrieve a collection of unit operations.
       operationId: saasservicemgmt.projects.locations.unitOperations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4114,11 +4137,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.unitOperations.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4156,16 +4174,11 @@ paths:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
-  /v1/projects/{projectsId}/locations/{locationsId}/unitOperations/{unitOperationsId}:
+  /locations/{locationsId}/unitOperations/{unitOperationsId}:
     delete:
       description: Delete a single unit operation.
       operationId: saasservicemgmt.projects.locations.unitOperations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4209,11 +4222,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.unitOperations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4248,11 +4256,6 @@ paths:
       description: Update a single unit operation.
       operationId: saasservicemgmt.projects.locations.unitOperations.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4297,16 +4300,11 @@ paths:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
-  /v1/projects/{projectsId}/locations/{locationsId}/units:
+  /locations/{locationsId}/units:
     get:
       description: Retrieve a collection of units.
       operationId: saasservicemgmt.projects.locations.units.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4355,11 +4353,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.units.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4397,16 +4390,11 @@ paths:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
-  /v1/projects/{projectsId}/locations/{locationsId}/units/{unitsId}:
+  /locations/{locationsId}/units/{unitsId}:
     delete:
       description: Delete a single unit.
       operationId: saasservicemgmt.projects.locations.units.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4450,11 +4438,6 @@ paths:
       operationId: saasservicemgmt.projects.locations.units.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4489,11 +4472,6 @@ paths:
       description: Update a single unit.
       operationId: saasservicemgmt.projects.locations.units.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4539,4 +4517,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/saasservicemgmt.read-write
 servers:
-  - url: https://saasservicemgmt.googleapis.com
+  - url: https://saasservicemgmt.googleapis.com/v1/projects/{projectsId}
+    variables:
+      projectsId:
+        description: >-
+          Google Cloud project id. Resolved from the GOOGLE_PROJECT environment
+          variable when it is set (x-stackQL-envVar); otherwise it must be
+          supplied on every query as WHERE projectsId = '<project>'. A WHERE
+          value always takes precedence over the environment.
+        x-stackQL-envVar: GOOGLE_PROJECT

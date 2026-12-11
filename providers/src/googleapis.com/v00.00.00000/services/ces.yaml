@@ -258,6 +258,11 @@ components:
             Identifier. The unique identifier of the agent. Format:
             `projects/{project}/locations/{location}/apps/{app}/agents/{agent}`
           type: string
+        remoteA2aAgent:
+          $ref: '#/components/schemas/AgentRemoteA2aAgent'
+          description: >-
+            Optional. The remote [A2A](https://github.com/a2aproject/A2A) agent
+            to be used for the agent execution.
         remoteDialogflowAgent:
           $ref: '#/components/schemas/AgentRemoteDialogflowAgent'
           description: >-
@@ -387,6 +392,28 @@ components:
       id: AgentLlmAgent
       properties: {}
       type: object
+    AgentRegistryDeployment:
+      description: Configuration and status for Agent Registry deployment.
+      id: AgentRegistryDeployment
+      properties:
+        agentRegistryServiceName:
+          description: >-
+            Optional. Output only. The resource name of the deployed Agent
+            Registry service. Format:
+            `projects/{project}/locations/{location}/services/{service}`
+          readOnly: true
+          type: string
+      type: object
+    AgentRemoteA2aAgent:
+      description: >-
+        The agent which will transfer execution to a remote
+        [A2A](https://github.com/a2aproject/A2A) agent.
+      id: AgentRemoteA2aAgent
+      properties:
+        a2aConfig:
+          $ref: '#/components/schemas/RemoteA2aConfig'
+          description: Required. The A2A connection configuration.
+      type: object
     AgentRemoteDialogflowAgent:
       description: >-
         The agent which will transfer execution to a remote [Dialogflow
@@ -439,10 +466,11 @@ components:
             Optional. Indicates whether to respect the message-level
             interruption settings configured in the Dialogflow agent. * If
             false: all response messages from the Dialogflow agent follow the
-            app-level barge-in settings. * If true: only response messages with
+            app-level barge-in settings. * If true: response messages with
             [`allow_playback_interruption`](https://docs.cloud.google.com/dialogflow/cx/docs/reference/rpc/google.cloud.dialogflow.cx.v3#text)
-            set to true will be interruptable, all other messages follow the
-            app-level barge-in settings.
+            set to false will not be interruptable regardless of the app-level
+            barge-in settings, all other messages follow the app-level barge-in
+            settings.
           type: boolean
       type: object
     AgentSkill:
@@ -638,6 +666,11 @@ components:
           format: google-datetime
           readOnly: true
           type: string
+        dashboardSettings:
+          $ref: '#/components/schemas/DashboardSettings'
+          description: >-
+            Optional. App-specific dashboard settings for linking and
+            configuring Contact Center Insights dashboards.
         dataStoreSettings:
           $ref: '#/components/schemas/DataStoreSettings'
           description: Optional. The data store settings for the app.
@@ -857,6 +890,248 @@ components:
           $ref: '#/components/schemas/AppSnapshot'
           description: Output only. The snapshot of the app when the version is created.
           readOnly: true
+        updateTime:
+          description: Output only. Timestamp when the app version was last updated.
+          format: google-datetime
+          readOnly: true
+          type: string
+      type: object
+    ArtifactChunk:
+      description: >-
+        A streamed fragment of a document artifact (e.g. a markdown TDD) that
+        the assistant is generating. Content deltas stream while the document is
+        being written so clients can render a live preview; the FINALIZED chunk
+        carries the Cloud Storage URI once the file has been persisted.
+      id: ArtifactChunk
+      properties:
+        artifactId:
+          description: >-
+            Identifier of the artifact, stable across all chunks of one artifact
+            within the stream.
+          type: string
+        contentDelta:
+          description: Incremental artifact content. Set on DELTA chunks.
+          type: string
+        displayName:
+          description: >-
+            The file name shown to the user, e.g. "hotel_booking_tdd.md". Set on
+            STARTED (and repeated on FINALIZED).
+          type: string
+        gcsUri:
+          description: >-
+            The Cloud Storage object the artifact was persisted to. Set on
+            FINALIZED chunks.
+          type: string
+        mimeType:
+          description: The IANA media type of the artifact content, e.g. "text/markdown".
+          type: string
+        state:
+          description: Lifecycle position of this chunk.
+          enum:
+            - STATE_UNSPECIFIED
+            - STARTED
+            - DELTA
+            - FINALIZED
+            - FAILED
+            - CLOSED
+          enumDescriptions:
+            - Unused default.
+            - The assistant started generating the artifact.
+            - A content increment; content_delta is set.
+            - The artifact was persisted; gcs_uri is set.
+            - Generation or persistence failed; the artifact was not saved.
+            - >-
+              The document finished streaming: its content was fully delivered
+              via content_delta chunks. Persistence may still follow; a
+              FINALIZED chunk with a gcs_uri is sent if and when the artifact is
+              saved.
+          type: string
+        targetApp:
+          description: >-
+            Output only. The app this artifact was produced for, when it was
+            produced for one. Format:
+            `projects/{project}/locations/{location}/apps/{app}`
+          readOnly: true
+          type: string
+      type: object
+    AssistantConfirmationRequest:
+      description: >-
+        A blocking question or confirmation the assistant needs answered before
+        an agent action can proceed. The requesting agent is paused and resumes
+        only when the answer arrives on a later
+        StreamChatAiAssistantRequest.confirmation_response.
+      id: AssistantConfirmationRequest
+      properties:
+        agentName:
+          description: >-
+            Display label of the agent that raised the confirmation (e.g.
+            `"Contract Architect"`), for the card header.
+          type: string
+        confirmationId:
+          description: >-
+            Identifier correlating this request with its response. Opaque to
+            clients; must be echoed verbatim on the answering request.
+          type: string
+        context:
+          description: >-
+            Context describing what is being confirmed (e.g. the action the
+            agent wants to take, or the question it needs answered). Rendered as
+            plain text, not Markdown.
+          type: string
+        expireTime:
+          description: >-
+            Time after which this confirmation can no longer be answered. An
+            expired card renders as inactive, and the server declines the
+            confirmation on the next turn so the paused agent does not wait
+            indefinitely.
+          format: google-datetime
+          type: string
+        negativeLabel:
+          description: >-
+            Label for the declining action of a binary confirmation (e.g. "Not
+            yet"). Unset when `questions` is populated.
+          type: string
+        positiveLabel:
+          description: >-
+            Label for the approving action of a binary confirmation (e.g.
+            "Publish"). Unset when `questions` is populated.
+          type: string
+        questions:
+          description: >-
+            Multi-choice form of the confirmation. When populated, the card
+            renders a selectable option list and the chosen option's submit_text
+            (or free-form user text) is returned as
+            AssistantConfirmationResponse.answer_text.
+          items:
+            $ref: '#/components/schemas/OptionQuestionsChunkQuestion'
+          type: array
+        targets:
+          description: >-
+            Everything the confirmed action will change, so the console can
+            render "Update 2 apps" and one badge per app. Empty for legacy
+            single-target cards.
+          items:
+            $ref: '#/components/schemas/AssistantConfirmationRequestTarget'
+          type: array
+        tool:
+          description: >-
+            Name of the tool call the agent paused on (e.g. "update_app"), for
+            the card header. Unset for pure questions.
+          type: string
+      type: object
+    AssistantConfirmationRequestTarget:
+      description: One resource the confirmed action will change.
+      id: AssistantConfirmationRequestTarget
+      properties:
+        action:
+          description: The action, e.g. `CREATE`, `UPDATE`, `DELETE`, `COPY`, `LINK`.
+          type: string
+        displayName:
+          description: Display name of the resource or app, for the card.
+          type: string
+        resource:
+          description: The resource that will change, as a full resource name.
+          type: string
+        targetApp:
+          description: >-
+            The app the resource belongs to, or empty for a location-scoped
+            action such as creating an app. Format:
+            `projects/{project}/locations/{location}/apps/{app}`
+          type: string
+      type: object
+    AssistantConfirmationResponse:
+      description: >-
+        The user's answer to an AssistantConfirmationRequest, sent on the next
+        SessionService.StreamChatAiAssistant call to resume the paused agent.
+      id: AssistantConfirmationResponse
+      properties:
+        answerText:
+          description: >-
+            The chosen option's submit_text, or free-form user text. The paused
+            action is cancelled and the text is handed to the agent to act on.
+          type: string
+        confirmationId:
+          description: The AssistantConfirmationRequest.confirmation_id being answered.
+          type: string
+        confirmed:
+          description: 'Binary answer: true approves the paused action, false declines it.'
+          type: boolean
+      type: object
+    AssistantSuggestion:
+      description: A single personalized onboarding suggestion chip for Arc's zero state.
+      id: AssistantSuggestion
+      properties:
+        candidateType:
+          description: >-
+            Rule-table candidate type in kebab-case (e.g.
+            "resume-pending-review"), for metrics.
+          type: string
+        icon:
+          description: Icon hint for the chip.
+          enum:
+            - ICON_UNSPECIFIED
+            - RESUME
+            - BUILD
+            - EVALUATE
+            - DEPLOY
+            - EXPLORE
+            - FIX
+          enumDescriptions:
+            - Unspecified icon.
+            - Resume a previous session.
+            - Build something new.
+            - Evaluation-related suggestion.
+            - Deployment-related suggestion.
+            - Exploration / discovery suggestion.
+            - Fix an error or failing state.
+          type: string
+        label:
+          description: Chip label shown to the user (at most 60 characters).
+          type: string
+        loadSession:
+          $ref: '#/components/schemas/AssistantSuggestionLoadSession'
+          description: Open an existing assistant session.
+        rationale:
+          description: >-
+            Optional short explanation of why this suggestion is shown (tooltip
+            / rationale popover).
+          type: string
+        seedPrompt:
+          description: Prefill the composer with this text; the user reviews and sends.
+          type: string
+        sendMessage:
+          description: >-
+            Prefill the composer with this text and submit immediately. Only
+            used for quick-reply chips inside an active onboarding conversation.
+          type: string
+        source:
+          description: How this suggestion was produced.
+          enum:
+            - SOURCE_UNSPECIFIED
+            - RULE
+            - LLM_RANKED
+          enumDescriptions:
+            - Unspecified source.
+            - Deterministic rule-table candidate with template phrasing.
+            - >-
+              Rule-table candidate re-ranked and phrased by the LLM phrasing
+              step.
+          type: string
+        suggestionId:
+          description: >-
+            Stable identifier for this suggestion, round-tripped by clients in
+            interaction logging.
+          type: string
+      type: object
+    AssistantSuggestionLoadSession:
+      description: Parameters for the load_session action.
+      id: AssistantSuggestionLoadSession
+      properties:
+        assistantSessionId:
+          description: >-
+            Identifier of the assistant session to open (the final segment of
+            the AssistantSession resource name).
+          type: string
       type: object
     AudioProcessingConfig:
       description: >-
@@ -875,6 +1150,11 @@ components:
           description: >-
             Optional. Configures the agent behavior for the user barge-in
             activities.
+        customVoiceSamples:
+          description: Optional. Configures custom voice samples for voice cloning.
+          items:
+            $ref: '#/components/schemas/CustomVoiceSample'
+          type: array
         inactivityTimeout:
           description: >-
             Optional. The duration of user inactivity (no speech or interaction)
@@ -1018,6 +1298,28 @@ components:
           description: Required. The python code to execute for the callback.
           type: string
       type: object
+    CancelAssistantTurnRequest:
+      description: Request to cancel an assistant session's in-flight turn.
+      id: CancelAssistantTurnRequest
+      properties:
+        turnId:
+          description: >-
+            Optional. The turn to cancel; empty cancels whichever turn is
+            running. A cancel naming a turn that is no longer the running one is
+            a no-op.
+          type: string
+      type: object
+    CancelAssistantTurnResponse:
+      description: Response for CancelAssistantTurn.
+      id: CancelAssistantTurnResponse
+      properties:
+        cancelled:
+          description: >-
+            Whether an in-flight turn was found and asked to stop (directly on
+            this task, or through an epoch preemption for a turn hosted
+            elsewhere).
+          type: boolean
+      type: object
     CancelOperationRequest:
       description: The request message for Operations.CancelOperation.
       id: CancelOperationRequest
@@ -1141,6 +1443,11 @@ components:
         disableDtmf:
           description: Optional. Whether to disable DTMF (dual-tone multi-frequency).
           type: boolean
+        googleTelephonyConfig:
+          $ref: '#/components/schemas/ChannelProfileGoogleTelephonyConfig'
+          description: >-
+            Optional. Configuration specific to Google Telephony Platform
+            deployments.
         instagramConfig:
           $ref: '#/components/schemas/ChannelProfileInstagramConfig'
           description: Optional. Configuration specific to Instagram deployments.
@@ -1161,6 +1468,60 @@ components:
         whatsappConfig:
           $ref: '#/components/schemas/ChannelProfileWhatsAppConfig'
           description: Optional. Configuration specific to WhatsApp deployments.
+      type: object
+    ChannelProfileGoogleTelephonyConfig:
+      description: Configuration specific to Google Telephony Platform deployments.
+      id: ChannelProfileGoogleTelephonyConfig
+      properties:
+        countryCode:
+          description: >-
+            Optional. The ITU country calling code for PSTN phone numbers (e.g.
+            `1` for US). Defaults to `1` if unset.
+          format: int32
+          type: integer
+        phoneNumber:
+          $ref: '#/components/schemas/ChannelProfileGoogleTelephonyConfigPhoneNumber'
+          description: Output only. The provisioned Dialogflow phone number details.
+          readOnly: true
+        phoneNumberType:
+          description: Required. The type of phone number to provision.
+          enum:
+            - PHONE_NUMBER_TYPE_UNSPECIFIED
+            - PSTN
+            - VIRTUAL
+          enumDescriptions:
+            - Unspecified phone number type.
+            - Public Switched Telephone Network (PSTN) phone number.
+            - Virtual phone number.
+          type: string
+        region:
+          description: >-
+            Optional. The GCP region to provision the telephony resources in
+            (e.g. `europe-west1`). Defaults to the deployment's location if
+            unset.
+          type: string
+      type: object
+    ChannelProfileGoogleTelephonyConfigPhoneNumber:
+      description: Provisioned Dialogflow phone number details.
+      id: ChannelProfileGoogleTelephonyConfigPhoneNumber
+      properties:
+        conversationProfile:
+          description: >-
+            Output only. The Dialogflow ConversationProfile resource name linked
+            to the provisioned phone number. Format:
+            `projects/{project}/locations/{location}/conversationProfiles/{conversation_profile}`.
+          readOnly: true
+          type: string
+        name:
+          description: >-
+            Output only. The Dialogflow PhoneNumber resource name. Format:
+            `projects/{project}/locations/{location}/phoneNumbers/{phone_number}`.
+          readOnly: true
+          type: string
+        phoneNumber:
+          description: Output only. The provisioned phone number in E.164 format.
+          readOnly: true
+          type: string
       type: object
     ChannelProfileInstagramConfig:
       description: Configuration specific to Instagram deployments.
@@ -1351,6 +1712,11 @@ components:
           items:
             $ref: '#/components/schemas/CitationsCitedChunk'
           type: array
+        inlineCitations:
+          description: Optional. List of inline citations in the agent response.
+          items:
+            $ref: '#/components/schemas/CitationsInlineCitation'
+          type: array
       type: object
     CitationsCitedChunk:
       description: Piece of cited information.
@@ -1370,6 +1736,31 @@ components:
         uri:
           description: URI used for citation.
           type: string
+      type: object
+    CitationsInlineCitation:
+      description: An inline citation in the response text.
+      id: CitationsInlineCitation
+      properties:
+        citedChunkIndices:
+          description: >-
+            The indices of the cited chunks that back this text segment. Indices
+            refer to the elements in `cited_chunks`.
+          items:
+            format: int32
+            type: integer
+          type: array
+        endIndex:
+          description: >-
+            The ending index (in bytes) of the text segment in the agent
+            response.
+          format: int32
+          type: integer
+        startIndex:
+          description: >-
+            The starting index (in bytes) of the text segment in the agent
+            response.
+          format: int32
+          type: integer
       type: object
     ClientCertificateSettings:
       description: Settings for custom client certificates.
@@ -1667,6 +2058,98 @@ components:
             Optional. The intended ground-truth text from the Simulated Caller
             (Polysynth). Only populated when word error rate metrics are
             enabled.
+          type: string
+      type: object
+    CustomVoiceSample:
+      description: Configuration for a custom voice sample used for voice cloning.
+      id: CustomVoiceSample
+      properties:
+        consentAudioGcsUri:
+          description: Optional. Consent audio for voice cloning.
+          type: string
+        name:
+          description: Optional. The user-defined name for the custom voice sample.
+          type: string
+        previewAudioContent:
+          description: >-
+            Output only. Synthesized preview audio for custom voice, formatted
+            as canonical WAV (LINEAR16, 24kHz, 16-bit, mono).
+          format: byte
+          readOnly: true
+          type: string
+        previewText:
+          description: Optional. Text for synthesizing preview audio for custom voice.
+          type: string
+        voiceInstruction:
+          description: >-
+            Optional. Natural language instructions for voice style, tone,
+            pacing, or pronunciation.
+          type: string
+        voiceInstructionMode:
+          description: >-
+            Optional. Instruction mode for the voice sample. If unspecified,
+            defaults to NO_INSTRUCTION.
+          enum:
+            - VOICE_INSTRUCTION_MODE_UNSPECIFIED
+            - NO_INSTRUCTION
+            - GENERATE_INSTRUCTION
+            - CUSTOM_INSTRUCTION
+          enumDescriptions:
+            - Unspecified instruction mode. Defaults to NO_INSTRUCTION.
+            - No voice instruction will be used.
+            - >-
+              Voice instruction will be automatically generated by AI from the
+              audio sample.
+            - Custom voice instruction provided by the user.
+          type: string
+        voiceSampleGcsUri:
+          description: >-
+            Optional. The Cloud Storage URI to the audio sample for voice
+            cloning. The audio sample should be a mono-channel, 24kHz WAV file.
+          type: string
+        warnings:
+          description: >-
+            Output only. Warning messages encountered during voice clone
+            processing (e.g. low audio level).
+          items:
+            $ref: '#/components/schemas/CustomVoiceSampleWarning'
+          readOnly: true
+          type: array
+      type: object
+    CustomVoiceSampleWarning:
+      description: A warning message encountered during voice sample processing.
+      id: CustomVoiceSampleWarning
+      properties:
+        message:
+          description: Output only. A human-readable description of the warning.
+          readOnly: true
+          type: string
+        type:
+          description: Output only. The type of the warning.
+          enum:
+            - WARNING_TYPE_UNSPECIFIED
+            - LOW_AUDIO_LEVEL
+          enumDescriptions:
+            - Unspecified warning type.
+            - >-
+              The audio level of the voice sample is too low (e.g. low RMS
+              amplitude).
+          readOnly: true
+          type: string
+      type: object
+    DashboardSettings:
+      description: >-
+        Settings for dashboards associated with the app, that show up in the
+        Monitoring view.
+      id: DashboardSettings
+      properties:
+        defaultDashboard:
+          description: >-
+            Optional. The resource name of the default Contact Center Insights
+            dashboard associated with the app. This is the dashboard that will
+            be displayed when users navigate to the Monitoring view for the app.
+            Format:
+            `projects/{project}/locations/{location}/dashboards/{dashboard}`
           type: string
       type: object
     DataStore:
@@ -2089,6 +2572,12 @@ components:
         enableSnippets:
           description: Optional. Whether snippets are enabled.
           type: boolean
+        maxSnippets:
+          description: >-
+            Optional. Number of snippets to return per query. If unset, returns
+            all snippets from the service by default.
+          format: int32
+          type: integer
       type: object
     DataStoreToolSummarizationConfig:
       description: Summarization configuration.
@@ -2106,12 +2595,26 @@ components:
             used.
           type: string
       type: object
+    DeployChannelResponse:
+      description: Response message for AgentService.DeployChannel.
+      id: DeployChannelResponse
+      properties:
+        deployment:
+          $ref: '#/components/schemas/Deployment'
+          description: The created deployment.
+      type: object
     Deployment:
       description: >-
         A deployment represents an immutable, queryable version of the app. It
         is used to deploy an app version with a specific channel profile.
       id: Deployment
       properties:
+        agentRegistryDeployment:
+          $ref: '#/components/schemas/AgentRegistryDeployment'
+          description: >-
+            Optional. Configuration for deploying this deployment to Agent
+            Registry. If present, this deployment will be published to Agent
+            Registry.
         appVersion:
           description: >-
             Optional. The resource name of the app version to deploy. Format:
@@ -2481,6 +2984,12 @@ components:
         event:
           description: Required. The name of the event.
           type: string
+        variables:
+          additionalProperties:
+            description: Properties of the object.
+            type: any
+          description: Optional. Additional variables associated with the event.
+          type: object
       type: object
     Example:
       description: >-
@@ -2646,7 +3155,11 @@ components:
             - 'Deprecated: This state is no longer used.'
           type: string
         trafficAllocations:
-          description: Optional. Traffic allocations for the version release.
+          description: >-
+            Optional. Traffic allocations for the version release. When
+            non-empty, the `traffic_percentage` values across all allocations
+            must sum to `100`, representing the split of remaining non-study
+            traffic.
           items:
             $ref: >-
               #/components/schemas/ExperimentConfigVersionReleaseTrafficAllocation
@@ -2668,8 +3181,8 @@ components:
           type: string
         trafficPercentage:
           description: >-
-            Optional. Traffic percentage of the traffic allocation. Must be
-            between 0 and 100.
+            Optional. Traffic percentage of the traffic allocation, relative to
+            the remaining non-study traffic. Must be between `0` and `100`.
           format: int32
           type: integer
       type: object
@@ -2698,8 +3211,8 @@ components:
             Optional. The [Google Cloud
             Storage](https://cloud.google.com/storage/docs/) URI to which to
             export the app. The format of this URI must be `gs:///`. The
-            exported app archive will be written directly to the specified GCS
-            object.
+            exported app archive will be written directly to the specified Cloud
+            Storage object.
           type: string
       type: object
     ExportAppResponse:
@@ -2787,6 +3300,46 @@ components:
         expireTime:
           description: The time at which the chat token expires.
           format: google-datetime
+          type: string
+      type: object
+    GenerateOnboardingSuggestionsRequest:
+      description: Request message for SessionService.GenerateOnboardingSuggestions.
+      id: GenerateOnboardingSuggestionsRequest
+      properties:
+        maxSuggestions:
+          description: >-
+            Optional. Maximum number of suggestions to return. Defaults to 4
+            when unset.
+          format: int32
+          type: integer
+      type: object
+    GenerateOnboardingSuggestionsResponse:
+      description: Response message for SessionService.GenerateOnboardingSuggestions.
+      id: GenerateOnboardingSuggestionsResponse
+      properties:
+        contextToken:
+          description: >-
+            Opaque token capturing the onboarding snapshot used to generate
+            these suggestions. Clients echo it on the first
+            StreamChatAiAssistantRequest so the server can reuse the snapshot.
+          type: string
+        suggestions:
+          description: Personalized suggestions, ranked most relevant first.
+          items:
+            $ref: '#/components/schemas/AssistantSuggestion'
+          type: array
+        userProfile:
+          description: Classification of the requesting user's history.
+          enum:
+            - USER_PROFILE_UNSPECIFIED
+            - NEW
+            - EXPLORING
+            - RETURNING
+          enumDescriptions:
+            - Unspecified profile.
+            - No assistant sessions containing messages.
+            - One or two assistant sessions containing messages.
+            - More than two assistant sessions containing messages.
           type: string
       type: object
     GoogleSearchSuggestions:
@@ -2929,6 +3482,9 @@ components:
             Identifier. The unique identifier of the guardrail. Format:
             `projects/{project}/locations/{location}/apps/{app}/guardrails/{guardrail}`
           type: string
+        supervisor:
+          $ref: '#/components/schemas/GuardrailSupervisor'
+          description: Optional. Guardrail that runs supervisor intervention.
         updateTime:
           description: Output only. Timestamp when the guardrail was last updated.
           format: google-datetime
@@ -3009,6 +3565,7 @@ components:
             - SIMPLE_STRING_MATCH
             - WORD_BOUNDARY_STRING_MATCH
             - REGEXP_MATCH
+            - SENSITIVE_WORDS
           enumDescriptions:
             - Match type is not specified.
             - Content is matched for substrings character by character.
@@ -3017,7 +3574,23 @@ components:
               surrounded by word delimiters. Banned phrases can also contain
               word delimiters.
             - Content is matched using regular expression syntax.
+            - >-
+              Content is matched against a system-managed list of sensitive
+              words and phrases. Attaching an enabled guardrail with this match
+              type to an app or agent replaces the default sensitive words
+              filter for the affected agents. A disabled guardrail with this
+              match type is ignored; the default filter can't be turned off.
           type: string
+        sensitiveWordsExemptions:
+          description: >-
+            Optional. Entries of the sensitive words list that this guardrail
+            allows. Only valid when match_type is SENSITIVE_WORDS. Each value
+            must equal a list entry (case-insensitive, surrounding whitespace
+            ignored); other values have no effect. Applies to this guardrail
+            only. At most 1000 entries of up to 256 characters each.
+          items:
+            type: string
+          type: array
       type: object
     GuardrailLlmPolicy:
       description: >-
@@ -3071,7 +3644,10 @@ components:
               before the agent can respond.
           type: string
         prompt:
-          description: Required. Policy prompt.
+          description: >-
+            Required. Policy prompt. Supports session variable placeholders
+            (`{var}`) as well as `{agent_system_instruction}` to inject the
+            agent's resolved system instructions.
           type: string
       type: object
     GuardrailLlmPromptSecurity:
@@ -3139,12 +3715,16 @@ components:
             - HARM_CATEGORY_DANGEROUS_CONTENT
             - HARM_CATEGORY_HARASSMENT
             - HARM_CATEGORY_SEXUALLY_EXPLICIT
+            - HARM_CATEGORY_PROFANITY
+            - HARM_CATEGORY_TOXIC
           enumDescriptions:
             - The harm category is unspecified.
             - The harm category is hate speech.
             - The harm category is dangerous content.
             - The harm category is harassment.
             - The harm category is sexually explicit content.
+            - The harm category is profanity.
+            - The harm category is toxic.
           type: string
         threshold:
           description: Required. The harm block threshold.
@@ -3164,10 +3744,65 @@ components:
             - Turn off the safety filter.
           type: string
       type: object
+    GuardrailSupervisor:
+      description: Guardrail that runs supervisor intervention.
+      id: GuardrailSupervisor
+      properties:
+        detectionMode:
+          description: Optional. The detection mode of the supervisor.
+          enum:
+            - DETECTION_MODE_UNSPECIFIED
+            - NON_BLOCKING
+            - BLOCKING
+          enumDescriptions:
+            - Detection mode is unspecified. Default to NON_BLOCKING.
+            - >-
+              Non blocking detection mode. Response is not blocked when the
+              supervisor detection is ongoing.
+            - >-
+              Blocking detection mode. Response is blocked when the supervisor
+              detection is ongoing.
+          type: string
+        type:
+          description: Optional. The type of the supervisor.
+          enum:
+            - TYPE_UNSPECIFIED
+            - INVALID_TEXT
+            - LANGUAGE_SHIFT
+            - SPEAKER_SHIFT
+            - AUDIO_MISMATCH
+            - MISSING_TOOL_CALL
+            - CUSTOM
+            - CHOPPY_AUDIO
+            - PROFANITY
+            - THOUGHT_LEAKAGE
+            - AUTOMATED_BOT
+          enumDescriptions:
+            - Type is unspecified.
+            - Invalid text issue type.
+            - Language shift issue type.
+            - Speaker shift issue type.
+            - Audio mismatch issue type.
+            - Missing tool call issue type.
+            - Custom issue type.
+            - Choppy audio issue type.
+            - Agent profanity issue type.
+            - >-
+              Thought leakage issue type: the agent spoke internal reasoning,
+              instructions, variables, or function names aloud.
+            - >-
+              Automated bot issue type: the incoming caller (the end user) is an
+              automated bot, e.g. a text-to-speech voice, rather than a live
+              human.
+          type: string
+      type: object
     Image:
       description: Represents an image input or output in the conversation.
       id: Image
       properties:
+        altText:
+          description: Optional. The alternative text for the image.
+          type: string
         data:
           description: Required. Raw bytes of the image.
           format: byte
@@ -3221,6 +3856,14 @@ components:
         importOptions:
           $ref: '#/components/schemas/ImportAppRequestImportOptions'
           description: Optional. Options governing the import process for the app.
+        jsonPatchContent:
+          description: Optional. Patch content as a JSON string.
+          type: string
+        jsonPatchGcsUri:
+          description: >-
+            Optional. A Cloud Storage URI pointing to a JSON file containing the
+            patches.
+          type: string
       type: object
     ImportAppRequestImportOptions:
       description: >-
@@ -3331,7 +3974,7 @@ components:
           type: string
         enableMultilingualSupport:
           description: >-
-            Optional. Enables multilingual support. If true, agents in the app
+            Optional. Enables multilingual support. If `true`, agents in the app
             will use pre-built instructions to improve handling of multilingual
             input.
           type: boolean
@@ -4057,6 +4700,25 @@ components:
           $ref: '#/components/schemas/LfA2aV1Task'
           description: The task created or updated by the message.
       type: object
+    LfA2aV1StreamResponse:
+      description: >-
+        A wrapper object used in streaming operations to encapsulate different
+        types of response data.
+      id: LfA2aV1StreamResponse
+      properties:
+        artifactUpdate:
+          $ref: '#/components/schemas/LfA2aV1TaskArtifactUpdateEvent'
+          description: An event indicating a task artifact update.
+        message:
+          $ref: '#/components/schemas/LfA2aV1Message'
+          description: A Message object containing a message from the agent.
+        statusUpdate:
+          $ref: '#/components/schemas/LfA2aV1TaskStatusUpdateEvent'
+          description: An event indicating a task status update.
+        task:
+          $ref: '#/components/schemas/LfA2aV1Task'
+          description: A Task object containing the current state of the task.
+      type: object
     LfA2aV1StringList:
       description: protolint:disable REPEATED_FIELD_NAMES_PLURALIZED A list of strings.
       id: LfA2aV1StringList
@@ -4109,6 +4771,34 @@ components:
           description: >-
             Required. The current status of a `Task`, including `state` and a
             `message`.
+      type: object
+    LfA2aV1TaskArtifactUpdateEvent:
+      description: A task delta where an artifact has been generated.
+      id: LfA2aV1TaskArtifactUpdateEvent
+      properties:
+        append:
+          description: >-
+            If true, the content of this artifact should be appended to a
+            previously sent artifact with the same ID.
+          type: boolean
+        artifact:
+          $ref: '#/components/schemas/LfA2aV1Artifact'
+          description: Required. The artifact that was generated or updated.
+        contextId:
+          description: Required. The ID of the context that this task belongs to.
+          type: string
+        lastChunk:
+          description: If true, this is the final chunk of the artifact.
+          type: boolean
+        metadata:
+          additionalProperties:
+            description: Properties of the object.
+            type: any
+          description: Optional. Metadata associated with the artifact update.
+          type: object
+        taskId:
+          description: Required. The ID of the task for this artifact.
+          type: string
       type: object
     LfA2aV1TaskPushNotificationConfig:
       description: >-
@@ -4191,6 +4881,28 @@ components:
             ISO 8601 Timestamp when the status was recorded. Example:
             "2023-10-27T10:00:00Z"
           format: google-datetime
+          type: string
+      type: object
+    LfA2aV1TaskStatusUpdateEvent:
+      description: >-
+        An event sent by the agent to notify the client of a change in a task's
+        status.
+      id: LfA2aV1TaskStatusUpdateEvent
+      properties:
+        contextId:
+          description: Required. The ID of the context that the task belongs to.
+          type: string
+        metadata:
+          additionalProperties:
+            description: Properties of the object.
+            type: any
+          description: Optional. Metadata associated with the task update.
+          type: object
+        status:
+          $ref: '#/components/schemas/LfA2aV1TaskStatus'
+          description: Required. The new status of the task.
+        taskId:
+          description: Required. The ID of the task that has changed.
           type: string
       type: object
     ListAgentsResponse:
@@ -4470,6 +5182,16 @@ components:
         redactionConfig:
           $ref: '#/components/schemas/RedactionConfig'
           description: Optional. Configuration for how sensitive data should be redacted.
+        requiredRecordingConsent:
+          description: >-
+            Optional. Whether the app has to say what may be recorded before
+            anything is kept. When true, a session starts with recording off and
+            stays off until the client sends SessionInput.recording_control,
+            which then decides every turn from that point on. This covers audio
+            recording as well as conversation history, BigQuery export and Cloud
+            Logging. When `false`, the default, the settings above decide on
+            their own and the client does not have to send anything.
+          type: boolean
         unredactedAudioRecordingConfig:
           $ref: '#/components/schemas/AudioRecordingConfig'
           description: >-
@@ -4780,6 +5502,21 @@ components:
             temperatures produce responses that are more creative.
           format: double
           type: number
+        thinkingLevel:
+          description: Optional. The thinking level of the model.
+          enum:
+            - THINKING_LEVEL_UNSPECIFIED
+            - DEFAULT
+            - LOW
+            - MEDIUM
+            - HIGH
+          enumDescriptions:
+            - Thinking level is unspecified.
+            - Default thinking level.
+            - Low thinking level.
+            - Medium thinking level.
+            - High thinking level.
+          type: string
       type: object
     OAuthConfig:
       description: Configurations for authentication with OAuth.
@@ -4948,6 +5685,47 @@ components:
             is `TakeSnapshotResponse`.
           type: object
       type: object
+    OperationCompletedEvent:
+      description: >-
+        Event sent by the client or background worker to resume an assistant
+        session after an asynchronous Long-Running Operation (LRO) completes.
+      id: OperationCompletedEvent
+      properties:
+        deduplicationToken:
+          description: >-
+            Optional deduplication token (e.g. UUID) to prevent duplicate turn
+            execution from concurrent browser tabs.
+          type: string
+        error:
+          $ref: '#/components/schemas/Status'
+          description: Optional canonical error status if the operation failed.
+        metadata:
+          additionalProperties:
+            description: Properties of the object.
+            type: any
+          description: >-
+            Optional structured result metadata (e.g. pass_rate, total_examples,
+            export_uri).
+          type: object
+        operationName:
+          description: The operation resource name (e.g. `operations/{op}`).
+          type: string
+        operationType:
+          description: >-
+            The operation type or tool name (e.g. "run_evaluation", "copy_app",
+            "export_app").
+          type: string
+        status:
+          description: >-
+            Status of the operation run (e.g. "SUCCEEDED", "FAILED",
+            "CANCELLED").
+          type: string
+        targetResourceName:
+          description: >-
+            The primary resource targeted or produced by the operation (e.g.
+            evaluation run ID, app ID, dataset ID).
+          type: string
+      type: object
     OperationMetadata:
       description: Represents the metadata of the long-running operation.
       id: OperationMetadata
@@ -4973,6 +5751,51 @@ components:
         statusMessage:
           description: Output only. Human-readable status of the operation, if any.
           readOnly: true
+          type: string
+      type: object
+    OptionQuestionsChunk:
+      description: >-
+        Structured clarification options the assistant asks the user to choose
+        among, transduced server-side out of the model's turn (the option block
+        is stripped from the streamed and persisted text). The console renders a
+        keyboard-navigable option list docked above the composer.
+      id: OptionQuestionsChunk
+      properties:
+        questions:
+          description: >-
+            The questions asked this turn. More than one entry drives the
+            console's "1 of N" pager.
+          items:
+            $ref: '#/components/schemas/OptionQuestionsChunkQuestion'
+          type: array
+      type: object
+    OptionQuestionsChunkOption:
+      description: A single selectable option.
+      id: OptionQuestionsChunkOption
+      properties:
+        details:
+          description: Optional trade-off details shown as secondary text.
+          type: string
+        submitText:
+          description: >-
+            Optional message text to send when the option is chosen; defaults to
+            `title` when empty.
+          type: string
+        title:
+          description: Short plain-text option title (no markdown, no numbering).
+          type: string
+      type: object
+    OptionQuestionsChunkQuestion:
+      description: One question with its options.
+      id: OptionQuestionsChunkQuestion
+      properties:
+        options:
+          description: The selectable options, in presentation order.
+          items:
+            $ref: '#/components/schemas/OptionQuestionsChunkOption'
+          type: array
+        question:
+          description: The question header text.
           type: string
       type: object
     OutputAudioConfig:
@@ -5047,7 +5870,7 @@ components:
           type: string
         enableRedaction:
           description: >-
-            Optional. If true, redaction will be applied in various logging
+            Optional. If `true`, redaction will be applied in various logging
             scenarios, including conversation history, Cloud Logging and audio
             recording.
           type: boolean
@@ -5058,6 +5881,49 @@ components:
             `projects/{project}/locations/{location}/inspectTemplates/{inspect_template}`
           type: string
       type: object
+    RemoteA2aConfig:
+      description: >-
+        Shared configuration for connecting to a remote
+        [A2A](https://github.com/a2aproject/A2A) agent.
+      id: RemoteA2aConfig
+      properties:
+        agentCard:
+          $ref: '#/components/schemas/AgentCard'
+          description: Optional. The full agent card defined inline.
+        agentRegistry:
+          description: >-
+            Optional. Reference to the agent in the Agent Registry. Format:
+            `projects/{project}/locations/{location}/agents/{agent}`
+          type: string
+        apiAuthentication:
+          $ref: '#/components/schemas/ApiAuthentication'
+          description: >-
+            Optional. Authentication configuration for calling the remote agent.
+            Optional if the registry reference already handles authentication.
+        contextId:
+          description: >-
+            Optional. If not empty, interactions with the remote A2A agent will
+            use this context ID. This context_id field can refer to a session
+            variable like `$context.variables.order_agent_session_id`.
+          type: string
+        inputVariableMapping:
+          additionalProperties:
+            type: string
+          description: >-
+            Optional. Mapping of input variable names of remote agent to GECX
+            variable names.
+          type: object
+        outputVariableMapping:
+          additionalProperties:
+            type: string
+          description: >-
+            Optional. Mapping of output variable names of remote agent to GECX
+            variable names.
+          type: object
+        streamingEnabled:
+          description: Optional. Whether streaming is enabled for the remote agent.
+          type: boolean
+      type: object
     RemoteAgentTool:
       description: Represents a tool that allows the agent to call another remote agent.
       id: RemoteAgentTool
@@ -5065,12 +5931,36 @@ components:
         agentCard:
           $ref: '#/components/schemas/AgentCard'
           description: Required. The agent card of the remote agent that this tool invokes.
+        apiAuthentication:
+          $ref: '#/components/schemas/ApiAuthentication'
+          description: Optional. Authentication configuration for calling the remote agent.
         description:
           description: Required. The description of the tool.
           type: string
+        inputVariableMapping:
+          additionalProperties:
+            type: string
+          description: >-
+            Optional. Mapping of input variable names of remote agent to GECX
+            variable names.
+          type: object
         name:
           description: Required. The name of the tool.
           type: string
+        outputVariableMapping:
+          additionalProperties:
+            type: string
+          description: >-
+            Optional. Mapping of output variable names of remote agent to GECX
+            variable names.
+          type: object
+        statefulAgent:
+          description: >-
+            Optional. When enabled, the interaction between the CXAS app and the
+            remote agent will share the same context. If the remote agent
+            returns a context_id, it will be persisted for the entirety of the
+            session for this remote agent tool.
+          type: boolean
       type: object
     RestoreAppVersionRequest:
       description: Request message for AgentService.RestoreAppVersion
@@ -5348,6 +6238,18 @@ components:
             of the app.
           type: string
       type: object
+    SessionCheckpoint:
+      description: >-
+        Session checkpoint containing inferred user intent for session title and
+        UI.
+      id: SessionCheckpoint
+      properties:
+        userIntent:
+          description: >-
+            Inferred user goal or topic for the session (e.g. "Building
+            E-Commerce Support Agent").
+          type: string
+      type: object
     SessionConfig:
       description: The configuration for the session.
       id: SessionConfig
@@ -5359,10 +6261,15 @@ components:
           type: string
         enableTextStreaming:
           description: >-
-            Optional. Whether to enable streaming text outputs from the model.
-            By default, text outputs from the model are collected before sending
-            to the client. NOTE: This is only supported for text (non-voice)
-            sessions via StreamRunSession or BidiRunSession.
+            Optional. Whether to stream text output from the model to the client
+            incrementally as it is generated. Defaults to `false`. * When
+            disabled, the model's text output is buffered, and each text output
+            sent to the client is a complete sentence. Clients can render each
+            text output on a new line. * When enabled, each text output may
+            contain only part of a sentence. Clients should concatenate
+            consecutive text outputs to render the complete response. NOTE: This
+            is only supported for text (non-voice) sessions using
+            StreamRunSession or BidiRunSession.
           type: boolean
         entryAgent:
           description: >-
@@ -5386,6 +6293,17 @@ components:
           items:
             $ref: '#/components/schemas/Message'
           type: array
+        includeLlmThoughtSummary:
+          description: >-
+            Optional. Whether to include LLM thought summaries in the session
+            outputs.
+          type: boolean
+        includeProgressUpdate:
+          description: >-
+            Optional. Whether to include intermediate processing update to the
+            client. If enabled, the update will be sent back in
+            SessionOutput.progress.
+          type: boolean
         inputAudioConfig:
           $ref: '#/components/schemas/InputAudioConfig'
           description: Optional. Configuration for processing the input audio.
@@ -5467,6 +6385,32 @@ components:
         image:
           $ref: '#/components/schemas/Image'
           description: Optional. Image data from the end user.
+        recordingControl:
+          description: >-
+            Optional. Whether the conversation may be recorded and logged from
+            here on. Use this when the app, rather than the agent, decides what
+            may be kept: for example when the end user has to consent to being
+            recorded before anything about the call can be stored. The value
+            stays in effect until the client sends a different one, so it only
+            needs to be sent when the answer changes. Whatever is in effect when
+            a turn completes decides that turn, both whether its audio reaches
+            the recording bucket and whether its transcript reaches conversation
+            history, BigQuery and Cloud Logging. It covers the agent's side of
+            the turn as well as the end user's. Turns that complete before the
+            client first sends this are recorded according to the app's logging
+            settings, as though the field did not exist. If more than one input
+            in the same request sets it, the last one wins.
+          enum:
+            - RECORDING_CONTROL_UNSPECIFIED
+            - RECORDING_ENABLED
+            - RECORDING_DISABLED
+          enumDescriptions:
+            - >-
+              The app is not controlling recording. The app's logging settings
+              decide, as they do for every session that never sets this field.
+            - The conversation may be recorded and logged from here on.
+            - The conversation may not be recorded or logged from here on.
+          type: string
         text:
           description: Optional. Text data from the end user.
           type: string
@@ -5507,14 +6451,6 @@ components:
           description: >-
             Citations that provide the source information for the agent's
             generated text.
-        context:
-          description: Context messages for external supervision guardrails.
-          items:
-            additionalProperties:
-              description: Properties of the object. Contains field @type with type URL.
-              type: any
-            type: object
-          type: array
         diagnosticInfo:
           $ref: '#/components/schemas/SessionOutputDiagnosticInfo'
           description: >-
@@ -5529,12 +6465,18 @@ components:
           description: >-
             The suggestions returned from Google Search as a result of invoking
             the GoogleSearchTool.
+        image:
+          $ref: '#/components/schemas/Image'
+          description: Output image from the CES agent.
         payload:
           additionalProperties:
             description: Properties of the object.
             type: any
           description: Custom payload with structured output from the CES agent.
           type: object
+        progress:
+          description: Intermediate progress update from the CES agent.
+          type: string
         text:
           description: Output text from the CES agent.
           type: string
@@ -5640,17 +6582,176 @@ components:
             google.rpc.Status.details field, or localized by the client.
           type: string
       type: object
+    StreamChatAiAssistantRequest:
+      description: Request message for SessionService.StreamChatAiAssistant.
+      id: StreamChatAiAssistantRequest
+      properties:
+        attachOnly:
+          description: >-
+            Optional. Optional flag to attach to an existing in-flight turn
+            without submitting a new message.
+          type: boolean
+        attachedGcsUris:
+          description: >-
+            Optional. Cloud Storage URIs for files uploaded by the user during
+            this turn. Example: "gs://cxas-transient-uploads/uuid/prd.pdf"
+          items:
+            type: string
+          type: array
+        clientCapabilities:
+          description: >-
+            Optional. Response features this client can render. The server only
+            emits events that need a capability (e.g. `confirmation_request`)
+            when the capability is declared, so older clients never receive
+            events they would silently drop.
+          items:
+            enum:
+              - CLIENT_CAPABILITY_UNSPECIFIED
+              - CONFIRMATION_CARDS
+              - CLIENT_MANAGED_LRO
+              - PROJECT_SCOPE
+            enumDescriptions:
+              - Unspecified capability; ignored.
+              - >-
+                The client renders AssistantConfirmationRequest cards and
+                answers them via `confirmation_response`.
+              - >-
+                The client manages long-running operations out-of-band by
+                polling the operation and sending `operation_completed_event` to
+                resume the turn. If not declared, the server manages LRO polling
+                and completes the turn inline.
+              - >-
+                The client renders project-scope events: `typed_payload` cards,
+                `target_app` on tool calls and responses, `targets` on
+                confirmation requests and `touched_apps` on turn completion.
+            type: string
+          type: array
+        confirmationResponse:
+          $ref: '#/components/schemas/AssistantConfirmationResponse'
+          description: >-
+            Optional. The user's answer to a pending
+            AssistantConfirmationRequest. When set, the server resumes the
+            paused agent with this answer instead of (or in addition to)
+            starting a new prompt turn.
+        contextToken:
+          description: >-
+            Optional. Opaque onboarding context token returned by
+            SessionService.GenerateOnboardingSuggestions. When set and still
+            fresh, the server reuses the onboarding snapshot computed for the
+            zero state instead of recomputing it for the first conversation
+            turn.
+          type: string
+        message:
+          description: >-
+            Optional. The message to send to the assistant agent. May be empty
+            when `confirmation_response` is set (answering a pending
+            confirmation without adding a new message); at least one of the two
+            must be provided.
+          type: string
+        operationCompletedEvent:
+          $ref: '#/components/schemas/OperationCompletedEvent'
+          description: >-
+            Optional. Resumes an assistant session paused waiting for a
+            client-managed long-running operation to complete.
+        resumeFromSequenceNumber:
+          description: >-
+            Optional. Optional cursor to resume and replay events from an
+            in-flight or completed turn.
+          format: int64
+          type: string
+      type: object
+    StreamChatAiAssistantResponse:
+      description: Response message for SessionService.StreamChatAiAssistant.
+      id: StreamChatAiAssistantResponse
+      properties:
+        artifactChunk:
+          $ref: '#/components/schemas/ArtifactChunk'
+          description: >-
+            Generated-document artifact event (live preview deltas + final Cloud
+            Storage pointer).
+        confirmationRequest:
+          $ref: '#/components/schemas/AssistantConfirmationRequest'
+          description: >-
+            A blocking confirmation the agent paused on. The agent resumes when
+            the answer arrives on a later request's `confirmation_response`.
+            Only sent to clients that declared the CONFIRMATION_CARDS capability
+            on the request.
+        eventId:
+          description: Unique identifier for the event.
+          type: string
+        eventTime:
+          description: Timestamp when the event occurred.
+          format: google-datetime
+          type: string
+        handoff:
+          $ref: '#/components/schemas/TurnHandoffEvent'
+          description: >-
+            Tells the client to silently reconnect with
+            resume_from_sequence_number: the task serving this stream is going
+            away and the turn will continue elsewhere. Not an error; the stream
+            completes normally after this event.
+        optionQuestionsChunk:
+          $ref: '#/components/schemas/OptionQuestionsChunk'
+          description: >-
+            Structured clarification options parsed out of the model turn. The
+            console renders these as a selectable option list instead of raw
+            text.
+        resumeSnapshot:
+          $ref: '#/components/schemas/TurnResumeSnapshot'
+          description: >-
+            A compacted replay of an in-flight turn, sent as the first event of
+            every attach or resume before any live event. The client replaces
+            any locally rendered state for this turn with the snapshot's
+            contents.
+        sequenceNumber:
+          description: >-
+            Optional. Monotonically increasing sequence number for this session
+            turn.
+          format: int64
+          type: string
+        sessionCheckpoint:
+          $ref: '#/components/schemas/SessionCheckpoint'
+          description: >-
+            Session checkpoint/compaction recap event containing user intent and
+            rolling summary.
+        status:
+          $ref: '#/components/schemas/Status'
+          description: Simple status update.
+        textChunk:
+          description: Text Token (for streaming Gemini responses word-by-word).
+          type: string
+        thoughtChunk:
+          description: Thought text chunk (agent's reasoning before generating response).
+          type: string
+        toolCall:
+          $ref: '#/components/schemas/ToolCall'
+          description: Tool call execution event.
+        toolResponse:
+          $ref: '#/components/schemas/ToolResponse'
+          description: Tool call response event.
+        turnCompleted:
+          $ref: '#/components/schemas/TurnCompletedEvent'
+          description: >-
+            The turn has ended. Sent as the last event of every turn, on the
+            original stream and on every attached or resumed stream, so clients
+            can end the turn on an explicit signal instead of inferring it from
+            stream closure.
+        turnInProgress:
+          description: >-
+            Optional. Indicates whether the turn is still actively running in
+            the background.
+          type: boolean
+        turnMetadata:
+          $ref: '#/components/schemas/TurnMetadata'
+          description: Optional. Turn-level metadata and intent categorization.
+        uiEvent:
+          $ref: '#/components/schemas/UiEvent'
+          description: Optional. UI event payload.
+      type: object
     SynthesizeSpeechConfig:
       description: Configuration for how the agent response should be synthesized.
       id: SynthesizeSpeechConfig
       properties:
-        consentAudioGcsUri:
-          deprecated: true
-          description: >-
-            Optional. Deprecated: Use `custom_voice_samples` in
-            AudioProcessingConfig instead. The Cloud Storage URI to the consent
-            audio for voice cloning.
-          type: string
         instruction:
           description: >-
             Optional. The instruction used to synthesize speech when using a
@@ -5677,16 +6778,6 @@ components:
             list of available voices, please refer to [Supported voices and
             languages](https://cloud.google.com/text-to-speech/docs/voices) from
             Cloud Text-to-Speech.
-          type: string
-        voiceSampleGcsUri:
-          deprecated: true
-          description: >-
-            Optional. Deprecated: Use `custom_voice_samples` in
-            AudioProcessingConfig instead. The Cloud Storage URI to the audio
-            sample for voice cloning. The audio sample should be a mono-channel,
-            24kHz WAV file. Note: Please make sure the CES service agent
-            `service-@gcp-sa-ces.iam.gserviceaccount.com` has
-            `storage.objects.get` permission to the Cloud Storage object.
           type: string
       type: object
     SystemTool:
@@ -5833,6 +6924,12 @@ components:
         pythonFunction:
           $ref: '#/components/schemas/PythonFunction'
           description: Optional. The python function tool.
+        readOnly:
+          description: >-
+            Output only. Indicates whether the tool is read-only. If true, the
+            tool cannot be modified by the user.
+          readOnly: true
+          type: boolean
         remoteAgentTool:
           $ref: '#/components/schemas/RemoteAgentTool'
           description: Optional. The remote agent tool.
@@ -5862,6 +6959,12 @@ components:
       description: Request for the client or the agent to execute the specified tool.
       id: ToolCall
       properties:
+        agentName:
+          description: >-
+            Output only. Human-readable name of the agent that issued this call,
+            e.g. "Contract Architect". Empty when the root agent issued it.
+          readOnly: true
+          type: string
         args:
           additionalProperties:
             description: Properties of the object.
@@ -5879,6 +6982,23 @@ components:
             Optional. The unique identifier of the tool call. If populated, the
             client should return the execution result with the matching ID in
             ToolResponse.
+          type: string
+        parentToolCallId:
+          description: >-
+            Output only. The id of the tool call that caused this one, when it
+            was issued by a sub-agent working on behalf of a parent call. Empty
+            for top-level calls. Lets a client group a sub-agent's work under
+            the call that started it instead of rendering every step as a
+            sibling.
+          readOnly: true
+          type: string
+        targetApp:
+          description: >-
+            Output only. The app this call targets, derived by the assistant
+            from the call's resource arguments: an app resource name, `PROJECT`
+            for location-scoped tools, or empty for session-local tools. Set
+            only in project-scoped assistant sessions.
+          readOnly: true
           type: string
         tool:
           description: >-
@@ -5918,12 +7038,27 @@ components:
       description: The execution result of a specific tool from the client or the agent.
       id: ToolResponse
       properties:
+        agentName:
+          description: >-
+            Output only. Human-readable name of the agent that issued this call,
+            e.g. "Contract Architect". Empty when the root agent issued it.
+          readOnly: true
+          type: string
         displayName:
           description: Output only. Display name of the tool.
           readOnly: true
           type: string
         id:
           description: Optional. The matching ID of the tool call the response is for.
+          type: string
+        parentToolCallId:
+          description: >-
+            Output only. The id of the tool call that caused this one, when it
+            was issued by a sub-agent working on behalf of a parent call. Empty
+            for top-level calls. Lets a client group a sub-agent's work under
+            the call that started it instead of rendering every step as a
+            sibling.
+          readOnly: true
           type: string
         response:
           additionalProperties:
@@ -5936,6 +7071,12 @@ components:
             specified, then whole "response" is treated as tool execution
             result.
           type: object
+        targetApp:
+          description: >-
+            Output only. The app the executed tool targeted; mirrors
+            ToolCall.target_app.
+          readOnly: true
+          type: string
         tool:
           description: >-
             Optional. The name of the tool to execute. Format:
@@ -6166,6 +7307,164 @@ components:
             `projects/{project}/locations/{location}/apps/{app}/agents/{agent}`
           type: string
       type: object
+    TurnCompletedEvent:
+      description: >-
+        Terminal event of a turn (see
+        StreamChatAiAssistantResponse.turn_completed).
+      id: TurnCompletedEvent
+      properties:
+        finalSequenceNumber:
+          description: >-
+            Sequence number of the last event the turn produced. A client whose
+            cursor is lower missed content and should reload the session to see
+            it.
+          format: int64
+          type: string
+        reason:
+          description: Why the turn ended.
+          enum:
+            - REASON_UNSPECIFIED
+            - COMPLETED
+            - ABANDONED
+            - RESUME_UNAVAILABLE
+          enumDescriptions:
+            - Unspecified.
+            - >-
+              The turn ran to completion; the session holds its committed
+              output.
+            - >-
+              No task was driving the turn any more; it was sealed to a
+              committed partial and cannot be continued.
+            - >-
+              This server does not serve attach or resume for the session, so
+              nothing was tailed; the client should reload the session instead.
+          type: string
+        touchedApps:
+          description: >-
+            Apps this turn targeted or changed, so the console can refresh
+            exactly those apps' stores. Project-scoped sessions only. Format:
+            `projects/{project}/locations/{location}/apps/{app}`
+          items:
+            type: string
+          type: array
+        turnId:
+          description: >-
+            Identifier of the turn that ended; matches
+            TurnResumeSnapshot.turn_id and ActiveTurnInfo.turn_id.
+          type: string
+      type: object
+    TurnHandoffEvent:
+      description: >-
+        Emitted before this task stops serving the stream mid-turn (e.g. a
+        server restart). The turn's state is persisted; a reconnect carrying
+        resume_from_sequence_number continues it on another task.
+      id: TurnHandoffEvent
+      properties:
+        reason:
+          description: Why the stream is handing off.
+          enum:
+            - REASON_UNSPECIFIED
+            - SERVER_RESTART
+          enumDescriptions:
+            - Unspecified.
+            - The serving task is shutting down (release push or rescheduling).
+          type: string
+        turnId:
+          description: Identifies the turn to resume.
+          type: string
+      type: object
+    TurnMetadata:
+      description: Turn-level metadata and intent categorization.
+      id: TurnMetadata
+      properties:
+        contractDraftComplete:
+          description: >-
+            Set on the terminal event of a contract draft whose every
+            placeholder is resolved (contract_progress is 100%), whether or not
+            the draft was published. Clients complete and dismiss the contract
+            progress display on it; publication is reported separately by
+            contract_finalized.
+          type: boolean
+        contractFinalized:
+          description: >-
+            Set on the final artifact event of a turn whose contract draft was
+            published (a revision was activated). Terminal for the clarification
+            flow of this draft: contract_progress is authoritative and complete.
+          type: boolean
+        contractRelated:
+          description: >-
+            Indicates whether this assistant turn was contract-related (e.g.
+            contract drafting, alignment, extraction, or revision).
+          type: boolean
+        contractStreamingPhase:
+          description: >-
+            Set only on in-flight progress estimates emitted while a contract
+            artifact fence is streaming, and on the revision-turn-start event.
+            Unset on authoritative payloads.
+          enum:
+            - CONTRACT_STREAMING_PHASE_UNSPECIFIED
+            - DRAFTING
+            - REVISING
+          enumDescriptions:
+            - >-
+              The payload is authoritative (computed from a complete contract
+              document, a persisted snapshot, or the pre-draft state). Clients
+              must replace any previously received progress with it.
+            - >-
+              An initial contract draft is streaming. contract_progress is an
+              in-flight estimate: non-decreasing within one artifact fence,
+              capped below the authoritative range, with pillar_breakdowns
+              carrying total_item_count == 0 to mark estimated pillar states.
+            - >-
+              A revision of an existing contract is streaming (for example after
+              an annotation submission). Same estimate semantics as DRAFTING.
+          type: string
+      type: object
+    TurnResumeSnapshot:
+      description: >-
+        A compacted replay of an in-flight turn: everything needed to render the
+        turn's visible output so far, plus the position live events continue
+        from.
+      id: TurnResumeSnapshot
+      properties:
+        events:
+          description: >-
+            Compacted events reconstructing the turn's visible output, in render
+            order, using the same event shapes as live streaming.
+          items:
+            $ref: '#/components/schemas/StreamChatAiAssistantResponse'
+          type: array
+        orphanDeadlineTime:
+          description: When the turn will be wound down if no client remains attached.
+          format: google-datetime
+          type: string
+        resolvedSequenceNumber:
+          description: >-
+            The position this snapshot represents. Live events follow with
+            sequence_number strictly greater than this. When lower than the
+            resume_from_sequence_number the client requested, flushed progress
+            lags what the client already rendered: the client must discard its
+            rendered content of this turn beyond this position before applying
+            the snapshot.
+          format: int64
+          type: string
+        turnId:
+          description: Identifies the turn being attached to.
+          type: string
+      type: object
+    UiEvent:
+      description: Represents a UI event payload.
+      id: UiEvent
+      properties:
+        jsonPayload:
+          description: The JSON payload representing the A2UI surface.
+          type: string
+        mimeType:
+          description: >-
+            The media type (MIME type) indicating the format of the UI event
+            payload (e.g., "application/json+a2ui").
+          type: string
+      type: object
     VpcScSettings:
       description: VPC-SC settings for the app.
       id: VpcScSettings
@@ -6378,29 +7677,36 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1agents/post
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}~1agents/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1agents~1{agentsId}/delete
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1agents~1{agentsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1agents~1{agentsId}/get
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1agents~1{agentsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1agents/get
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}~1agents/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.agents
@@ -6408,7 +7714,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1agents~1{agentsId}/patch
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1agents~1{agentsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6430,58 +7739,82 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps/post
+            $ref: '#/paths/~1locations~1{locationsId}~1apps/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}/delete
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         execute_tool:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}:executeTool/post
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}:executeTool/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         export_app:
           operation:
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}:exportApp/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        generate_onboarding_suggestions:
+          operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}:exportApp/post
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}:generateOnboardingSuggestions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         import_app:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps:importApp/post
+            $ref: '#/paths/~1locations~1{locationsId}~1apps:importApp/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps/get
+            $ref: '#/paths/~1locations~1{locationsId}~1apps/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.apps
             openAPIDocKey: '200'
         patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}/patch
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6504,7 +7837,9 @@ components:
         get_extended_agent_card:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1extendedAgentCard/get
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1extendedAgentCard/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6524,7 +7859,10 @@ components:
         retrieve_tool_schema:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}:retrieveToolSchema/post
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}:retrieveToolSchema/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6536,20 +7874,54 @@ components:
         select: []
         update: []
       title: Apps_tool_schema
+    assistant_sessions:
+      id: google.ces.assistant_sessions
+      methods:
+        cancel_assistant_turn:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1assistantSessions~1{assistantSessionsId}:cancelAssistantTurn/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        stream_chat_ai_assistant:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1assistantSessions~1{assistantSessionsId}:streamChatAiAssistant/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+      name: assistant_sessions
+      sqlVerbs:
+        delete: []
+        insert: []
+        replace: []
+        select: []
+        update: []
+      title: Assistant_sessions
     changelogs:
       id: google.ces.changelogs
       methods:
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1changelogs~1{changelogsId}/get
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1changelogs~1{changelogsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1changelogs/get
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}~1changelogs/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.changelogs
@@ -6570,28 +7942,37 @@ components:
         batch_delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1conversations:batchDelete/post
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1conversations:batchDelete/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1conversations~1{conversationsId}/delete
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1conversations~1{conversationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1conversations~1{conversationsId}/get
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1conversations~1{conversationsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1conversations/get
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1conversations/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.conversations
@@ -6615,28 +7996,37 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1deployments/post
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1deployments/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1deployments~1{deploymentsId}/delete
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1deployments~1{deploymentsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1deployments~1{deploymentsId}/get
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1deployments~1{deploymentsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1deployments/get
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1deployments/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.deployments
@@ -6644,7 +8034,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1deployments~1{deploymentsId}/patch
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1deployments~1{deploymentsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6667,7 +8060,9 @@ components:
         get_extended_agent_card:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1deployments~1{deploymentsId}~1extendedAgentCard/get
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1deployments~1{deploymentsId}~1extendedAgentCard/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6686,29 +8081,36 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1examples/post
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}~1examples/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1examples~1{examplesId}/delete
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1examples~1{examplesId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1examples~1{examplesId}/get
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1examples~1{examplesId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1examples/get
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}~1examples/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.examples
@@ -6716,7 +8118,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1examples~1{examplesId}/patch
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1examples~1{examplesId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6739,28 +8144,36 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1guardrails/post
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1guardrails/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1guardrails~1{guardrailsId}/delete
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1guardrails~1{guardrailsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1guardrails~1{guardrailsId}/get
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1guardrails~1{guardrailsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1guardrails/get
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}~1guardrails/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.guardrails
@@ -6768,7 +8181,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1guardrails~1{guardrailsId}/patch
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1guardrails~1{guardrailsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6790,13 +8206,17 @@ components:
       methods:
         get:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}/get'
+            $ref: '#/paths/~1locations~1{locationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1locations/get'
+            $ref: '#/paths/~1locations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.locations
@@ -6814,10 +8234,63 @@ components:
     message:
       id: google.ces.message
       methods:
+        projects_locations_apps_deployments_message_send:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1deployments~1{deploymentsId}~1message:send/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_apps_deployments_message_stream:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1deployments~1{deploymentsId}~1message:stream/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_apps_versions_message_send:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1versions~1{versionsId}~1message:send/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_apps_versions_message_stream:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1versions~1{versionsId}~1message:stream/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
         send:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1versions~1{versionsId}~1message:send/post
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1message:send/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        stream:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1message:stream/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6835,28 +8308,35 @@ components:
         cancel:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}:cancel/post
+              #/paths/~1locations~1{locationsId}~1operations~1{operationsId}:cancel/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}/delete
+              #/paths/~1locations~1{locationsId}~1operations~1{operationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1operations~1{operationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations/get
+            $ref: '#/paths/~1locations~1{locationsId}~1operations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -6878,21 +8358,30 @@ components:
         generate_chat_token:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1sessions~1{sessionsId}:generateChatToken/post
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1sessions~1{sessionsId}:generateChatToken/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         run_session:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1sessions~1{sessionsId}:runSession/post
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1sessions~1{sessionsId}:runSession/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         stream_run_session:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1sessions~1{sessionsId}:streamRunSession/post
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1sessions~1{sessionsId}:streamRunSession/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6909,29 +8398,36 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1tools/post
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}~1tools/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1tools~1{toolsId}/delete
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1tools~1{toolsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1tools~1{toolsId}/get
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1tools~1{toolsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1tools/get
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}~1tools/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.tools
@@ -6939,7 +8435,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1tools~1{toolsId}/patch
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1tools~1{toolsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6961,29 +8460,36 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1toolsets/post
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}~1toolsets/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1toolsets~1{toolsetsId}/delete
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1toolsets~1{toolsetsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1toolsets~1{toolsetsId}/get
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1toolsets~1{toolsetsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1toolsets/get
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}~1toolsets/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.toolsets
@@ -6991,7 +8497,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1toolsets~1{toolsetsId}/patch
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1toolsets~1{toolsetsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -7014,7 +8523,10 @@ components:
         retrieve_tools:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1toolsets~1{toolsetsId}:retrieveTools/post
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1toolsets~1{toolsetsId}:retrieveTools/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -7031,37 +8543,57 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1versions/post
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}~1versions/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1versions~1{versionsId}/delete
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1versions~1{versionsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1versions~1{versionsId}/get
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1versions~1{versionsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1versions/get
+            $ref: '#/paths/~1locations~1{locationsId}~1apps~1{appsId}~1versions/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.appVersions
             openAPIDocKey: '200'
+        patch:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1versions~1{versionsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
         restore:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1versions~1{versionsId}:restore/post
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1versions~1{versionsId}:restore/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -7075,7 +8607,8 @@ components:
         select:
           - $ref: '#/components/x-stackQL-resources/versions/methods/get'
           - $ref: '#/components/x-stackQL-resources/versions/methods/list'
-        update: []
+        update:
+          - $ref: '#/components/x-stackQL-resources/versions/methods/patch'
       title: Versions
     versions_extended_agent_card:
       id: google.ces.versions_extended_agent_card
@@ -7083,7 +8616,9 @@ components:
         get_extended_agent_card:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1apps~1{appsId}~1versions~1{versionsId}~1extendedAgentCard/get
+              #/paths/~1locations~1{locationsId}~1apps~1{appsId}~1versions~1{versionsId}~1extendedAgentCard/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -7108,11 +8643,11 @@ info:
   description: ''
   title: Gemini Enterprise for Customer Experience API
   version: v1
-  x-discovery-doc-revision: '20260730'
-  x-generated-date: '2026-08-20'
+  x-discovery-doc-revision: '20261204'
+  x-generated-date: '2026-12-11'
 openapi: 3.1.0
 paths:
-  /v1/projects/{projectsId}/locations:
+  /locations:
     get:
       description: >-
         Lists information about the supported locations for this service. This
@@ -7129,11 +8664,6 @@ paths:
         version.
       operationId: ces.projects.locations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: extraLocationTypes
           schema:
@@ -7179,16 +8709,11 @@ paths:
       - $ref: '#/components/parameters/quotaUser'
       - $ref: '#/components/parameters/uploadType'
       - $ref: '#/components/parameters/upload_protocol'
-  /v1/projects/{projectsId}/locations/{locationsId}:
+  /locations/{locationsId}:
     get:
       description: Gets information about a location.
       operationId: ces.projects.locations.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7211,16 +8736,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/apps:
+  /locations/{locationsId}/apps:
     get:
       description: Lists apps in the given project and location.
       operationId: ces.projects.locations.apps.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7265,11 +8785,6 @@ paths:
       operationId: ces.projects.locations.apps.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -7299,16 +8814,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}:
+  /locations/{locationsId}/apps/{appsId}:
     delete:
       description: Deletes the specified app.
       operationId: ces.projects.locations.apps.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7344,11 +8854,6 @@ paths:
       operationId: ces.projects.locations.apps.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -7379,11 +8884,6 @@ paths:
       description: Updates the specified app.
       operationId: ces.projects.locations.apps.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7420,16 +8920,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/agents:
+  /locations/{locationsId}/apps/{appsId}/agents:
     get:
       description: Lists agents in the given app.
       operationId: ces.projects.locations.apps.agents.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7479,11 +8974,6 @@ paths:
       operationId: ces.projects.locations.apps.agents.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -7518,16 +9008,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/agents/{agentsId}:
+  /locations/{locationsId}/apps/{appsId}/agents/{agentsId}:
     delete:
       description: Deletes the specified agent.
       operationId: ces.projects.locations.apps.agents.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7572,11 +9057,6 @@ paths:
       operationId: ces.projects.locations.apps.agents.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -7612,11 +9092,6 @@ paths:
       description: Updates the specified agent.
       operationId: ces.projects.locations.apps.agents.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7658,16 +9133,101 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/changelogs:
+  /locations/{locationsId}/apps/{appsId}/assistantSessions/{assistantSessionsId}:cancelAssistantTurn:
+    parameters: *ref_1
+    post:
+      description: >-
+        Cancels the assistant session's in-flight turn, if any: the explicit
+        user stop for a turn running detached from any stream. A cancel landing
+        on a task that does not host the turn preempts it through the session
+        turn epoch instead, ending it within one lease renewal.
+      operationId: ces.projects.locations.apps.assistantSessions.cancelAssistantTurn
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: appsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: assistantSessionsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelAssistantTurnRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelAssistantTurnResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/ces
+          Oauth2c:
+            - https://www.googleapis.com/auth/ces
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/apps/{appsId}/assistantSessions/{assistantSessionsId}:streamChatAiAssistant:
+    parameters: *ref_1
+    post:
+      description: >-
+        Runs Arc, the AI assistant, for the specified assistant session in a
+        streaming fashion.
+      operationId: ces.projects.locations.apps.assistantSessions.streamChatAiAssistant
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: appsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: assistantSessionsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StreamChatAiAssistantRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StreamChatAiAssistantResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/ces
+          Oauth2c:
+            - https://www.googleapis.com/auth/ces
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/apps/{appsId}/changelogs:
     get:
       description: Lists the changelogs of the specified app.
       operationId: ces.projects.locations.apps.changelogs.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7695,6 +9255,10 @@ paths:
           name: pageToken
           schema:
             type: string
+        - in: query
+          name: view
+          schema:
+            type: string
       responses:
         '200':
           content:
@@ -7712,16 +9276,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/changelogs/{changelogsId}:
+  /locations/{locationsId}/apps/{appsId}/changelogs/{changelogsId}:
     get:
       description: Gets the specified changelog.
       operationId: ces.projects.locations.apps.changelogs.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7754,16 +9313,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/conversations:
+  /locations/{locationsId}/apps/{appsId}/conversations:
     get:
       description: Lists conversations in the given app.
       operationId: ces.projects.locations.apps.conversations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7812,16 +9366,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/conversations/{conversationsId}:
+  /locations/{locationsId}/apps/{appsId}/conversations/{conversationsId}:
     delete:
       description: Deletes the specified conversation.
       operationId: ces.projects.locations.apps.conversations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7862,11 +9411,6 @@ paths:
       operationId: ces.projects.locations.apps.conversations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -7902,17 +9446,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/conversations:batchDelete:
+  /locations/{locationsId}/apps/{appsId}/conversations:batchDelete:
     parameters: *ref_1
     post:
       description: Batch deletes the specified conversations.
       operationId: ces.projects.locations.apps.conversations.batchDelete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7944,16 +9483,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/deployments:
+  /locations/{locationsId}/apps/{appsId}/deployments:
     get:
       description: Lists deployments in the given app.
       operationId: ces.projects.locations.apps.deployments.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -7999,11 +9533,6 @@ paths:
       operationId: ces.projects.locations.apps.deployments.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -8038,16 +9567,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/deployments/{deploymentsId}:
+  /locations/{locationsId}/apps/{appsId}/deployments/{deploymentsId}:
     delete:
       description: Deletes the specified deployment.
       operationId: ces.projects.locations.apps.deployments.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -8088,11 +9612,6 @@ paths:
       operationId: ces.projects.locations.apps.deployments.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -8128,11 +9647,6 @@ paths:
       description: Updates the specified deployment.
       operationId: ces.projects.locations.apps.deployments.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -8174,16 +9688,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/deployments/{deploymentsId}/extendedAgentCard:
+  /locations/{locationsId}/apps/{appsId}/deployments/{deploymentsId}/extendedAgentCard:
     get:
       description: Gets the extended agent card for the authenticated agent.
       operationId: ces.projects.locations.apps.deployments.getExtendedAgentCard
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -8216,17 +9725,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/deployments/{deploymentsId}/message:send:
+  /locations/{locationsId}/apps/{appsId}/deployments/{deploymentsId}/message:send:
     parameters: *ref_1
     post:
       description: Sends a message to an agent.
       operationId: ces.projects.locations.apps.deployments.message.send
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -8263,16 +9767,55 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/examples:
+  /locations/{locationsId}/apps/{appsId}/deployments/{deploymentsId}/message:stream:
+    parameters: *ref_1
+    post:
+      description: >-
+        Sends a streaming message to an agent, allowing for real-time
+        interaction and status updates. Streaming version of `SendMessage`
+      operationId: ces.projects.locations.apps.deployments.message.stream
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: appsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: deploymentsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LfA2aV1SendMessageRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LfA2aV1StreamResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/ces
+          Oauth2c:
+            - https://www.googleapis.com/auth/ces
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/apps/{appsId}/examples:
     get:
       description: Lists examples in the given app.
       operationId: ces.projects.locations.apps.examples.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -8322,11 +9865,6 @@ paths:
       operationId: ces.projects.locations.apps.examples.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -8361,16 +9899,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/examples/{examplesId}:
+  /locations/{locationsId}/apps/{appsId}/examples/{examplesId}:
     delete:
       description: Deletes the specified example.
       operationId: ces.projects.locations.apps.examples.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -8411,11 +9944,6 @@ paths:
       operationId: ces.projects.locations.apps.examples.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -8451,11 +9979,6 @@ paths:
       description: Updates the specified example.
       operationId: ces.projects.locations.apps.examples.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -8497,16 +10020,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/extendedAgentCard:
+  /locations/{locationsId}/apps/{appsId}/extendedAgentCard:
     get:
       description: Gets the extended agent card for the authenticated agent.
       operationId: ces.projects.locations.apps.getExtendedAgentCard
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -8534,16 +10052,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/guardrails:
+  /locations/{locationsId}/apps/{appsId}/guardrails:
     get:
       description: Lists guardrails in the given app.
       operationId: ces.projects.locations.apps.guardrails.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -8593,11 +10106,6 @@ paths:
       operationId: ces.projects.locations.apps.guardrails.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -8632,16 +10140,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/guardrails/{guardrailsId}:
+  /locations/{locationsId}/apps/{appsId}/guardrails/{guardrailsId}:
     delete:
       description: Deletes the specified guardrail.
       operationId: ces.projects.locations.apps.guardrails.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -8686,11 +10189,6 @@ paths:
       operationId: ces.projects.locations.apps.guardrails.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -8726,11 +10224,6 @@ paths:
       description: Updates the specified guardrail.
       operationId: ces.projects.locations.apps.guardrails.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -8772,17 +10265,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/message:send:
+  /locations/{locationsId}/apps/{appsId}/message:send:
     parameters: *ref_1
     post:
       description: Sends a message to an agent.
       operationId: ces.projects.locations.apps.message.send
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -8814,7 +10302,46 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/sessions/{sessionsId}:generateChatToken:
+  /locations/{locationsId}/apps/{appsId}/message:stream:
+    parameters: *ref_1
+    post:
+      description: >-
+        Sends a streaming message to an agent, allowing for real-time
+        interaction and status updates. Streaming version of `SendMessage`
+      operationId: ces.projects.locations.apps.message.stream
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: appsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LfA2aV1SendMessageRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LfA2aV1StreamResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/ces
+          Oauth2c:
+            - https://www.googleapis.com/auth/ces
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/apps/{appsId}/sessions/{sessionsId}:generateChatToken:
     parameters: *ref_1
     post:
       description: >-
@@ -8822,11 +10349,6 @@ paths:
         Session APIs.
       operationId: ces.projects.locations.apps.sessions.generateChatToken
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -8863,17 +10385,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/sessions/{sessionsId}:runSession:
+  /locations/{locationsId}/apps/{appsId}/sessions/{sessionsId}:runSession:
     parameters: *ref_1
     post:
       description: Initiates a single-turn interaction with the CES agent within a session.
       operationId: ces.projects.locations.apps.sessions.runSession
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -8910,7 +10427,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/sessions/{sessionsId}:streamRunSession:
+  /locations/{locationsId}/apps/{appsId}/sessions/{sessionsId}:streamRunSession:
     parameters: *ref_1
     post:
       description: >-
@@ -8923,11 +10440,6 @@ paths:
       operationId: ces.projects.locations.apps.sessions.streamRunSession
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -8963,16 +10475,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/tools:
+  /locations/{locationsId}/apps/{appsId}/tools:
     get:
       description: Lists tools in the given app.
       operationId: ces.projects.locations.apps.tools.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9022,11 +10529,6 @@ paths:
       operationId: ces.projects.locations.apps.tools.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -9061,16 +10563,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/tools/{toolsId}:
+  /locations/{locationsId}/apps/{appsId}/tools/{toolsId}:
     delete:
       description: Deletes the specified tool.
       operationId: ces.projects.locations.apps.tools.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9115,11 +10612,6 @@ paths:
       operationId: ces.projects.locations.apps.tools.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -9155,11 +10647,6 @@ paths:
       description: Updates the specified tool.
       operationId: ces.projects.locations.apps.tools.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9201,16 +10688,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/toolsets:
+  /locations/{locationsId}/apps/{appsId}/toolsets:
     get:
       description: Lists toolsets in the given app.
       operationId: ces.projects.locations.apps.toolsets.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9260,11 +10742,6 @@ paths:
       operationId: ces.projects.locations.apps.toolsets.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -9299,16 +10776,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/toolsets/{toolsetsId}:
+  /locations/{locationsId}/apps/{appsId}/toolsets/{toolsetsId}:
     delete:
       description: Deletes the specified toolset.
       operationId: ces.projects.locations.apps.toolsets.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9353,11 +10825,6 @@ paths:
       operationId: ces.projects.locations.apps.toolsets.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -9393,11 +10860,6 @@ paths:
       description: Updates the specified toolset.
       operationId: ces.projects.locations.apps.toolsets.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9439,17 +10901,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/toolsets/{toolsetsId}:retrieveTools:
+  /locations/{locationsId}/apps/{appsId}/toolsets/{toolsetsId}:retrieveTools:
     parameters: *ref_1
     post:
       description: Retrieve the list of tools included in the specified toolset.
       operationId: ces.projects.locations.apps.toolsets.retrieveTools
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9486,16 +10943,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/versions:
+  /locations/{locationsId}/apps/{appsId}/versions:
     get:
       description: Lists all app versions in the given app.
       operationId: ces.projects.locations.apps.versions.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9545,11 +10997,6 @@ paths:
       operationId: ces.projects.locations.apps.versions.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -9584,16 +11031,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/versions/{versionsId}:
+  /locations/{locationsId}/apps/{appsId}/versions/{versionsId}:
     delete:
       description: Deletes the specified app version.
       operationId: ces.projects.locations.apps.versions.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9634,11 +11076,6 @@ paths:
       operationId: ces.projects.locations.apps.versions.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -9670,16 +11107,56 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/versions/{versionsId}/extendedAgentCard:
+    patch:
+      description: Updates the specified app version.
+      operationId: ces.projects.locations.apps.versions.patch
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: appsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: versionsId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: updateMask
+          schema:
+            format: google-fieldmask
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppVersion'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppVersion'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/ces
+          Oauth2c:
+            - https://www.googleapis.com/auth/ces
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/apps/{appsId}/versions/{versionsId}/extendedAgentCard:
     get:
       description: Gets the extended agent card for the authenticated agent.
       operationId: ces.projects.locations.apps.versions.getExtendedAgentCard
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9712,17 +11189,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/versions/{versionsId}/message:send:
+  /locations/{locationsId}/apps/{appsId}/versions/{versionsId}/message:send:
     parameters: *ref_1
     post:
       description: Sends a message to an agent.
       operationId: ces.projects.locations.apps.versions.message.send
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9759,7 +11231,51 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}/versions/{versionsId}:restore:
+  /locations/{locationsId}/apps/{appsId}/versions/{versionsId}/message:stream:
+    parameters: *ref_1
+    post:
+      description: >-
+        Sends a streaming message to an agent, allowing for real-time
+        interaction and status updates. Streaming version of `SendMessage`
+      operationId: ces.projects.locations.apps.versions.message.stream
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: appsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: versionsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LfA2aV1SendMessageRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LfA2aV1StreamResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/ces
+          Oauth2c:
+            - https://www.googleapis.com/auth/ces
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/apps/{appsId}/versions/{versionsId}:restore:
     parameters: *ref_1
     post:
       description: >-
@@ -9768,11 +11284,6 @@ paths:
         specified app version.
       operationId: ces.projects.locations.apps.versions.restore
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9809,17 +11320,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}:executeTool:
+  /locations/{locationsId}/apps/{appsId}:executeTool:
     parameters: *ref_1
     post:
       description: Executes the given tool with the given arguments.
       operationId: ces.projects.locations.apps.executeTool
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9851,17 +11357,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}:exportApp:
+  /locations/{locationsId}/apps/{appsId}:exportApp:
     parameters: *ref_1
     post:
       description: Exports the specified app.
       operationId: ces.projects.locations.apps.exportApp
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9893,7 +11394,49 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps/{appsId}:retrieveToolSchema:
+  /locations/{locationsId}/apps/{appsId}:generateOnboardingSuggestions:
+    parameters: *ref_1
+    post:
+      description: >-
+        Generates personalized onboarding suggestions for the Arc zero state:
+        classifies the requesting user (new / exploring / returning) from their
+        assistant-session history in the app and returns suggestion chips
+        (resume a session, continue work, or start something new) to render
+        before any message is sent.
+      operationId: ces.projects.locations.apps.generateOnboardingSuggestions
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: appsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenerateOnboardingSuggestionsRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerateOnboardingSuggestionsResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/ces
+          Oauth2c:
+            - https://www.googleapis.com/auth/ces
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/apps/{appsId}:retrieveToolSchema:
     parameters: *ref_1
     post:
       description: >-
@@ -9901,11 +11444,6 @@ paths:
         for the given instance of the tool.
       operationId: ces.projects.locations.apps.retrieveToolSchema
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9937,17 +11475,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/apps:importApp:
+  /locations/{locationsId}/apps:importApp:
     parameters: *ref_1
     post:
       description: Imports the specified app.
       operationId: ces.projects.locations.apps.importApp
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -9974,18 +11507,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/operations:
+  /locations/{locationsId}/operations:
     get:
       description: >-
         Lists operations that match the specified filter in the request. If the
         server doesn't support this method, it returns `UNIMPLEMENTED`.
       operationId: ces.projects.locations.operations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -10025,7 +11553,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/operations/{operationsId}:
+  /locations/{locationsId}/operations/{operationsId}:
     delete:
       description: >-
         Deletes a long-running operation. This method indicates that the client
@@ -10034,11 +11562,6 @@ paths:
         `google.rpc.Code.UNIMPLEMENTED`.
       operationId: ces.projects.locations.operations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -10073,11 +11596,6 @@ paths:
       operationId: ces.projects.locations.operations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -10104,7 +11622,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/operations/{operationsId}:cancel:
+  /locations/{locationsId}/operations/{operationsId}:cancel:
     parameters: *ref_1
     post:
       description: >-
@@ -10119,11 +11637,6 @@ paths:
         `1`, corresponding to `Code.CANCELLED`.
       operationId: ces.projects.locations.operations.cancel
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -10156,4 +11669,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
 servers:
-  - url: https://ces.googleapis.com
+  - url: https://ces.googleapis.com/v1/projects/{projectsId}
+    variables:
+      projectsId:
+        description: >-
+          Google Cloud project id. Resolved from the GOOGLE_PROJECT environment
+          variable when it is set (x-stackQL-envVar); otherwise it must be
+          supplied on every query as WHERE projectsId = '<project>'. A WHERE
+          value always takes precedence over the environment.
+        x-stackQL-envVar: GOOGLE_PROJECT

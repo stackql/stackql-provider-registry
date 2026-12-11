@@ -97,7 +97,7 @@ components:
             against endpoints. The resource creator or updater that specifies
             this field must have `iam.serviceAccounts.actAs` permission on the
             service account. If not specified, the Pub/Sub [service
-            agent]({$universe.dns_names.final_documentation_domain}/iam/docs/service-agents),
+            agent](https://cloud.google.com/iam/docs/service-agents),
             service-{project_number}@gcp-sa-pubsub.iam.gserviceaccount.com, is
             used.
           type: string
@@ -289,11 +289,9 @@ components:
       type: object
     BigtableConfig:
       description: >-
-        Configuration for a Bigtable subscription. The Pub/Sub message will be
-        written to a Bigtable row as follows: - row key: subscription name,
-        message ID hash, and message ID delimited by `#`. - columns: message
-        bytes written to a single column family `data` with an empty-string
-        column qualifier. - cell timestamp: the message publish timestamp.
+        Configuration for a Bigtable subscription, which will write a Pub/Sub
+        message to a Bigtable row. See the ColumnFamilyMapping documentation
+        below for details on how the row keys and columns will be written.
       id: BigtableConfig
       properties:
         appProfileId:
@@ -302,13 +300,19 @@ components:
             specified, the "default" application profile will be used. The app
             profile must use single-cluster routing.
           type: string
+        columnFamilyMapping:
+          $ref: '#/components/schemas/ColumnFamilyMapping'
+          description: >-
+            Optional. Configuration that allows writing row keys and/or columns
+            based on fields in the input message. The input message format must
+            be JSON if this field is set.
         serviceAccountEmail:
           description: >-
             Optional. The service account to use to write to Bigtable. The
             subscription creator or updater that specifies this field must have
             `iam.serviceAccounts.actAs` permission on the service account. If
             not specified, the Pub/Sub [service
-            agent]({$universe.dns_names.final_documentation_domain}/iam/docs/service-agents),
+            agent](https://cloud.google.com/iam/docs/service-agents),
             service-{project_number}@gcp-sa-pubsub.iam.gserviceaccount.com, is
             used.
           type: string
@@ -491,6 +495,40 @@ components:
             Optional. If set, message data will be written to Cloud Storage in
             text format.
       type: object
+    ColumnFamilyMapping:
+      description: >-
+        Configuration for writing a Pub/Sub message to a Bigtable row with a
+        user-defined key and writing to column families. If this field is set: -
+        The subscription messages must be formatted as JSON. - The row key
+        mapping is configured in the `key_definition` section. - The top-level
+        fields will be written either: - By default, they will be written to the
+        `data` column family with the field name as the column qualifier. - But
+        if the field name matches an existing column family (except for the
+        default `data` column), then that field will be written to that column
+        family, either as a scalar or its next level nested fields if it's a
+        JSON object. - The cell timestamp will be the message publish timestamp.
+        If the field is not set, the default behavior is to write: - row key:
+        subscription name, message ID hash, and message ID delimited by `#`. -
+        columns: message bytes written to a single column family `data` with an
+        empty-string column qualifier. - cell timestamp: the message publish
+        timestamp.
+      id: ColumnFamilyMapping
+      properties:
+        delimitedKey:
+          $ref: '#/components/schemas/DelimitedKey'
+          description: >-
+            Optional. If set, the row key is constructed from the given key
+            fields and delimiter. All key fields must be present in the message;
+            otherwise, the message remains in the subscription backlog.
+        rowKeySchema:
+          $ref: '#/components/schemas/RowKeySchema'
+          description: >-
+            Optional. If set, the row key is constructed from the field names of
+            the table's [structured row
+            key](https://cloud.google.com/bigtable/docs/manage-row-key-schemas).
+            Note that if the field is nullable in the structured row key, then
+            it need not be present in the message; `null` will be used instead.
+      type: object
     Compression:
       description: >-
         Configuration for compressing/decompressing message data using a
@@ -615,6 +653,16 @@ components:
       description: Data Clean Room (DCR), used for privacy-safe and secured data sharing.
       id: DcrExchangeConfig
       properties:
+        secureDcrEnabled:
+          description: >-
+            Optional. If true, this DCR is a secure DCR: every listing in this
+            DCR is hidden in the subscriber's linked dataset
+            (`Listing.allow_only_metadata_sharing` is set to true and cannot be
+            changed), so the shared tables and views can only be queried through
+            approved query templates. If false, listings follow the regular DCR
+            behavior. If not specified when the DCR is created, defaults to
+            true. This field cannot be updated.
+          type: boolean
         singleLinkedDatasetPerCleanroom:
           description: >-
             Output only. If True, when subscribing to this DCR, it will create
@@ -673,6 +721,26 @@ components:
       description: Default Analytics Hub data exchange, used for secured data sharing.
       id: DefaultExchangeConfig
       properties: {}
+      type: object
+    DelimitedKey:
+      description: Row key definition based on fields from the message.
+      id: DelimitedKey
+      properties:
+        delimiter:
+          description: >-
+            Optional. Byte sequence used to delimit concatenated fields. Must be
+            specified if multiple key fields are used. The delimiter must
+            contain at least 1 character and at most 50 characters.
+          format: byte
+          type: string
+        keyFields:
+          description: >-
+            Required. The key fields to construct from the row key. The fields
+            must be present in the message as a top-level field, i.e. JSON path
+            expressions will not traverse into nested objects.
+          items:
+            type: string
+          type: array
       type: object
     DestinationDataset:
       description: Defines the destination bigquery dataset.
@@ -742,6 +810,16 @@ components:
         { rpc Bar(google.protobuf.Empty) returns (google.protobuf.Empty); }
       id: Empty
       properties: {}
+      type: object
+    EncryptionConfig:
+      description: Encryption configuration for the query template.
+      id: EncryptionConfig
+      properties:
+        kmsKeyName:
+          description: >-
+            Optional. The KMS key used to encrypt the query template. Format:
+            `projects/{project}/locations/{location}/keyRings/{keyring}/cryptoKeys/{key}`
+          type: string
       type: object
     ExpirationPolicy:
       description: >-
@@ -1053,9 +1131,9 @@ components:
           description: >-
             Optional. Input only. Immutable. Tag keys/values directly bound to
             this resource. For example: "123/environment": "production",
-            "123/costCenter": "marketing" See
-            https://{$universe.dns_names.final_documentation_domain}/pubsub/docs/tags
-            for more information on using tags with Pub/Sub resources.
+            "123/costCenter": "marketing" See [Create and manage
+            tags](https://cloud.google.com/pubsub/docs/tags) for more
+            information on using tags with Pub/Sub resources.
           type: object
       type: object
     JavaScriptUDF:
@@ -1737,6 +1815,12 @@ components:
         documentation:
           description: Optional. Documentation describing the QueryTemplate.
           type: string
+        encryptionConfiguration:
+          $ref: '#/components/schemas/EncryptionConfig'
+          description: >-
+            Optional. Encryption configuration for the query template. If set,
+            the customer-managed KMS key is used to encrypt the query template
+            definition body.
         name:
           description: >-
             Output only. The resource name of the QueryTemplate. e.g.
@@ -1936,6 +2020,16 @@ components:
             - Default value.
             - Non-built-in persistent TVF.
           type: string
+      type: object
+    RowKeySchema:
+      description: >-
+        Row key definition that reads the input message fields based on the
+        field names of the table's [structured row
+        key](https://cloud.google.com/bigtable/docs/manage-row-key-schemas).
+        Note that if the field is nullable in the structured row key, then it
+        need not be present in the message; `null` will be used instead.
+      id: RowKeySchema
+      properties: {}
       type: object
     SelectedResource:
       description: Resource in this dataset that is selectively shared.
@@ -2293,35 +2387,44 @@ components:
           operation:
             $ref: >-
               #/paths/~1v1~1organizations~1{organizationsId}~1locations~1{locationsId}~1dataExchanges/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.dataExchanges
             openAPIDocKey: '200'
         projects_locations_data_exchanges_create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges/post
+            $ref: '#/paths/~1locations~1{locationsId}~1dataExchanges/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_data_exchanges_delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}/delete
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_data_exchanges_get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}/get
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_data_exchanges_list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges/get
+            $ref: '#/paths/~1locations~1{locationsId}~1dataExchanges/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.dataExchanges
@@ -2329,14 +2432,20 @@ components:
         projects_locations_data_exchanges_patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}/patch
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_data_exchanges_subscribe:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}:subscribe/post
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}:subscribe/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2366,7 +2475,10 @@ components:
         projects_locations_data_exchanges_get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}:getIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}:getIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -2374,14 +2486,20 @@ components:
         projects_locations_data_exchanges_set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_data_exchanges_test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}:testIamPermissions/post
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2403,7 +2521,9 @@ components:
         projects_locations_data_exchanges_list_subscriptions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}:listSubscriptions/get
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}:listSubscriptions/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.sharedResourceSubscriptions
@@ -2419,33 +2539,45 @@ components:
         update: []
       title: Data_exchanges_subscriptions
     listings:
+      config:
+        lifecycle:
+          state_derivation: none
       id: google.analyticshub.listings
       methods:
         projects_locations_data_exchanges_listings_create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings/post
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_data_exchanges_listings_delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}/delete
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_data_exchanges_listings_get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}/get
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_data_exchanges_listings_list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings/get
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.listings
@@ -2453,14 +2585,20 @@ components:
         projects_locations_data_exchanges_listings_patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}/patch
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_data_exchanges_listings_subscribe:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}:subscribe/post
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}:subscribe/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2488,7 +2626,10 @@ components:
         projects_locations_data_exchanges_listings_get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}:getIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}:getIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -2496,14 +2637,20 @@ components:
         projects_locations_data_exchanges_listings_set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_data_exchanges_listings_test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}:testIamPermissions/post
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2525,7 +2672,9 @@ components:
         projects_locations_data_exchanges_listings_list_subscriptions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}:listSubscriptions/get
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1listings~1{listingsId}:listSubscriptions/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.sharedResourceSubscriptions
@@ -2546,35 +2695,47 @@ components:
         projects_locations_data_exchanges_query_templates_approve:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1queryTemplates~1{queryTemplatesId}:approve/post
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1queryTemplates~1{queryTemplatesId}:approve/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_data_exchanges_query_templates_create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1queryTemplates/post
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1queryTemplates/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_data_exchanges_query_templates_delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1queryTemplates~1{queryTemplatesId}/delete
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1queryTemplates~1{queryTemplatesId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_data_exchanges_query_templates_get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1queryTemplates~1{queryTemplatesId}/get
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1queryTemplates~1{queryTemplatesId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_data_exchanges_query_templates_list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1queryTemplates/get
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1queryTemplates/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.queryTemplates
@@ -2582,14 +2743,20 @@ components:
         projects_locations_data_exchanges_query_templates_patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1queryTemplates~1{queryTemplatesId}/patch
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1queryTemplates~1{queryTemplatesId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_data_exchanges_query_templates_submit:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1queryTemplates~1{queryTemplatesId}:submit/post
+              #/paths/~1locations~1{locationsId}~1dataExchanges~1{dataExchangesId}~1queryTemplates~1{queryTemplatesId}:submit/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2617,21 +2784,26 @@ components:
         projects_locations_subscriptions_delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1subscriptions~1{subscriptionsId}/delete
+              #/paths/~1locations~1{locationsId}~1subscriptions~1{subscriptionsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_subscriptions_get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1subscriptions~1{subscriptionsId}/get
+              #/paths/~1locations~1{locationsId}~1subscriptions~1{subscriptionsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_subscriptions_list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1subscriptions/get
+            $ref: '#/paths/~1locations~1{locationsId}~1subscriptions/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.subscriptions
@@ -2639,14 +2811,20 @@ components:
         projects_locations_subscriptions_refresh:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1subscriptions~1{subscriptionsId}:refresh/post
+              #/paths/~1locations~1{locationsId}~1subscriptions~1{subscriptionsId}:refresh/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_locations_subscriptions_revoke:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1subscriptions~1{subscriptionsId}:revoke/post
+              #/paths/~1locations~1{locationsId}~1subscriptions~1{subscriptionsId}:revoke/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2670,7 +2848,10 @@ components:
         projects_locations_subscriptions_get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1subscriptions~1{subscriptionsId}:getIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1subscriptions~1{subscriptionsId}:getIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -2678,7 +2859,10 @@ components:
         projects_locations_subscriptions_set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1subscriptions~1{subscriptionsId}:setIamPolicy/post
+              #/paths/~1locations~1{locationsId}~1subscriptions~1{subscriptionsId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2704,10 +2888,1347 @@ info:
   description: Exchange data and analytics assets securely and efficiently.
   title: Analytics Hub API
   version: v1
-  x-discovery-doc-revision: '20260813'
-  x-generated-date: '2026-08-20'
+  x-discovery-doc-revision: '20261204'
+  x-generated-date: '2026-12-11'
 openapi: 3.1.0
 paths:
+  /locations/{locationsId}/dataExchanges:
+    get:
+      description: Lists all data exchanges in a given project and location.
+      operationId: analyticshub.projects.locations.dataExchanges.list
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: pageSize
+          schema:
+            format: int32
+            type: integer
+        - in: query
+          name: pageToken
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListDataExchangesResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+    parameters: &ref_1
+      - $ref: '#/components/parameters/_.xgafv'
+      - $ref: '#/components/parameters/access_token'
+      - $ref: '#/components/parameters/alt'
+      - $ref: '#/components/parameters/callback'
+      - $ref: '#/components/parameters/fields'
+      - $ref: '#/components/parameters/key'
+      - $ref: '#/components/parameters/oauth_token'
+      - $ref: '#/components/parameters/prettyPrint'
+      - $ref: '#/components/parameters/quotaUser'
+      - $ref: '#/components/parameters/uploadType'
+      - $ref: '#/components/parameters/upload_protocol'
+    post:
+      description: Creates a new data exchange.
+      operationId: analyticshub.projects.locations.dataExchanges.create
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: dataExchangeId
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DataExchange'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataExchange'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}:
+    delete:
+      description: Deletes an existing data exchange.
+      operationId: analyticshub.projects.locations.dataExchanges.delete
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Empty'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+    get:
+      description: Gets the details of a data exchange.
+      operationId: analyticshub.projects.locations.dataExchanges.get
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataExchange'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+    parameters: *ref_1
+    patch:
+      description: Updates an existing data exchange.
+      operationId: analyticshub.projects.locations.dataExchanges.patch
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: updateMask
+          schema:
+            format: google-fieldmask
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DataExchange'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataExchange'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}/listings:
+    get:
+      description: Lists all listings in a given project and location.
+      operationId: analyticshub.projects.locations.dataExchanges.listings.list
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: pageSize
+          schema:
+            format: int32
+            type: integer
+        - in: query
+          name: pageToken
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListListingsResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+    parameters: *ref_1
+    post:
+      description: Creates a new listing.
+      operationId: analyticshub.projects.locations.dataExchanges.listings.create
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: listingId
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Listing'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Listing'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}/listings/{listingsId}:
+    delete:
+      description: Deletes a listing.
+      operationId: analyticshub.projects.locations.dataExchanges.listings.delete
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: listingsId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: deleteCommercial
+          schema:
+            type: boolean
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Empty'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+    get:
+      description: Gets the details of a listing.
+      operationId: analyticshub.projects.locations.dataExchanges.listings.get
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: listingsId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Listing'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+    parameters: *ref_1
+    patch:
+      description: Updates an existing listing.
+      operationId: analyticshub.projects.locations.dataExchanges.listings.patch
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: listingsId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: updateMask
+          schema:
+            format: google-fieldmask
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Listing'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Listing'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}/listings/{listingsId}:getIamPolicy:
+    parameters: *ref_1
+    post:
+      description: Gets the IAM policy.
+      operationId: analyticshub.projects.locations.dataExchanges.listings.getIamPolicy
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: listingsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GetIamPolicyRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Policy'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}/listings/{listingsId}:listSubscriptions:
+    get:
+      description: Lists all subscriptions on a given Data Exchange or Listing.
+      operationId: analyticshub.projects.locations.dataExchanges.listings.listSubscriptions
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: listingsId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: includeDeletedSubscriptions
+          schema:
+            type: boolean
+        - in: query
+          name: pageSize
+          schema:
+            format: int32
+            type: integer
+        - in: query
+          name: pageToken
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListSharedResourceSubscriptionsResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+    parameters: *ref_1
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}/listings/{listingsId}:setIamPolicy:
+    parameters: *ref_1
+    post:
+      description: Sets the IAM policy.
+      operationId: analyticshub.projects.locations.dataExchanges.listings.setIamPolicy
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: listingsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetIamPolicyRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Policy'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}/listings/{listingsId}:subscribe:
+    parameters: *ref_1
+    post:
+      description: >-
+        Subscribes to a listing. Currently, with Analytics Hub, you can create
+        listings that reference only BigQuery datasets. Upon subscription to a
+        listing for a BigQuery dataset, Analytics Hub creates a linked dataset
+        in the subscriber's project.
+      operationId: analyticshub.projects.locations.dataExchanges.listings.subscribe
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: listingsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscribeListingRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscribeListingResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}/listings/{listingsId}:testIamPermissions:
+    parameters: *ref_1
+    post:
+      description: Returns the permissions that a caller has.
+      operationId: >-
+        analyticshub.projects.locations.dataExchanges.listings.testIamPermissions
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: listingsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TestIamPermissionsRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TestIamPermissionsResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}/queryTemplates:
+    get:
+      description: Lists all QueryTemplates in a given project and location.
+      operationId: analyticshub.projects.locations.dataExchanges.queryTemplates.list
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: pageSize
+          schema:
+            format: int32
+            type: integer
+        - in: query
+          name: pageToken
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListQueryTemplatesResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+    parameters: *ref_1
+    post:
+      description: Creates a new QueryTemplate
+      operationId: analyticshub.projects.locations.dataExchanges.queryTemplates.create
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: queryTemplateId
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueryTemplate'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryTemplate'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}/queryTemplates/{queryTemplatesId}:
+    delete:
+      description: Deletes a query template.
+      operationId: analyticshub.projects.locations.dataExchanges.queryTemplates.delete
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: queryTemplatesId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Empty'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+    get:
+      description: Gets a QueryTemplate
+      operationId: analyticshub.projects.locations.dataExchanges.queryTemplates.get
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: queryTemplatesId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryTemplate'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+    parameters: *ref_1
+    patch:
+      description: Updates an existing QueryTemplate
+      operationId: analyticshub.projects.locations.dataExchanges.queryTemplates.patch
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: queryTemplatesId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: updateMask
+          schema:
+            format: google-fieldmask
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueryTemplate'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryTemplate'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}/queryTemplates/{queryTemplatesId}:approve:
+    parameters: *ref_1
+    post:
+      description: Approves a query template.
+      operationId: analyticshub.projects.locations.dataExchanges.queryTemplates.approve
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: queryTemplatesId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveQueryTemplateRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryTemplate'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}/queryTemplates/{queryTemplatesId}:submit:
+    parameters: *ref_1
+    post:
+      description: Submits a query template for approval.
+      operationId: analyticshub.projects.locations.dataExchanges.queryTemplates.submit
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: queryTemplatesId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitQueryTemplateRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryTemplate'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}:getIamPolicy:
+    parameters: *ref_1
+    post:
+      description: Gets the IAM policy.
+      operationId: analyticshub.projects.locations.dataExchanges.getIamPolicy
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GetIamPolicyRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Policy'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}:listSubscriptions:
+    get:
+      description: Lists all subscriptions on a given Data Exchange or Listing.
+      operationId: analyticshub.projects.locations.dataExchanges.listSubscriptions
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: includeDeletedSubscriptions
+          schema:
+            type: boolean
+        - in: query
+          name: pageSize
+          schema:
+            format: int32
+            type: integer
+        - in: query
+          name: pageToken
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListSharedResourceSubscriptionsResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+    parameters: *ref_1
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}:setIamPolicy:
+    parameters: *ref_1
+    post:
+      description: Sets the IAM policy.
+      operationId: analyticshub.projects.locations.dataExchanges.setIamPolicy
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetIamPolicyRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Policy'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}:subscribe:
+    parameters: *ref_1
+    post:
+      description: >-
+        Creates a Subscription to a Data Clean Room. This is a long-running
+        operation as it will create one or more linked datasets. Throws a Bad
+        Request error if the Data Exchange does not contain any listings.
+      operationId: analyticshub.projects.locations.dataExchanges.subscribe
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscribeDataExchangeRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/dataExchanges/{dataExchangesId}:testIamPermissions:
+    parameters: *ref_1
+    post:
+      description: Returns the permissions that a caller has.
+      operationId: analyticshub.projects.locations.dataExchanges.testIamPermissions
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: dataExchangesId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TestIamPermissionsRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TestIamPermissionsResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/subscriptions:
+    get:
+      description: Lists all subscriptions in a given project and location.
+      operationId: analyticshub.projects.locations.subscriptions.list
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: filter
+          schema:
+            type: string
+        - in: query
+          name: pageSize
+          schema:
+            format: int32
+            type: integer
+        - in: query
+          name: pageToken
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListSubscriptionsResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+    parameters: *ref_1
+  /locations/{locationsId}/subscriptions/{subscriptionsId}:
+    delete:
+      description: Deletes a subscription.
+      operationId: analyticshub.projects.locations.subscriptions.delete
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: subscriptionsId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+    get:
+      description: Gets the details of a Subscription.
+      operationId: analyticshub.projects.locations.subscriptions.get
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: subscriptionsId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Subscription'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+    parameters: *ref_1
+  /locations/{locationsId}/subscriptions/{subscriptionsId}:getIamPolicy:
+    parameters: *ref_1
+    post:
+      description: Gets the IAM policy.
+      operationId: analyticshub.projects.locations.subscriptions.getIamPolicy
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: subscriptionsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GetIamPolicyRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Policy'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/subscriptions/{subscriptionsId}:refresh:
+    parameters: *ref_1
+    post:
+      description: >-
+        Refreshes a Subscription to a Data Exchange. A Data Exchange can become
+        stale when a publisher adds or removes data. This is a long-running
+        operation as it may create many linked datasets.
+      operationId: analyticshub.projects.locations.subscriptions.refresh
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: subscriptionsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshSubscriptionRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/subscriptions/{subscriptionsId}:revoke:
+    parameters: *ref_1
+    post:
+      description: Revokes a given subscription.
+      operationId: analyticshub.projects.locations.subscriptions.revoke
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: subscriptionsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RevokeSubscriptionRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevokeSubscriptionResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+  /locations/{locationsId}/subscriptions/{subscriptionsId}:setIamPolicy:
+    parameters: *ref_1
+    post:
+      description: Sets the IAM policy.
+      operationId: analyticshub.projects.locations.subscriptions.setIamPolicy
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: subscriptionsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetIamPolicyRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Policy'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigquery
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigquery
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
   /v1/organizations/{organizationsId}/locations/{locationsId}/dataExchanges:
     get:
       description: >-
@@ -2750,1513 +4271,16 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-    parameters: &ref_1
-      - $ref: '#/components/parameters/_.xgafv'
-      - $ref: '#/components/parameters/access_token'
-      - $ref: '#/components/parameters/alt'
-      - $ref: '#/components/parameters/callback'
-      - $ref: '#/components/parameters/fields'
-      - $ref: '#/components/parameters/key'
-      - $ref: '#/components/parameters/oauth_token'
-      - $ref: '#/components/parameters/prettyPrint'
-      - $ref: '#/components/parameters/quotaUser'
-      - $ref: '#/components/parameters/uploadType'
-      - $ref: '#/components/parameters/upload_protocol'
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges:
-    get:
-      description: Lists all data exchanges in a given project and location.
-      operationId: analyticshub.projects.locations.dataExchanges.list
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: pageSize
-          schema:
-            format: int32
-            type: integer
-        - in: query
-          name: pageToken
-          schema:
-            type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListDataExchangesResponse'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-    post:
-      description: Creates a new data exchange.
-      operationId: analyticshub.projects.locations.dataExchanges.create
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: dataExchangeId
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DataExchange'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DataExchange'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}:
-    delete:
-      description: Deletes an existing data exchange.
-      operationId: analyticshub.projects.locations.dataExchanges.delete
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Empty'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-    get:
-      description: Gets the details of a data exchange.
-      operationId: analyticshub.projects.locations.dataExchanges.get
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DataExchange'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-    parameters: *ref_1
-    patch:
-      description: Updates an existing data exchange.
-      operationId: analyticshub.projects.locations.dataExchanges.patch
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: updateMask
-          schema:
-            format: google-fieldmask
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DataExchange'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DataExchange'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}/listings:
-    get:
-      description: Lists all listings in a given project and location.
-      operationId: analyticshub.projects.locations.dataExchanges.listings.list
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: pageSize
-          schema:
-            format: int32
-            type: integer
-        - in: query
-          name: pageToken
-          schema:
-            type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListListingsResponse'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-    parameters: *ref_1
-    post:
-      description: Creates a new listing.
-      operationId: analyticshub.projects.locations.dataExchanges.listings.create
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: listingId
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Listing'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Listing'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}/listings/{listingsId}:
-    delete:
-      description: Deletes a listing.
-      operationId: analyticshub.projects.locations.dataExchanges.listings.delete
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: listingsId
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: deleteCommercial
-          schema:
-            type: boolean
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Empty'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-    get:
-      description: Gets the details of a listing.
-      operationId: analyticshub.projects.locations.dataExchanges.listings.get
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: listingsId
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Listing'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-    parameters: *ref_1
-    patch:
-      description: Updates an existing listing.
-      operationId: analyticshub.projects.locations.dataExchanges.listings.patch
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: listingsId
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: updateMask
-          schema:
-            format: google-fieldmask
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Listing'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Listing'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}/listings/{listingsId}:getIamPolicy:
-    parameters: *ref_1
-    post:
-      description: Gets the IAM policy.
-      operationId: analyticshub.projects.locations.dataExchanges.listings.getIamPolicy
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: listingsId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/GetIamPolicyRequest'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Policy'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}/listings/{listingsId}:listSubscriptions:
-    get:
-      description: Lists all subscriptions on a given Data Exchange or Listing.
-      operationId: analyticshub.projects.locations.dataExchanges.listings.listSubscriptions
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: listingsId
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: includeDeletedSubscriptions
-          schema:
-            type: boolean
-        - in: query
-          name: pageSize
-          schema:
-            format: int32
-            type: integer
-        - in: query
-          name: pageToken
-          schema:
-            type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListSharedResourceSubscriptionsResponse'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-    parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}/listings/{listingsId}:setIamPolicy:
-    parameters: *ref_1
-    post:
-      description: Sets the IAM policy.
-      operationId: analyticshub.projects.locations.dataExchanges.listings.setIamPolicy
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: listingsId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SetIamPolicyRequest'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Policy'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}/listings/{listingsId}:subscribe:
-    parameters: *ref_1
-    post:
-      description: >-
-        Subscribes to a listing. Currently, with Analytics Hub, you can create
-        listings that reference only BigQuery datasets. Upon subscription to a
-        listing for a BigQuery dataset, Analytics Hub creates a linked dataset
-        in the subscriber's project.
-      operationId: analyticshub.projects.locations.dataExchanges.listings.subscribe
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: listingsId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SubscribeListingRequest'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SubscribeListingResponse'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}/listings/{listingsId}:testIamPermissions:
-    parameters: *ref_1
-    post:
-      description: Returns the permissions that a caller has.
-      operationId: >-
-        analyticshub.projects.locations.dataExchanges.listings.testIamPermissions
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: listingsId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TestIamPermissionsRequest'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TestIamPermissionsResponse'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}/queryTemplates:
-    get:
-      description: Lists all QueryTemplates in a given project and location.
-      operationId: analyticshub.projects.locations.dataExchanges.queryTemplates.list
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: pageSize
-          schema:
-            format: int32
-            type: integer
-        - in: query
-          name: pageToken
-          schema:
-            type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListQueryTemplatesResponse'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-    parameters: *ref_1
-    post:
-      description: Creates a new QueryTemplate
-      operationId: analyticshub.projects.locations.dataExchanges.queryTemplates.create
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: queryTemplateId
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/QueryTemplate'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/QueryTemplate'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}/queryTemplates/{queryTemplatesId}:
-    delete:
-      description: Deletes a query template.
-      operationId: analyticshub.projects.locations.dataExchanges.queryTemplates.delete
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: queryTemplatesId
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Empty'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-    get:
-      description: Gets a QueryTemplate
-      operationId: analyticshub.projects.locations.dataExchanges.queryTemplates.get
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: queryTemplatesId
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/QueryTemplate'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-    parameters: *ref_1
-    patch:
-      description: Updates an existing QueryTemplate
-      operationId: analyticshub.projects.locations.dataExchanges.queryTemplates.patch
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: queryTemplatesId
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: updateMask
-          schema:
-            format: google-fieldmask
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/QueryTemplate'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/QueryTemplate'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}/queryTemplates/{queryTemplatesId}:approve:
-    parameters: *ref_1
-    post:
-      description: Approves a query template.
-      operationId: analyticshub.projects.locations.dataExchanges.queryTemplates.approve
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: queryTemplatesId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ApproveQueryTemplateRequest'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/QueryTemplate'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}/queryTemplates/{queryTemplatesId}:submit:
-    parameters: *ref_1
-    post:
-      description: Submits a query template for approval.
-      operationId: analyticshub.projects.locations.dataExchanges.queryTemplates.submit
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: queryTemplatesId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SubmitQueryTemplateRequest'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/QueryTemplate'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}:getIamPolicy:
-    parameters: *ref_1
-    post:
-      description: Gets the IAM policy.
-      operationId: analyticshub.projects.locations.dataExchanges.getIamPolicy
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/GetIamPolicyRequest'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Policy'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}:listSubscriptions:
-    get:
-      description: Lists all subscriptions on a given Data Exchange or Listing.
-      operationId: analyticshub.projects.locations.dataExchanges.listSubscriptions
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: includeDeletedSubscriptions
-          schema:
-            type: boolean
-        - in: query
-          name: pageSize
-          schema:
-            format: int32
-            type: integer
-        - in: query
-          name: pageToken
-          schema:
-            type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListSharedResourceSubscriptionsResponse'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-    parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}:setIamPolicy:
-    parameters: *ref_1
-    post:
-      description: Sets the IAM policy.
-      operationId: analyticshub.projects.locations.dataExchanges.setIamPolicy
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SetIamPolicyRequest'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Policy'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}:subscribe:
-    parameters: *ref_1
-    post:
-      description: >-
-        Creates a Subscription to a Data Clean Room. This is a long-running
-        operation as it will create one or more linked datasets. Throws a Bad
-        Request error if the Data Exchange does not contain any listings.
-      operationId: analyticshub.projects.locations.dataExchanges.subscribe
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SubscribeDataExchangeRequest'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Operation'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/dataExchanges/{dataExchangesId}:testIamPermissions:
-    parameters: *ref_1
-    post:
-      description: Returns the permissions that a caller has.
-      operationId: analyticshub.projects.locations.dataExchanges.testIamPermissions
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: dataExchangesId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TestIamPermissionsRequest'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TestIamPermissionsResponse'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/subscriptions:
-    get:
-      description: Lists all subscriptions in a given project and location.
-      operationId: analyticshub.projects.locations.subscriptions.list
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: filter
-          schema:
-            type: string
-        - in: query
-          name: pageSize
-          schema:
-            format: int32
-            type: integer
-        - in: query
-          name: pageToken
-          schema:
-            type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListSubscriptionsResponse'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-    parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/subscriptions/{subscriptionsId}:
-    delete:
-      description: Deletes a subscription.
-      operationId: analyticshub.projects.locations.subscriptions.delete
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: subscriptionsId
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Operation'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-    get:
-      description: Gets the details of a Subscription.
-      operationId: analyticshub.projects.locations.subscriptions.get
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: subscriptionsId
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Subscription'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-    parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/subscriptions/{subscriptionsId}:getIamPolicy:
-    parameters: *ref_1
-    post:
-      description: Gets the IAM policy.
-      operationId: analyticshub.projects.locations.subscriptions.getIamPolicy
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: subscriptionsId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/GetIamPolicyRequest'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Policy'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/subscriptions/{subscriptionsId}:refresh:
-    parameters: *ref_1
-    post:
-      description: >-
-        Refreshes a Subscription to a Data Exchange. A Data Exchange can become
-        stale when a publisher adds or removes data. This is a long-running
-        operation as it may create many linked datasets.
-      operationId: analyticshub.projects.locations.subscriptions.refresh
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: subscriptionsId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RefreshSubscriptionRequest'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Operation'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/subscriptions/{subscriptionsId}:revoke:
-    parameters: *ref_1
-    post:
-      description: Revokes a given subscription.
-      operationId: analyticshub.projects.locations.subscriptions.revoke
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: subscriptionsId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RevokeSubscriptionRequest'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RevokeSubscriptionResponse'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/subscriptions/{subscriptionsId}:setIamPolicy:
-    parameters: *ref_1
-    post:
-      description: Sets the IAM policy.
-      operationId: analyticshub.projects.locations.subscriptions.setIamPolicy
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: locationsId
-          required: true
-          schema:
-            type: string
-        - in: path
-          name: subscriptionsId
-          required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SetIamPolicyRequest'
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Policy'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigquery
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigquery
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
+    servers:
+      - url: https://analyticshub.googleapis.com
 servers:
-  - url: https://analyticshub.googleapis.com
+  - url: https://analyticshub.googleapis.com/v1/projects/{projectsId}
+    variables:
+      projectsId:
+        description: >-
+          Google Cloud project id. Resolved from the GOOGLE_PROJECT environment
+          variable when it is set (x-stackQL-envVar); otherwise it must be
+          supplied on every query as WHERE projectsId = '<project>'. A WHERE
+          value always takes precedence over the environment.
+        x-stackQL-envVar: GOOGLE_PROJECT

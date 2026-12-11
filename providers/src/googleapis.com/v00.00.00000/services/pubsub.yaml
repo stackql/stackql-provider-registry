@@ -441,11 +441,9 @@ components:
       type: object
     BigtableConfig:
       description: >-
-        Configuration for a Bigtable subscription. The Pub/Sub message will be
-        written to a Bigtable row as follows: - row key: subscription name,
-        message ID hash, and message ID delimited by `#`. - columns: message
-        bytes written to a single column family `data` with an empty-string
-        column qualifier. - cell timestamp: the message publish timestamp.
+        Configuration for a Bigtable subscription, which will write a Pub/Sub
+        message to a Bigtable row. See the ColumnFamilyMapping documentation
+        below for details on how the row keys and columns will be written.
       id: BigtableConfig
       properties:
         appProfileId:
@@ -454,6 +452,12 @@ components:
             specified, the "default" application profile will be used. The app
             profile must use single-cluster routing.
           type: string
+        columnFamilyMapping:
+          $ref: '#/components/schemas/ColumnFamilyMapping'
+          description: >-
+            Optional. Configuration that allows writing row keys and/or columns
+            based on fields in the input message. The input message format must
+            be JSON if this field is set.
         serviceAccountEmail:
           description: >-
             Optional. The service account to use to write to Bigtable. The
@@ -620,8 +624,8 @@ components:
         bucket:
           description: >-
             Optional. Cloud Storage bucket. The bucket name must be without any
-            prefix like "gs://". See the [bucket naming requirements]
-            (https://cloud.google.com/storage/docs/buckets#naming).
+            prefix like "gs://". See the [bucket naming requirements](
+            https://cloud.google.com/storage/docs/buckets#naming).
           type: string
         matchGlob:
           description: >-
@@ -790,6 +794,40 @@ components:
             Optional. If set, message data will be written to Cloud Storage in
             text format.
       type: object
+    ColumnFamilyMapping:
+      description: >-
+        Configuration for writing a Pub/Sub message to a Bigtable row with a
+        user-defined key and writing to column families. If this field is set: -
+        The subscription messages must be formatted as JSON. - The row key
+        mapping is configured in the `key_definition` section. - The top-level
+        fields will be written either: - By default, they will be written to the
+        `data` column family with the field name as the column qualifier. - But
+        if the field name matches an existing column family (except for the
+        default `data` column), then that field will be written to that column
+        family, either as a scalar or its next level nested fields if it's a
+        JSON object. - The cell timestamp will be the message publish timestamp.
+        If the field is not set, the default behavior is to write: - row key:
+        subscription name, message ID hash, and message ID delimited by `#`. -
+        columns: message bytes written to a single column family `data` with an
+        empty-string column qualifier. - cell timestamp: the message publish
+        timestamp.
+      id: ColumnFamilyMapping
+      properties:
+        delimitedKey:
+          $ref: '#/components/schemas/DelimitedKey'
+          description: >-
+            Optional. If set, the row key is constructed from the given key
+            fields and delimiter. All key fields must be present in the message;
+            otherwise, the message remains in the subscription backlog.
+        rowKeySchema:
+          $ref: '#/components/schemas/RowKeySchema'
+          description: >-
+            Optional. If set, the row key is constructed from the field names of
+            the table's structured row key
+            ({$universe.dns_names.final_documentation_domain}/bigtable/docs/manage-row-key-schemas).
+            Note that if the field is nullable in the structured row key, then
+            it need not be present in the message; null will be used instead.
+      type: object
     CommitSchemaRequest:
       description: Request for CommitSchema method.
       id: CommitSchemaRequest
@@ -797,6 +835,18 @@ components:
         schema:
           $ref: '#/components/schemas/Schema'
           description: Required. The schema revision to commit.
+      type: object
+    CompiledProtoSchema:
+      description: Configuration specific to compiled Protocol Buffer schemas.
+      id: CompiledProtoSchema
+      properties:
+        compiledBytes:
+          description: Required. The compiled FileDescriptorSet binary.
+          format: byte
+          type: string
+        rootMessage:
+          description: Required. The name of the root message type in the schema.
+          type: string
       type: object
     Compression:
       description: >-
@@ -809,9 +859,11 @@ components:
           enum:
             - COMPRESSION_ALGORITHM_UNSPECIFIED
             - ZLIB
+            - ZSTD
           enumDescriptions:
             - Unspecified algorithm.
             - ZLIB compression.
+            - Zstd compression.
           type: string
         compressionMode:
           description: Required. Specifies whether to compress or decompress the message.
@@ -950,6 +1002,26 @@ components:
             default value of 5 is used.
           format: int32
           type: integer
+      type: object
+    DelimitedKey:
+      description: Row key definition based on fields from the message.
+      id: DelimitedKey
+      properties:
+        delimiter:
+          description: >-
+            Optional. Byte sequence used to delimit concatenated fields. Must be
+            specified if multiple key fields are used. The delimiter must
+            contain at least 1 character and at most 50 characters.
+          format: byte
+          type: string
+        keyFields:
+          description: >-
+            Required. The key fields to construct from the row key. The fields
+            must be present in the message as a top-level field, i.e. JSON path
+            expressions will not traverse into nested objects.
+          items:
+            type: string
+          type: array
       type: object
     DetachSubscriptionResponse:
       description: Response for the DetachSubscription method. Reserved for future use.
@@ -1437,6 +1509,29 @@ components:
       id: PubSubAvroFormat
       properties: {}
       type: object
+    PublishOperation:
+      description: >-
+        Telemetry about a `Publish` operation which may or may not be common
+        across individual RPCs.
+      id: PublishOperation
+      properties:
+        hedgedAttemptCount:
+          description: >-
+            Optional. If the publisher client is using publish hedging, provides
+            the attempt count for the hedge (starting at 1). A value of 0
+            indicates that the request was not hedged.
+          format: int32
+          type: integer
+        publishStartTime:
+          description: >-
+            Optional. Time at which the `publish()` call was initiated in the
+            client library, meaning across all RPC retry attempts, see [grpc
+            retries](https://grpc.io/docs/guides/retry/). Provides a sense of
+            the end-to-end publish duration from the client perspective, across
+            retries.
+          format: google-datetime
+          type: string
+      type: object
     PublishRequest:
       description: Request for the Publish method.
       id: PublishRequest
@@ -1460,6 +1555,18 @@ components:
             type: string
           type: array
       type: object
+    PubsubClientTelemetry:
+      description: >-
+        Client-side telemetry about Pub/Sub requests, useful for debugging
+        purposes. If the client opts to provide this information, it will be
+        passed as a serialized proto in the `x-goog-pubsub-client-telemetry`
+        header.
+      id: PubsubClientTelemetry
+      properties:
+        publishOperation:
+          $ref: '#/components/schemas/PublishOperation'
+          description: Optional. Telemetry about a `Publish` operation.
+      type: object
     PubsubMessage:
       description: >-
         A message that is published by publishers and consumed by subscribers.
@@ -1467,8 +1574,8 @@ components:
         attribute. Note that client libraries represent this object differently
         depending on the language. See the corresponding [client library
         documentation](https://cloud.google.com/pubsub/docs/reference/libraries)
-        for more information. See [quotas and limits]
-        (https://cloud.google.com/pubsub/quotas) for more information about
+        for more information. See [quotas and limits](
+        https://cloud.google.com/pubsub/quotas) for more information about
         message limits.
       id: PubsubMessage
       properties:
@@ -1516,8 +1623,8 @@ components:
     PubsubWrapper:
       description: >-
         The payload to the push endpoint is in the form of the JSON
-        representation of a PubsubMessage
-        (https://cloud.google.com/pubsub/docs/reference/rpc/google.pubsub.v1#pubsubmessage).
+        representation of a
+        [PubsubMessage](https://cloud.google.com/pubsub/docs/reference/rpc/google.pubsub.v1#pubsubmessage).
       id: PubsubWrapper
       properties: {}
       type: object
@@ -1597,8 +1704,8 @@ components:
           $ref: '#/components/schemas/PubsubWrapper'
           description: >-
             Optional. When set, the payload to the push endpoint is in the form
-            of the JSON representation of a PubsubMessage
-            (https://cloud.google.com/pubsub/docs/reference/rpc/google.pubsub.v1#pubsubmessage).
+            of the JSON representation of a [PubsubMessage](
+            https://cloud.google.com/pubsub/docs/reference/rpc/google.pubsub.v1#pubsubmessage).
         pushEndpoint:
           description: >-
             Optional. A URL locating the endpoint to which messages should be
@@ -1669,10 +1776,26 @@ components:
             the same schema. Example: c7cfa2a8
           type: string
       type: object
+    RowKeySchema:
+      description: >-
+        Row key definition that reads the input message fields based on the
+        field names of the table's structured row key
+        ({$universe.dns_names.final_documentation_domain}/bigtable/docs/manage-row-key-schemas).
+        Note that if the field is nullable in the structured row key, then it
+        need not be present in the message; null will be used instead.
+      id: RowKeySchema
+      properties: {}
+      type: object
     Schema:
       description: A schema resource.
       id: Schema
       properties:
+        compiledProtoSchema:
+          $ref: '#/components/schemas/CompiledProtoSchema'
+          description: >-
+            Optional. Configuration for a schema provided as a pre-compiled
+            Protocol Buffer FileDescriptorSet. The `type` field above must be
+            set to PROTOCOL_BUFFER.
         definition:
           description: >-
             The definition of the schema. This should contain a string
@@ -1813,8 +1936,8 @@ components:
           additionalProperties:
             type: string
           description: >-
-            Optional. See [Creating and managing labels]
-            (https://cloud.google.com/pubsub/docs/labels).
+            Optional. See [Creating and managing labels](
+            https://cloud.google.com/pubsub/docs/labels).
           type: object
         name:
           description: Optional. The name of the snapshot.
@@ -1977,8 +2100,8 @@ components:
             true, then messages are not expunged from the subscription's
             backlog, even if they are acknowledged, until they fall out of the
             `message_retention_duration` window. This must be true if you would
-            like to [`Seek` to a timestamp]
-            (https://cloud.google.com/pubsub/docs/replay-overview#seek_to_a_time)
+            like to [`Seek` to a timestamp](
+            https://cloud.google.com/pubsub/docs/replay-overview#seek_to_a_time)
             in the past to replay previously-acknowledged messages.
           type: boolean
         retryPolicy:
@@ -2098,8 +2221,8 @@ components:
           additionalProperties:
             type: string
           description: >-
-            Optional. See [Creating and managing labels]
-            (https://cloud.google.com/pubsub/docs/labels).
+            Optional. See [Creating and managing labels](
+            https://cloud.google.com/pubsub/docs/labels).
           type: object
         messageRetentionDuration:
           description: >-
@@ -2307,52 +2430,71 @@ components:
       methods:
         projects_schemas_commit:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1schemas~1{schemasId}:commit/post
+            $ref: '#/paths/~1schemas~1{schemasId}:commit/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_schemas_create:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1schemas/post'
+            $ref: '#/paths/~1schemas/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_schemas_delete:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1schemas~1{schemasId}/delete'
+            $ref: '#/paths/~1schemas~1{schemasId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_schemas_get:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1schemas~1{schemasId}/get'
+            $ref: '#/paths/~1schemas~1{schemasId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_schemas_list:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1schemas/get'
+            $ref: '#/paths/~1schemas/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.schemas
             openAPIDocKey: '200'
         projects_schemas_rollback:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1schemas~1{schemasId}:rollback/post
+            $ref: '#/paths/~1schemas~1{schemasId}:rollback/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_schemas_validate:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1schemas:validate/post'
+            $ref: '#/paths/~1schemas:validate/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_schemas_validate_message:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1schemas:validateMessage/post'
+            $ref: '#/paths/~1schemas:validateMessage/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2377,23 +2519,28 @@ components:
       methods:
         projects_schemas_get_iam_policy:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1schemas~1{schemasId}:getIamPolicy/get
+            $ref: '#/paths/~1schemas~1{schemasId}:getIamPolicy/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
             openAPIDocKey: '200'
         projects_schemas_set_iam_policy:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1schemas~1{schemasId}:setIamPolicy/post
+            $ref: '#/paths/~1schemas~1{schemasId}:setIamPolicy/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_schemas_test_iam_permissions:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1schemas~1{schemasId}:testIamPermissions/post
+            $ref: '#/paths/~1schemas~1{schemasId}:testIamPermissions/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2414,8 +2561,9 @@ components:
       methods:
         projects_schemas_delete_revision:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1schemas~1{schemasId}:deleteRevision/delete
+            $ref: '#/paths/~1schemas~1{schemasId}:deleteRevision/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2434,8 +2582,9 @@ components:
       methods:
         projects_schemas_list_revisions:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1schemas~1{schemasId}:listRevisions/get
+            $ref: '#/paths/~1schemas~1{schemasId}:listRevisions/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.schemas
@@ -2455,41 +2604,52 @@ components:
       methods:
         projects_snapshots_create:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1snapshots~1{snapshotsId}/put'
+            $ref: '#/paths/~1snapshots~1{snapshotsId}/put'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_snapshots_delete:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1snapshots~1{snapshotsId}/delete
+            $ref: '#/paths/~1snapshots~1{snapshotsId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_snapshots_get:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1snapshots~1{snapshotsId}/get'
+            $ref: '#/paths/~1snapshots~1{snapshotsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_snapshots_list:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1snapshots/get'
+            $ref: '#/paths/~1snapshots/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.snapshots
             openAPIDocKey: '200'
         projects_snapshots_patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1snapshots~1{snapshotsId}/patch
+            $ref: '#/paths/~1snapshots~1{snapshotsId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_topics_snapshots_list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1topics~1{topicsId}~1snapshots/get
+            $ref: '#/paths/~1topics~1{topicsId}~1snapshots/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.snapshots
@@ -2517,23 +2677,28 @@ components:
       methods:
         projects_snapshots_get_iam_policy:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1snapshots~1{snapshotsId}:getIamPolicy/get
+            $ref: '#/paths/~1snapshots~1{snapshotsId}:getIamPolicy/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
             openAPIDocKey: '200'
         projects_snapshots_set_iam_policy:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1snapshots~1{snapshotsId}:setIamPolicy/post
+            $ref: '#/paths/~1snapshots~1{snapshotsId}:setIamPolicy/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_snapshots_test_iam_permissions:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1snapshots~1{snapshotsId}:testIamPermissions/post
+            $ref: '#/paths/~1snapshots~1{snapshotsId}:testIamPermissions/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2554,85 +2719,105 @@ components:
       methods:
         projects_subscriptions_acknowledge:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1subscriptions~1{subscriptionsId}:acknowledge/post
+            $ref: '#/paths/~1subscriptions~1{subscriptionsId}:acknowledge/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_subscriptions_create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1subscriptions~1{subscriptionsId}/put
+            $ref: '#/paths/~1subscriptions~1{subscriptionsId}/put'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_subscriptions_delete:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1subscriptions~1{subscriptionsId}/delete
+            $ref: '#/paths/~1subscriptions~1{subscriptionsId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_subscriptions_detach:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1subscriptions~1{subscriptionsId}:detach/post
+            $ref: '#/paths/~1subscriptions~1{subscriptionsId}:detach/post'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_subscriptions_get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1subscriptions~1{subscriptionsId}/get
+            $ref: '#/paths/~1subscriptions~1{subscriptionsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_subscriptions_list:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1subscriptions/get'
+            $ref: '#/paths/~1subscriptions/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.subscriptions
             openAPIDocKey: '200'
         projects_subscriptions_modify_ack_deadline:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1subscriptions~1{subscriptionsId}:modifyAckDeadline/post
+            $ref: '#/paths/~1subscriptions~1{subscriptionsId}:modifyAckDeadline/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_subscriptions_modify_push_config:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1subscriptions~1{subscriptionsId}:modifyPushConfig/post
+            $ref: '#/paths/~1subscriptions~1{subscriptionsId}:modifyPushConfig/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_subscriptions_patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1subscriptions~1{subscriptionsId}/patch
+            $ref: '#/paths/~1subscriptions~1{subscriptionsId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_subscriptions_pull:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1subscriptions~1{subscriptionsId}:pull/post
+            $ref: '#/paths/~1subscriptions~1{subscriptionsId}:pull/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_subscriptions_seek:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1subscriptions~1{subscriptionsId}:seek/post
+            $ref: '#/paths/~1subscriptions~1{subscriptionsId}:seek/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_topics_subscriptions_list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1topics~1{topicsId}~1subscriptions/get
+            $ref: '#/paths/~1topics~1{topicsId}~1subscriptions/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.subscriptions
@@ -2660,23 +2845,28 @@ components:
       methods:
         projects_subscriptions_get_iam_policy:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1subscriptions~1{subscriptionsId}:getIamPolicy/get
+            $ref: '#/paths/~1subscriptions~1{subscriptionsId}:getIamPolicy/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
             openAPIDocKey: '200'
         projects_subscriptions_set_iam_policy:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1subscriptions~1{subscriptionsId}:setIamPolicy/post
+            $ref: '#/paths/~1subscriptions~1{subscriptionsId}:setIamPolicy/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_subscriptions_test_iam_permissions:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1subscriptions~1{subscriptionsId}:testIamPermissions/post
+            $ref: '#/paths/~1subscriptions~1{subscriptionsId}:testIamPermissions/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2697,39 +2887,53 @@ components:
       methods:
         projects_topics_create:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1topics~1{topicsId}/put'
+            $ref: '#/paths/~1topics~1{topicsId}/put'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_topics_delete:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1topics~1{topicsId}/delete'
+            $ref: '#/paths/~1topics~1{topicsId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_topics_get:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1topics~1{topicsId}/get'
+            $ref: '#/paths/~1topics~1{topicsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_topics_list:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1topics/get'
+            $ref: '#/paths/~1topics/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.topics
             openAPIDocKey: '200'
         projects_topics_patch:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1topics~1{topicsId}/patch'
+            $ref: '#/paths/~1topics~1{topicsId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_topics_publish:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1topics~1{topicsId}:publish/post
+            $ref: '#/paths/~1topics~1{topicsId}:publish/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2754,23 +2958,28 @@ components:
       methods:
         projects_topics_get_iam_policy:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1topics~1{topicsId}:getIamPolicy/get
+            $ref: '#/paths/~1topics~1{topicsId}:getIamPolicy/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
             openAPIDocKey: '200'
         projects_topics_set_iam_policy:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1topics~1{topicsId}:setIamPolicy/post
+            $ref: '#/paths/~1topics~1{topicsId}:setIamPolicy/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_topics_test_iam_permissions:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1topics~1{topicsId}:testIamPermissions/post
+            $ref: '#/paths/~1topics~1{topicsId}:testIamPermissions/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2798,20 +3007,15 @@ info:
     applications. 
   title: Cloud Pub/Sub API
   version: v1
-  x-discovery-doc-revision: '20260804'
-  x-generated-date: '2026-08-20'
+  x-discovery-doc-revision: '20261125'
+  x-generated-date: '2026-12-11'
 openapi: 3.1.0
 paths:
-  /v1/projects/{projectsId}/schemas:
+  /schemas:
     get:
       description: Lists schemas in a project.
       operationId: pubsub.projects.schemas.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: pageSize
           schema:
@@ -2857,11 +3061,6 @@ paths:
       description: Creates a schema.
       operationId: pubsub.projects.schemas.create
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: schemaId
           schema:
@@ -2887,16 +3086,11 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/schemas/{schemasId}:
+  /schemas/{schemasId}:
     delete:
       description: Deletes a schema.
       operationId: pubsub.projects.schemas.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: schemasId
           required: true
@@ -2923,11 +3117,6 @@ paths:
       operationId: pubsub.projects.schemas.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: schemasId
           required: true
           schema:
@@ -2953,17 +3142,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
     parameters: *ref_1
-  /v1/projects/{projectsId}/schemas/{schemasId}:commit:
+  /schemas/{schemasId}:commit:
     parameters: *ref_1
     post:
       description: Commits a new schema revision to an existing schema.
       operationId: pubsub.projects.schemas.commit
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: schemasId
           required: true
@@ -2990,16 +3174,11 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/schemas/{schemasId}:deleteRevision:
+  /schemas/{schemasId}:deleteRevision:
     delete:
       description: Deletes a specific schema revision.
       operationId: pubsub.projects.schemas.deleteRevision
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: schemasId
           required: true
@@ -3026,18 +3205,13 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
     parameters: *ref_1
-  /v1/projects/{projectsId}/schemas/{schemasId}:getIamPolicy:
+  /schemas/{schemasId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. Returns an empty policy
         if the resource exists and does not have a policy set.
       operationId: pubsub.projects.schemas.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: schemasId
           required: true
@@ -3065,16 +3239,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
     parameters: *ref_1
-  /v1/projects/{projectsId}/schemas/{schemasId}:listRevisions:
+  /schemas/{schemasId}:listRevisions:
     get:
       description: Lists all schema revisions for the named schema.
       operationId: pubsub.projects.schemas.listRevisions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: schemasId
           required: true
@@ -3110,7 +3279,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
     parameters: *ref_1
-  /v1/projects/{projectsId}/schemas/{schemasId}:rollback:
+  /schemas/{schemasId}:rollback:
     parameters: *ref_1
     post:
       description: >-
@@ -3118,11 +3287,6 @@ paths:
         revision_id.
       operationId: pubsub.projects.schemas.rollback
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: schemasId
           required: true
@@ -3149,7 +3313,7 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/schemas/{schemasId}:setIamPolicy:
+  /schemas/{schemasId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -3158,11 +3322,6 @@ paths:
         `PERMISSION_DENIED` errors.
       operationId: pubsub.projects.schemas.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: schemasId
           required: true
@@ -3189,7 +3348,7 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/schemas/{schemasId}:testIamPermissions:
+  /schemas/{schemasId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -3200,11 +3359,6 @@ paths:
         authorization checking. This operation may "fail open" without warning.
       operationId: pubsub.projects.schemas.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: schemasId
           required: true
@@ -3231,17 +3385,11 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/schemas:validate:
+  /schemas:validate:
     parameters: *ref_1
     post:
       description: Validates a schema.
       operationId: pubsub.projects.schemas.validate
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
       requestBody:
         content:
           application/json:
@@ -3263,17 +3411,11 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/schemas:validateMessage:
+  /schemas:validateMessage:
     parameters: *ref_1
     post:
       description: Validates a message against a schema.
       operationId: pubsub.projects.schemas.validateMessage
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
       requestBody:
         content:
           application/json:
@@ -3295,7 +3437,7 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/snapshots:
+  /snapshots:
     get:
       description: >-
         Lists the existing snapshots. Snapshots are used in [Seek](
@@ -3305,11 +3447,6 @@ paths:
         the state captured by a snapshot.
       operationId: pubsub.projects.snapshots.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: pageSize
           schema:
@@ -3336,11 +3473,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
     parameters: *ref_1
-  /v1/projects/{projectsId}/snapshots/{snapshotsId}:
+  /snapshots/{snapshotsId}:
     delete:
       description: >-
-        Removes an existing snapshot. Snapshots are used in [Seek]
-        (https://cloud.google.com/pubsub/docs/replay-overview) operations, which
+        Removes an existing snapshot. Snapshots are used in [Seek](
+        https://cloud.google.com/pubsub/docs/replay-overview) operations, which
         allow you to manage message acknowledgments in bulk. That is, you can
         set the acknowledgment state of messages in an existing subscription to
         the state captured by a snapshot. When the snapshot is deleted, all
@@ -3350,11 +3487,6 @@ paths:
         subscription, unless the same subscription is specified.
       operationId: pubsub.projects.snapshots.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: snapshotsId
           required: true
@@ -3385,11 +3517,6 @@ paths:
         to the state captured by a snapshot.
       operationId: pubsub.projects.snapshots.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: snapshotsId
           required: true
@@ -3422,11 +3549,6 @@ paths:
         to the state captured by a snapshot.
       operationId: pubsub.projects.snapshots.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: snapshotsId
           required: true
@@ -3467,17 +3589,12 @@ paths:
         `Snapshot.expire_time` field. If the name is not provided in the
         request, the server will assign a random name for this snapshot on the
         same project as the subscription, conforming to the [resource name
-        format]
-        (https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names). The
+        format](
+        https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names). The
         generated name is populated in the returned Snapshot object. Note that
         for REST API requests, you must specify a name in the request.
       operationId: pubsub.projects.snapshots.create
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: snapshotsId
           required: true
@@ -3504,18 +3621,13 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/snapshots/{snapshotsId}:getIamPolicy:
+  /snapshots/{snapshotsId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. Returns an empty policy
         if the resource exists and does not have a policy set.
       operationId: pubsub.projects.snapshots.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: snapshotsId
           required: true
@@ -3543,7 +3655,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
     parameters: *ref_1
-  /v1/projects/{projectsId}/snapshots/{snapshotsId}:setIamPolicy:
+  /snapshots/{snapshotsId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -3552,11 +3664,6 @@ paths:
         `PERMISSION_DENIED` errors.
       operationId: pubsub.projects.snapshots.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: snapshotsId
           required: true
@@ -3583,7 +3690,7 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/snapshots/{snapshotsId}:testIamPermissions:
+  /snapshots/{snapshotsId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -3594,11 +3701,6 @@ paths:
         authorization checking. This operation may "fail open" without warning.
       operationId: pubsub.projects.snapshots.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: snapshotsId
           required: true
@@ -3625,16 +3727,11 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/subscriptions:
+  /subscriptions:
     get:
       description: Lists matching subscriptions.
       operationId: pubsub.projects.subscriptions.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: pageSize
           schema:
@@ -3661,7 +3758,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
     parameters: *ref_1
-  /v1/projects/{projectsId}/subscriptions/{subscriptionsId}:
+  /subscriptions/{subscriptionsId}:
     delete:
       description: >-
         Deletes an existing subscription. All messages retained in the
@@ -3671,11 +3768,6 @@ paths:
         the old subscription or its topic unless the same topic is specified.
       operationId: pubsub.projects.subscriptions.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: subscriptionsId
           required: true
@@ -3701,11 +3793,6 @@ paths:
       description: Gets the configuration details of a subscription.
       operationId: pubsub.projects.subscriptions.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: subscriptionsId
           required: true
@@ -3736,11 +3823,6 @@ paths:
       operationId: pubsub.projects.subscriptions.patch
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: subscriptionsId
           required: true
           schema:
@@ -3768,23 +3850,18 @@ paths:
             - https://www.googleapis.com/auth/pubsub
     put:
       description: >-
-        Creates a subscription to a given topic. See the [resource name rules]
-        (https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names). If
+        Creates a subscription to a given topic. See the [resource name rules](
+        https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names). If
         the subscription already exists, returns `ALREADY_EXISTS`. If the
         corresponding topic doesn't exist, returns `NOT_FOUND`. If the name is
         not provided in the request, the server will assign a random name for
         this subscription on the same project as the topic, conforming to the
-        [resource name format]
-        (https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names). The
+        [resource name format](
+        https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names). The
         generated name is populated in the returned Subscription object. Note
         that for REST API requests, you must specify a name in the request.
       operationId: pubsub.projects.subscriptions.create
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: subscriptionsId
           required: true
@@ -3811,7 +3888,7 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/subscriptions/{subscriptionsId}:acknowledge:
+  /subscriptions/{subscriptionsId}:acknowledge:
     parameters: *ref_1
     post:
       description: >-
@@ -3823,11 +3900,6 @@ paths:
         error.
       operationId: pubsub.projects.subscriptions.acknowledge
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: subscriptionsId
           required: true
@@ -3854,7 +3926,7 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/subscriptions/{subscriptionsId}:detach:
+  /subscriptions/{subscriptionsId}:detach:
     parameters: *ref_1
     post:
       description: >-
@@ -3864,11 +3936,6 @@ paths:
         subscription, pushes to the endpoint will stop.
       operationId: pubsub.projects.subscriptions.detach
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: subscriptionsId
           required: true
@@ -3890,18 +3957,13 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/subscriptions/{subscriptionsId}:getIamPolicy:
+  /subscriptions/{subscriptionsId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. Returns an empty policy
         if the resource exists and does not have a policy set.
       operationId: pubsub.projects.subscriptions.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: subscriptionsId
           required: true
@@ -3929,7 +3991,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
     parameters: *ref_1
-  /v1/projects/{projectsId}/subscriptions/{subscriptionsId}:modifyAckDeadline:
+  /subscriptions/{subscriptionsId}:modifyAckDeadline:
     parameters: *ref_1
     post:
       description: >-
@@ -3940,11 +4002,6 @@ paths:
         subscription-level `ackDeadlineSeconds` used for subsequent messages.
       operationId: pubsub.projects.subscriptions.modifyAckDeadline
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: subscriptionsId
           required: true
@@ -3971,7 +4028,7 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/subscriptions/{subscriptionsId}:modifyPushConfig:
+  /subscriptions/{subscriptionsId}:modifyPushConfig:
     parameters: *ref_1
     post:
       description: >-
@@ -3982,11 +4039,6 @@ paths:
         continuously through the call regardless of changes to the `PushConfig`.
       operationId: pubsub.projects.subscriptions.modifyPushConfig
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: subscriptionsId
           required: true
@@ -4013,17 +4065,12 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/subscriptions/{subscriptionsId}:pull:
+  /subscriptions/{subscriptionsId}:pull:
     parameters: *ref_1
     post:
       description: Pulls messages from the server.
       operationId: pubsub.projects.subscriptions.pull
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: subscriptionsId
           required: true
@@ -4050,24 +4097,19 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/subscriptions/{subscriptionsId}:seek:
+  /subscriptions/{subscriptionsId}:seek:
     parameters: *ref_1
     post:
       description: >-
         Seeks an existing subscription to a point in time or to a given
         snapshot, whichever is provided in the request. Snapshots are used in
-        [Seek] (https://cloud.google.com/pubsub/docs/replay-overview)
+        [Seek]( https://cloud.google.com/pubsub/docs/replay-overview)
         operations, which allow you to manage message acknowledgments in bulk.
         That is, you can set the acknowledgment state of messages in an existing
         subscription to the state captured by a snapshot. Note that both the
         subscription and the snapshot must be on the same topic.
       operationId: pubsub.projects.subscriptions.seek
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: subscriptionsId
           required: true
@@ -4094,7 +4136,7 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/subscriptions/{subscriptionsId}:setIamPolicy:
+  /subscriptions/{subscriptionsId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -4103,11 +4145,6 @@ paths:
         `PERMISSION_DENIED` errors.
       operationId: pubsub.projects.subscriptions.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: subscriptionsId
           required: true
@@ -4134,7 +4171,7 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/subscriptions/{subscriptionsId}:testIamPermissions:
+  /subscriptions/{subscriptionsId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -4145,11 +4182,6 @@ paths:
         authorization checking. This operation may "fail open" without warning.
       operationId: pubsub.projects.subscriptions.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: subscriptionsId
           required: true
@@ -4176,16 +4208,11 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/topics:
+  /topics:
     get:
       description: Lists matching topics.
       operationId: pubsub.projects.topics.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: pageSize
           schema:
@@ -4212,7 +4239,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
     parameters: *ref_1
-  /v1/projects/{projectsId}/topics/{topicsId}:
+  /topics/{topicsId}:
     delete:
       description: >-
         Deletes the topic with the given name. Returns `NOT_FOUND` if the topic
@@ -4222,11 +4249,6 @@ paths:
         not deleted, but their `topic` field is set to `_deleted-topic_`.
       operationId: pubsub.projects.topics.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: topicsId
           required: true
@@ -4252,11 +4274,6 @@ paths:
       description: Gets the configuration of a topic.
       operationId: pubsub.projects.topics.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: topicsId
           required: true
@@ -4286,11 +4303,6 @@ paths:
       operationId: pubsub.projects.topics.patch
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: topicsId
           required: true
           schema:
@@ -4319,15 +4331,10 @@ paths:
     put:
       description: >-
         Creates the given topic with the given name. See the [resource name
-        rules]
-        (https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names).
+        rules](
+        https://cloud.google.com/pubsub/docs/pubsub-basics#resource_names).
       operationId: pubsub.projects.topics.create
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: topicsId
           required: true
@@ -4354,7 +4361,7 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/topics/{topicsId}/snapshots:
+  /topics/{topicsId}/snapshots:
     get:
       description: >-
         Lists the names of the snapshots on this topic. Snapshots are used in
@@ -4364,11 +4371,6 @@ paths:
         to the state captured by a snapshot.
       operationId: pubsub.projects.topics.snapshots.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: topicsId
           required: true
@@ -4400,16 +4402,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
     parameters: *ref_1
-  /v1/projects/{projectsId}/topics/{topicsId}/subscriptions:
+  /topics/{topicsId}/subscriptions:
     get:
       description: Lists the names of the attached subscriptions on this topic.
       operationId: pubsub.projects.topics.subscriptions.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: topicsId
           required: true
@@ -4441,18 +4438,13 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
     parameters: *ref_1
-  /v1/projects/{projectsId}/topics/{topicsId}:getIamPolicy:
+  /topics/{topicsId}:getIamPolicy:
     get:
       description: >-
         Gets the access control policy for a resource. Returns an empty policy
         if the resource exists and does not have a policy set.
       operationId: pubsub.projects.topics.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: topicsId
           required: true
@@ -4480,7 +4472,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
     parameters: *ref_1
-  /v1/projects/{projectsId}/topics/{topicsId}:publish:
+  /topics/{topicsId}:publish:
     parameters: *ref_1
     post:
       description: >-
@@ -4488,11 +4480,6 @@ paths:
         does not exist.
       operationId: pubsub.projects.topics.publish
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: topicsId
           required: true
@@ -4519,7 +4506,7 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/topics/{topicsId}:setIamPolicy:
+  /topics/{topicsId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -4528,11 +4515,6 @@ paths:
         `PERMISSION_DENIED` errors.
       operationId: pubsub.projects.topics.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: topicsId
           required: true
@@ -4559,7 +4541,7 @@ paths:
             - https://www.googleapis.com/auth/pubsub
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
-  /v1/projects/{projectsId}/topics/{topicsId}:testIamPermissions:
+  /topics/{topicsId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -4570,11 +4552,6 @@ paths:
         authorization checking. This operation may "fail open" without warning.
       operationId: pubsub.projects.topics.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: topicsId
           required: true
@@ -4602,4 +4579,12 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/pubsub
 servers:
-  - url: https://pubsub.googleapis.com
+  - url: https://pubsub.googleapis.com/v1/projects/{projectsId}
+    variables:
+      projectsId:
+        description: >-
+          Google Cloud project id. Resolved from the GOOGLE_PROJECT environment
+          variable when it is set (x-stackQL-envVar); otherwise it must be
+          supplied on every query as WHERE projectsId = '<project>'. A WHERE
+          value always takes precedence over the environment.
+        x-stackQL-envVar: GOOGLE_PROJECT
