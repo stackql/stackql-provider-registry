@@ -100,6 +100,51 @@ components:
             - Retention policy is disabled.
           type: string
       type: object
+    AirflowRbacBinding:
+      description: A binding for identities to a specific Airflow role.
+      id: AirflowRbacBinding
+      properties:
+        members:
+          description: >-
+            Required. Specifies the identities to which the role is granted.
+            Each identity has one of the following forms: * `user:{email}`: the
+            email address of a user account. For example,
+            `user:alice@example.com`. * `group:{email}`: the email address of a
+            group. For example, `group:admins@example.com`. *
+            `serviceAccount:{email}`: the email address of a service account.
+            For example,
+            `serviceAccount:my-sa@my-project.iam.gserviceaccount.com`. *
+            `principal://iam.googleapis.com/locations/global/workforcePools/{pool_id}/subject/{subject_attribute_value}`:
+            a single identity in a workforce identity pool. Each `user:`,
+            `group:`, or `serviceAccount:` identity must exist when it is added,
+            and its prefix must match its type. All bindings together can list
+            at most 1000 members, counting repetitions, and at most 50 distinct
+            groups.
+          items:
+            type: string
+          type: array
+        role:
+          description: Required. Specifies the name of the Airflow role.
+          type: string
+      type: object
+    AirflowRbacConfig:
+      description: >-
+        Declarative configuration for Airflow RBAC. The following example: ``` {
+        "bindings": [ { "role":"Admin", "members":
+        ["group:example-group@example.com"] }, { "role":"Viewer", "members":
+        ["user:example-user@example.com", "group:example-group@example.com"] } ]
+        } ``` would define an Airflow RBAC configuration with 2 bindings.
+      id: AirflowRbacConfig
+      properties:
+        bindings:
+          description: >-
+            Required. Binds the identities (users, groups, service accounts, and
+            workforce identity pool principals) to the Airflow roles. Must
+            contain at least one binding.
+          items:
+            $ref: '#/components/schemas/AirflowRbacBinding'
+          type: array
+      type: object
     AllowedIpRange:
       description: Allowed IP range with user-provided description.
       id: AllowedIpRange
@@ -463,6 +508,24 @@ components:
             regexp: [\p{Ll}\p{Lo}\p{N}_-]{0,63} * Both keys and values are
             additionally constrained to be <= 128 bytes in size.
           type: object
+        mode:
+          description: >-
+            Optional. Selects the environment mode that determines what settings
+            are customizable and what features are available in the environment.
+          enum:
+            - MODE_UNSPECIFIED
+            - DEVELOPMENT
+          enumDescriptions:
+            - >-
+              Represents the default mode, which allows full customization of
+              the environment. It should be used for all production and
+              customized test environments.
+            - >-
+              Represents the development mode, which has constraints on the
+              environment configuration, but offers an additional feature
+              (environment hibernation). It should be used only for test
+              environments.
+          type: string
         name:
           description: >-
             Identifier. The resource name of the environment, in the form:
@@ -486,6 +549,7 @@ components:
             - CREATING
             - RUNNING
             - UPDATING
+            - HIBERNATED
             - DELETING
             - ERROR
           enumDescriptions:
@@ -497,6 +561,7 @@ components:
             - >-
               The environment is being updated. It remains usable but cannot
               receive additional update requests or be deleted at this time.
+            - The environment is currently hibernated. It does not run any DAGs.
             - The environment is undergoing deletion. It cannot be used.
             - The environment has encountered an error and cannot be used.
           type: string
@@ -567,12 +632,14 @@ components:
             - ENVIRONMENT_SIZE_MEDIUM
             - ENVIRONMENT_SIZE_LARGE
             - ENVIRONMENT_SIZE_EXTRA_LARGE
+            - ENVIRONMENT_SIZE_X_EXTRA_LARGE
           enumDescriptions:
             - The size of the environment is unspecified.
             - The environment size is small.
             - The environment size is medium.
             - The environment size is large.
             - The environment size is extra large.
+            - The environment size is double extra large.
           type: string
         gkeCluster:
           description: >-
@@ -727,6 +794,11 @@ components:
             serving from for a regional Cloud SQL instance.
           type: string
       type: object
+    HibernateEnvironmentRequest:
+      description: Request to hibernate a Composer environment.
+      id: HibernateEnvironmentRequest
+      properties: {}
+      type: object
     IPAllocationPolicy:
       description: >-
         Configuration for controlling how IPs are allocated in the GKE cluster
@@ -791,6 +863,11 @@ components:
             Whether it is impossible to create an environment with the image
             version.
           type: boolean
+        devModeSupported:
+          description: >-
+            Whether it is possible to create an environment in the `DEVELOPMENT`
+            mode with the image version.
+          type: boolean
         imageVersionId:
           description: >-
             The string identifier of the ImageVersion, in the form:
@@ -814,6 +891,24 @@ components:
             Whether it is impossible to upgrade an environment running with the
             image version.
           type: boolean
+      type: object
+    ImageVersionRollbackTarget:
+      description: The image version an environment can be rolled back to.
+      id: ImageVersionRollbackTarget
+      properties:
+        imageVersion:
+          description: >-
+            Output only. The image version the environment can be rolled back
+            to.
+          readOnly: true
+          type: string
+        lastActiveTime:
+          description: >-
+            Output only. The last time when the environment was running this
+            image version.
+          format: google-datetime
+          readOnly: true
+          type: string
       type: object
     Line:
       description: Contains information about a single line from logs.
@@ -926,6 +1021,11 @@ components:
           description: >-
             Whether or not to skip setting Airflow overrides when loading the
             environment's state.
+          type: boolean
+        skipAirflowRbacConfigSetting:
+          description: >-
+            Optional. Whether or not to skip setting Airflow RBAC configuration
+            when loading the environment's state.
           type: boolean
         skipEnvironmentVariablesSetting:
           description: >-
@@ -1249,6 +1349,8 @@ components:
             - LOAD_SNAPSHOT
             - DATABASE_FAILOVER
             - MIGRATE
+            - HIBERNATE
+            - RESUME
           enumDescriptions:
             - Unused.
             - A resource creation operation.
@@ -1261,6 +1363,8 @@ components:
               Triggers failover of environment's Cloud SQL instance (only for
               highly resilient environments).
             - Migrates resource to a new major version.
+            - Hibernates a resource.
+            - Resumes a resource.
           type: string
         resource:
           description: >-
@@ -1469,6 +1573,11 @@ components:
       id: RestartWebServerRequest
       properties: {}
       type: object
+    ResumeEnvironmentRequest:
+      description: Request to resume a Composer environment.
+      id: ResumeEnvironmentRequest
+      properties: {}
+      type: object
     SaveSnapshotRequest:
       description: Request to create a snapshot of a Cloud Composer environment.
       id: SaveSnapshotRequest
@@ -1567,6 +1676,11 @@ components:
             [blocked](/composer/docs/concepts/airflow-configurations), and
             cannot be overridden.
           type: object
+        airflowRbacConfig:
+          $ref: '#/components/schemas/AirflowRbacConfig'
+          description: >-
+            Optional. The Airflow Role-Based Access Control (RBAC)
+            configuration.
         auditLogsReplicationMode:
           description: >-
             Optional. The selected mode of audit logs replication. This field is
@@ -1623,6 +1737,16 @@ components:
             and [versioning
             overview](/composer/docs/concepts/versioning/composer-versioning-overview).
           type: string
+        imageVersionRollbackTargets:
+          description: >-
+            Output only. The list of image versions the environment can be
+            rolled back to, sorted by last_active_time in descending order (most
+            recent first). This field is supported for Cloud Composer
+            environments in versions composer-3-airflow-*.*.*-build.* and newer.
+          items:
+            $ref: '#/components/schemas/ImageVersionRollbackTarget'
+          readOnly: true
+          type: array
         pypiPackages:
           additionalProperties:
             type: string
@@ -1956,7 +2080,9 @@ components:
         fetch_database_properties:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}:fetchDatabaseProperties/get
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}:fetchDatabaseProperties/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1976,49 +2102,75 @@ components:
         check_upgrade:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}:checkUpgrade/post
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}:checkUpgrade/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments/post
+            $ref: '#/paths/~1locations~1{locationsId}~1environments/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         database_failover:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}:databaseFailover/post
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}:databaseFailover/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}/delete
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         execute_airflow_command:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}:executeAirflowCommand/post
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}:executeAirflowCommand/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}/get
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        hibernate:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}:hibernate/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments/get
+            $ref: '#/paths/~1locations~1{locationsId}~1environments/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.environments
@@ -2026,42 +2178,70 @@ components:
         load_snapshot:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}:loadSnapshot/post
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}:loadSnapshot/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}/patch
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         poll_airflow_command:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}:pollAirflowCommand/post
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}:pollAirflowCommand/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         restart_web_server:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}:restartWebServer/post
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}:restartWebServer/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        resume:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}:resume/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         save_snapshot:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}:saveSnapshot/post
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}:saveSnapshot/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         stop_airflow_command:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}:stopAirflowCommand/post
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}:stopAirflowCommand/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2083,8 +2263,9 @@ components:
       methods:
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1imageVersions/get
+            $ref: '#/paths/~1locations~1{locationsId}~1imageVersions/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.imageVersions
@@ -2104,21 +2285,25 @@ components:
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}/delete
+              #/paths/~1locations~1{locationsId}~1operations~1{operationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1operations~1{operationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations/get
+            $ref: '#/paths/~1locations~1{locationsId}~1operations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -2140,28 +2325,37 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsConfigMaps/post
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsConfigMaps/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsConfigMaps~1{userWorkloadsConfigMapsId}/delete
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsConfigMaps~1{userWorkloadsConfigMapsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsConfigMaps~1{userWorkloadsConfigMapsId}/get
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsConfigMaps~1{userWorkloadsConfigMapsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsConfigMaps/get
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsConfigMaps/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.userWorkloadsConfigMaps
@@ -2169,7 +2363,10 @@ components:
         update:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsConfigMaps~1{userWorkloadsConfigMapsId}/put
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsConfigMaps~1{userWorkloadsConfigMapsId}/put
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2197,28 +2394,37 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsSecrets/post
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsSecrets/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsSecrets~1{userWorkloadsSecretsId}/delete
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsSecrets~1{userWorkloadsSecretsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsSecrets~1{userWorkloadsSecretsId}/get
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsSecrets~1{userWorkloadsSecretsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsSecrets/get
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsSecrets/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.userWorkloadsSecrets
@@ -2226,7 +2432,10 @@ components:
         update:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsSecrets~1{userWorkloadsSecretsId}/put
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}~1userWorkloadsSecrets~1{userWorkloadsSecretsId}/put
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2254,7 +2463,9 @@ components:
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1environments~1{environmentsId}~1workloads/get
+              #/paths/~1locations~1{locationsId}~1environments~1{environmentsId}~1workloads/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.workloads
@@ -2278,20 +2489,15 @@ info:
   description: Manages Apache Airflow environments on Google Cloud Platform.
   title: Cloud Composer API
   version: v1
-  x-discovery-doc-revision: '20260809'
-  x-generated-date: '2026-08-20'
+  x-discovery-doc-revision: '20261129'
+  x-generated-date: '2026-12-11'
 openapi: 3.1.0
 paths:
-  /v1/projects/{projectsId}/locations/{locationsId}/environments:
+  /locations/{locationsId}/environments:
     get:
       description: List environments.
       operationId: composer.projects.locations.environments.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2343,11 +2549,6 @@ paths:
       operationId: composer.projects.locations.environments.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2373,16 +2574,11 @@ paths:
             - https://www.googleapis.com/auth/cloudcomposer
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer
-  /v1/projects/{projectsId}/locations/{locationsId}/environments/{environmentsId}:
+  /locations/{locationsId}/environments/{environmentsId}:
     delete:
       description: Delete an environment.
       operationId: composer.projects.locations.environments.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2413,11 +2609,6 @@ paths:
       description: Get an existing environment.
       operationId: composer.projects.locations.environments.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2454,11 +2645,6 @@ paths:
       operationId: composer.projects.locations.environments.patch
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2494,7 +2680,7 @@ paths:
             - https://www.googleapis.com/auth/cloudcomposer
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer
-  /v1/projects/{projectsId}/locations/{locationsId}/environments/{environmentsId}/userWorkloadsConfigMaps:
+  /locations/{locationsId}/environments/{environmentsId}/userWorkloadsConfigMaps:
     get:
       description: >-
         Lists user workloads ConfigMaps. This method is supported for Cloud
@@ -2502,11 +2688,6 @@ paths:
         newer.
       operationId: composer.projects.locations.environments.userWorkloadsConfigMaps.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2555,11 +2736,6 @@ paths:
       operationId: composer.projects.locations.environments.userWorkloadsConfigMaps.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2590,7 +2766,7 @@ paths:
             - https://www.googleapis.com/auth/cloudcomposer
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer
-  /v1/projects/{projectsId}/locations/{locationsId}/environments/{environmentsId}/userWorkloadsConfigMaps/{userWorkloadsConfigMapsId}:
+  /locations/{locationsId}/environments/{environmentsId}/userWorkloadsConfigMaps/{userWorkloadsConfigMapsId}:
     delete:
       description: >-
         Deletes a user workloads ConfigMap. This method is supported for Cloud
@@ -2598,11 +2774,6 @@ paths:
         newer.
       operationId: composer.projects.locations.environments.userWorkloadsConfigMaps.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2641,11 +2812,6 @@ paths:
         and newer.
       operationId: composer.projects.locations.environments.userWorkloadsConfigMaps.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2690,11 +2856,6 @@ paths:
       operationId: composer.projects.locations.environments.userWorkloadsConfigMaps.update
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2730,7 +2891,7 @@ paths:
             - https://www.googleapis.com/auth/cloudcomposer
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer
-  /v1/projects/{projectsId}/locations/{locationsId}/environments/{environmentsId}/userWorkloadsSecrets:
+  /locations/{locationsId}/environments/{environmentsId}/userWorkloadsSecrets:
     get:
       description: >-
         Lists user workloads Secrets. This method is supported for Cloud
@@ -2738,11 +2899,6 @@ paths:
         newer.
       operationId: composer.projects.locations.environments.userWorkloadsSecrets.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2791,11 +2947,6 @@ paths:
       operationId: composer.projects.locations.environments.userWorkloadsSecrets.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2826,7 +2977,7 @@ paths:
             - https://www.googleapis.com/auth/cloudcomposer
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer
-  /v1/projects/{projectsId}/locations/{locationsId}/environments/{environmentsId}/userWorkloadsSecrets/{userWorkloadsSecretsId}:
+  /locations/{locationsId}/environments/{environmentsId}/userWorkloadsSecrets/{userWorkloadsSecretsId}:
     delete:
       description: >-
         Deletes a user workloads Secret. This method is supported for Cloud
@@ -2834,11 +2985,6 @@ paths:
         newer.
       operationId: composer.projects.locations.environments.userWorkloadsSecrets.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2877,11 +3023,6 @@ paths:
         environments in versions composer-3-airflow-*.*.*-build.* and newer.
       operationId: composer.projects.locations.environments.userWorkloadsSecrets.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2926,11 +3067,6 @@ paths:
       operationId: composer.projects.locations.environments.userWorkloadsSecrets.update
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2966,7 +3102,7 @@ paths:
             - https://www.googleapis.com/auth/cloudcomposer
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer
-  /v1/projects/{projectsId}/locations/{locationsId}/environments/{environmentsId}/workloads:
+  /locations/{locationsId}/environments/{environmentsId}/workloads:
     get:
       description: >-
         Lists workloads in a Cloud Composer environment. Workload is a unit that
@@ -2975,11 +3111,6 @@ paths:
         newer.
       operationId: composer.projects.locations.environments.workloads.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3024,7 +3155,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer.readonly
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/environments/{environmentsId}:checkUpgrade:
+  /locations/{locationsId}/environments/{environmentsId}:checkUpgrade:
     parameters: *ref_1
     post:
       description: >-
@@ -3032,11 +3163,6 @@ paths:
         of problems detailed info can be found in the returned Operation.
       operationId: composer.projects.locations.environments.checkUpgrade
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3068,17 +3194,12 @@ paths:
             - https://www.googleapis.com/auth/cloudcomposer
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer
-  /v1/projects/{projectsId}/locations/{locationsId}/environments/{environmentsId}:databaseFailover:
+  /locations/{locationsId}/environments/{environmentsId}:databaseFailover:
     parameters: *ref_1
     post:
       description: Triggers database failover (only for highly resilient environments).
       operationId: composer.projects.locations.environments.databaseFailover
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3110,17 +3231,12 @@ paths:
             - https://www.googleapis.com/auth/cloudcomposer
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer
-  /v1/projects/{projectsId}/locations/{locationsId}/environments/{environmentsId}:executeAirflowCommand:
+  /locations/{locationsId}/environments/{environmentsId}:executeAirflowCommand:
     parameters: *ref_1
     post:
       description: Executes Airflow CLI command.
       operationId: composer.projects.locations.environments.executeAirflowCommand
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3152,16 +3268,11 @@ paths:
             - https://www.googleapis.com/auth/cloudcomposer
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer
-  /v1/projects/{projectsId}/locations/{locationsId}/environments/{environmentsId}:fetchDatabaseProperties:
+  /locations/{locationsId}/environments/{environmentsId}:fetchDatabaseProperties:
     get:
       description: Fetches database properties.
       operationId: composer.projects.locations.environments.fetchDatabaseProperties
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3193,7 +3304,49 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer.readonly
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/environments/{environmentsId}:loadSnapshot:
+  /locations/{locationsId}/environments/{environmentsId}:hibernate:
+    parameters: *ref_1
+    post:
+      description: >-
+        Hibernates (pauses) a running environment. It requests the environment
+        to switch to the `HIBERNATED` state, keeping its data and minimizing
+        cost, but not running any DAGs. This method is supported for Cloud
+        Composer environments in development mode in versions
+        composer-3-airflow-*.*.*-build.* and newer.
+      operationId: composer.projects.locations.environments.hibernate
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: environmentsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HibernateEnvironmentRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloudcomposer
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloudcomposer
+  /locations/{locationsId}/environments/{environmentsId}:loadSnapshot:
     parameters: *ref_1
     post:
       description: >-
@@ -3202,11 +3355,6 @@ paths:
         is loaded into the environment.
       operationId: composer.projects.locations.environments.loadSnapshot
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3238,17 +3386,12 @@ paths:
             - https://www.googleapis.com/auth/cloudcomposer
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer
-  /v1/projects/{projectsId}/locations/{locationsId}/environments/{environmentsId}:pollAirflowCommand:
+  /locations/{locationsId}/environments/{environmentsId}:pollAirflowCommand:
     parameters: *ref_1
     post:
       description: Polls Airflow CLI command execution and fetches logs.
       operationId: composer.projects.locations.environments.pollAirflowCommand
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3284,17 +3427,12 @@ paths:
             - https://www.googleapis.com/auth/cloudcomposer.readonly
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer.readonly
-  /v1/projects/{projectsId}/locations/{locationsId}/environments/{environmentsId}:restartWebServer:
+  /locations/{locationsId}/environments/{environmentsId}:restartWebServer:
     parameters: *ref_1
     post:
       description: Restart Airflow web server.
       operationId: composer.projects.locations.environments.restartWebServer
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3326,7 +3464,48 @@ paths:
             - https://www.googleapis.com/auth/cloudcomposer
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer
-  /v1/projects/{projectsId}/locations/{locationsId}/environments/{environmentsId}:saveSnapshot:
+  /locations/{locationsId}/environments/{environmentsId}:resume:
+    parameters: *ref_1
+    post:
+      description: >-
+        Resumes (unpauses) a hibernated environment. It requests the environment
+        to switch to the `RUNNING` state, so that it is ready to use and run
+        DAGs. This method is supported for Cloud Composer environments in
+        development mode in versions composer-3-airflow-*.*.*-build.* and newer.
+      operationId: composer.projects.locations.environments.resume
+      parameters:
+        - in: path
+          name: locationsId
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: environmentsId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResumeEnvironmentRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloudcomposer
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloudcomposer
+  /locations/{locationsId}/environments/{environmentsId}:saveSnapshot:
     parameters: *ref_1
     post:
       description: >-
@@ -3335,11 +3514,6 @@ paths:
         specified in the SaveSnapshotRequest.
       operationId: composer.projects.locations.environments.saveSnapshot
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3371,17 +3545,12 @@ paths:
             - https://www.googleapis.com/auth/cloudcomposer
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer
-  /v1/projects/{projectsId}/locations/{locationsId}/environments/{environmentsId}:stopAirflowCommand:
+  /locations/{locationsId}/environments/{environmentsId}:stopAirflowCommand:
     parameters: *ref_1
     post:
       description: Stops Airflow CLI command execution.
       operationId: composer.projects.locations.environments.stopAirflowCommand
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3413,16 +3582,11 @@ paths:
             - https://www.googleapis.com/auth/cloudcomposer
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer
-  /v1/projects/{projectsId}/locations/{locationsId}/imageVersions:
+  /locations/{locationsId}/imageVersions:
     get:
       description: List ImageVersions for provided location.
       operationId: composer.projects.locations.imageVersions.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3462,18 +3626,13 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer.readonly
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/operations:
+  /locations/{locationsId}/operations:
     get:
       description: >-
         Lists operations that match the specified filter in the request. If the
         server doesn't support this method, it returns `UNIMPLEMENTED`.
       operationId: composer.projects.locations.operations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3517,7 +3676,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloudcomposer.readonly
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/operations/{operationsId}:
+  /locations/{locationsId}/operations/{operationsId}:
     delete:
       description: >-
         Deletes a long-running operation. This method indicates that the client
@@ -3526,11 +3685,6 @@ paths:
         `google.rpc.Code.UNIMPLEMENTED`.
       operationId: composer.projects.locations.operations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3565,11 +3719,6 @@ paths:
       operationId: composer.projects.locations.operations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3601,4 +3750,12 @@ paths:
             - https://www.googleapis.com/auth/cloudcomposer.readonly
     parameters: *ref_1
 servers:
-  - url: https://composer.googleapis.com
+  - url: https://composer.googleapis.com/v1/projects/{projectsId}
+    variables:
+      projectsId:
+        description: >-
+          Google Cloud project id. Resolved from the GOOGLE_PROJECT environment
+          variable when it is set (x-stackQL-envVar); otherwise it must be
+          supplied on every query as WHERE projectsId = '<project>'. A WHERE
+          value always takes precedence over the environment.
+        x-stackQL-envVar: GOOGLE_PROJECT

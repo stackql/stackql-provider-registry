@@ -92,6 +92,11 @@ components:
           items:
             $ref: '#/components/schemas/NetworkConfig'
           type: array
+        publicClusterConfig:
+          $ref: '#/components/schemas/PublicClusterConfig'
+          description: >-
+            Optional. The configuration for public connectivity to the Kafka
+            cluster.
       type: object
     Acl:
       description: >-
@@ -198,6 +203,19 @@ components:
           description: Whether the acl was created as a result of adding the acl entry.
           type: boolean
       type: object
+    BrokerCapacityConfig:
+      description: >-
+        Capacity configuration at a per-broker level within the Kafka cluster.
+        The config will be appled to each broker in the cluster.
+      id: BrokerCapacityConfig
+      properties:
+        diskSizeGib:
+          description: >-
+            Optional. The disk to provision for each broker in Gibibytes.
+            Minimum: 100 GiB.
+          format: int64
+          type: string
+      type: object
     BrokerDetails:
       description: Details of a broker in the Kafka cluster.
       id: BrokerDetails
@@ -303,6 +321,25 @@ components:
       description: An Apache Kafka cluster deployed in a location.
       id: Cluster
       properties:
+        bootstrapAddress:
+          description: >-
+            Output only. The bootstrap address of the Kafka cluster. The
+            returned address format is: `bootstrap-...managedkafka.s.cloud.goog`
+            or `bootstrap...managedkafka..cloud.goog` (legacy format). ##
+            Examples:
+            `bootstrap-nol2mecj8p94jhx2ge2rg54579a.c0aad26f.europe-west1.managedkafka.s.cloud.goog`
+            -
+            `bootstrap.my-cluster.us-central1.managedkafka.my-project.cloud.goog`
+            The port number is omitted so clients can connect to their target
+            listener (for example, `:9092` for TLS or `:9094` for mTLS).
+          readOnly: true
+          type: string
+        brokerCapacityConfig:
+          $ref: '#/components/schemas/BrokerCapacityConfig'
+          description: >-
+            Optional. Capacity configuration at a per-broker level within the
+            Kafka cluster. The config will be appled to each broker in the
+            cluster.
         brokerDetails:
           description: >-
             Output only. Only populated when FULL view is requested. Details of
@@ -319,6 +356,12 @@ components:
           format: google-datetime
           readOnly: true
           type: string
+        effectiveCapacityConfig:
+          $ref: '#/components/schemas/EffectiveCapacityConfig'
+          description: >-
+            Output only. Only populated when FULL view is requested. The
+            effective capacity configuration of the cluster.
+          readOnly: true
         gcpConfig:
           $ref: '#/components/schemas/GcpConfig'
           description: >-
@@ -326,9 +369,10 @@ components:
             Google Cloud Platform.
         kafkaVersion:
           description: >-
-            Output only. Only populated when FULL view is requested. The Kafka
-            version of the cluster.
-          readOnly: true
+            Optional. The Apache Kafka version of the cluster. Specifically,
+            this value is the finalized metadata version. If not specified
+            during cluster creation, defaults to `3.7.x`. Supported values:
+            `3.7.x`.
           type: string
         labels:
           additionalProperties:
@@ -340,6 +384,12 @@ components:
             Identifier. The name of the cluster. Structured like:
             projects/{project_number}/locations/{location}/clusters/{cluster_id}
           type: string
+        publicClusterDetails:
+          $ref: '#/components/schemas/PublicClusterDetails'
+          description: >-
+            Output only. Details of the public cluster feature for the Kafka
+            cluster.
+          readOnly: true
         rebalanceConfig:
           $ref: '#/components/schemas/RebalanceConfig'
           description: Optional. Rebalance configuration for the Kafka cluster.
@@ -708,6 +758,23 @@ components:
           description: The unique identifier of the schema created.
           format: int32
           type: integer
+      type: object
+    EffectiveCapacityConfig:
+      description: >-
+        Describes the effective capacity configuration of a Kafka cluster, both
+        cluster-wide and per-broker.
+      id: EffectiveCapacityConfig
+      properties:
+        brokerCount:
+          description: Output only. The number of brokers in the cluster.
+          format: int64
+          readOnly: true
+          type: string
+        brokerDiskSizeGib:
+          description: Output only. The disk assigned to each broker in Gibibytes.
+          format: int64
+          readOnly: true
+          type: string
       type: object
     Empty:
       description: >-
@@ -1121,6 +1188,49 @@ components:
       id: PauseConnectorResponse
       properties: {}
       type: object
+    PublicClusterConfig:
+      description: The configuration for a public Kafka cluster
+      id: PublicClusterConfig
+      properties:
+        allowedSourceIpRanges:
+          description: >-
+            Required. The list of IPv4 ranges in CIDR notation that are allowed
+            to connect to the public Kafka broker endpoints. The Kafka cluster
+            should only be exposed to trusted external ranges. A maximum of 500
+            IP ranges can be specified and no single range can be larger than a
+            `/16`. This field is required if PublicClusterConfig is specified.
+          items:
+            type: string
+          type: array
+      type: object
+    PublicClusterDetails:
+      description: Details of the public cluster feature for the Kafka cluster.
+      id: PublicClusterDetails
+      properties:
+        discoveryDnsRecords:
+          description: >-
+            Output only. DNS discovery records that resolve to all of the
+            external IP addresses associated with the public cluster. Used for
+            configuring DNS-based egress firewall rules to a public cluster.
+            discovery_dns_record can be added to this list if the cluster is
+            scaled up. Must configure DNS based firewalls to resolve ALL DNS
+            records in this list as large clusters have IP addresses sharded
+            across records. Each record contains a maximum of 30 IP addresses.
+          items:
+            type: string
+          readOnly: true
+          type: array
+        externalIpAddresses:
+          description: >-
+            Output only. All of the external IP addresses associated with the
+            public cluster used for configuring egress firewall rules to a
+            public cluster. external_ip_address can be added to this list if the
+            cluster is scaled up.
+          items:
+            type: string
+          readOnly: true
+          type: array
+      type: object
     RebalanceConfig:
       description: Defines rebalancing behavior of a Kafka cluster.
       id: RebalanceConfig
@@ -1128,7 +1238,9 @@ components:
         mode:
           description: >-
             Optional. The rebalance behavior for the cluster. When not
-            specified, defaults to `NO_REBALANCE`.
+            specified, defaults to `AUTO_REBALANCE_ON_SCALE_UP`. Clusters
+            created before July 2026 defaulted to `NO_REBALANCE` if created
+            without a gcloud, Terraform, or Cloud Console client.
           enum:
             - MODE_UNSPECIFIED
             - NO_REBALANCE
@@ -1613,28 +1725,37 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1acls/post
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1acls/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1acls~1{aclsId}/delete
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1acls~1{aclsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1acls~1{aclsId}/get
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1acls~1{aclsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1acls/get
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1acls/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.acls
@@ -1642,7 +1763,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1acls~1{aclsId}/patch
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1acls~1{aclsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1660,19 +1784,28 @@ components:
           - $ref: '#/components/x-stackQL-resources/acls/methods/patch'
       title: Acls
     acls_acl_entry:
+      config:
+        lifecycle:
+          state_derivation: none
       id: google.managedkafka.acls_acl_entry
       methods:
         add_acl_entry:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1acls~1{aclsId}:addAclEntry/post
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1acls~1{aclsId}:addAclEntry/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         remove_acl_entry:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1acls~1{aclsId}:removeAclEntry/post
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1acls~1{aclsId}:removeAclEntry/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1693,37 +1826,44 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters/post
+            $ref: '#/paths/~1locations~1{locationsId}~1clusters/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}/delete
+            $ref: '#/paths/~1locations~1{locationsId}~1clusters~1{clustersId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1clusters~1{clustersId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters/get
+            $ref: '#/paths/~1locations~1{locationsId}~1clusters/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.clusters
             openAPIDocKey: '200'
         patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}/patch
+            $ref: '#/paths/~1locations~1{locationsId}~1clusters~1{clustersId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1746,7 +1886,20 @@ components:
         check_compatibility:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1compatibility~1{compatibilityId}/post
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1compatibility~1{compatibilityId}/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_compatibility_check_compatibility:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1compatibility~1{compatibilityId}/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1764,32 +1917,73 @@ components:
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1config~1{configId}/delete
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1config~1{configId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1config~1{configId}/get
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1config~1{configId}/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_config_delete:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1config~1{configId}/delete
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_config_get:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1config~1{configId}/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_config_update:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1config~1{configId}/put
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         update:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1config~1{configId}/put
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1config~1{configId}/put
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
       name: config
       sqlVerbs:
         delete:
+          - $ref: >-
+              #/components/x-stackQL-resources/config/methods/projects_locations_schema_registries_contexts_config_delete
           - $ref: '#/components/x-stackQL-resources/config/methods/delete'
         insert: []
         replace:
+          - $ref: >-
+              #/components/x-stackQL-resources/config/methods/projects_locations_schema_registries_contexts_config_update
           - $ref: '#/components/x-stackQL-resources/config/methods/update'
         select:
+          - $ref: >-
+              #/components/x-stackQL-resources/config/methods/projects_locations_schema_registries_contexts_config_get
           - $ref: '#/components/x-stackQL-resources/config/methods/get'
         update: []
       title: Config
@@ -1798,29 +1992,36 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1connectClusters/post
+            $ref: '#/paths/~1locations~1{locationsId}~1connectClusters/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1connectClusters~1{connectClustersId}/delete
+              #/paths/~1locations~1{locationsId}~1connectClusters~1{connectClustersId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1connectClusters~1{connectClustersId}/get
+              #/paths/~1locations~1{locationsId}~1connectClusters~1{connectClustersId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1connectClusters/get
+            $ref: '#/paths/~1locations~1{locationsId}~1connectClusters/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.connectClusters
@@ -1828,7 +2029,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1connectClusters~1{connectClustersId}/patch
+              #/paths/~1locations~1{locationsId}~1connectClusters~1{connectClustersId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1851,28 +2055,37 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors/post
+              #/paths/~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors~1{connectorsId}/delete
+              #/paths/~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors~1{connectorsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors~1{connectorsId}/get
+              #/paths/~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors~1{connectorsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors/get
+              #/paths/~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.connectors
@@ -1880,35 +2093,50 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors~1{connectorsId}/patch
+              #/paths/~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors~1{connectorsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         pause:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors~1{connectorsId}:pause/post
+              #/paths/~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors~1{connectorsId}:pause/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         restart:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors~1{connectorsId}:restart/post
+              #/paths/~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors~1{connectorsId}:restart/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         resume:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors~1{connectorsId}:resume/post
+              #/paths/~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors~1{connectorsId}:resume/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         stop:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors~1{connectorsId}:stop/post
+              #/paths/~1locations~1{locationsId}~1connectClusters~1{connectClustersId}~1connectors~1{connectorsId}:stop/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1931,21 +2159,27 @@ components:
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1consumerGroups~1{consumerGroupsId}/delete
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1consumerGroups~1{consumerGroupsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1consumerGroups~1{consumerGroupsId}/get
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1consumerGroups~1{consumerGroupsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1consumerGroups/get
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1consumerGroups/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.consumerGroups
@@ -1953,7 +2187,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1consumerGroups~1{consumerGroupsId}/patch
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1consumerGroups~1{consumerGroupsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1975,14 +2212,18 @@ components:
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}/get
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts/get
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2001,13 +2242,17 @@ components:
       methods:
         get:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}/get'
+            $ref: '#/paths/~1locations~1{locationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1locations/get'
+            $ref: '#/paths/~1locations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.locations
@@ -2028,32 +2273,73 @@ components:
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1mode~1{modeId}/delete
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1mode~1{modeId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1mode~1{modeId}/get
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1mode~1{modeId}/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_mode_delete:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1mode~1{modeId}/delete
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_mode_get:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1mode~1{modeId}/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_mode_update:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1mode~1{modeId}/put
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         update:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1mode~1{modeId}/put
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1mode~1{modeId}/put
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
       name: mode
       sqlVerbs:
         delete:
+          - $ref: >-
+              #/components/x-stackQL-resources/mode/methods/projects_locations_schema_registries_contexts_mode_delete
           - $ref: '#/components/x-stackQL-resources/mode/methods/delete'
         insert: []
         replace:
+          - $ref: >-
+              #/components/x-stackQL-resources/mode/methods/projects_locations_schema_registries_contexts_mode_update
           - $ref: '#/components/x-stackQL-resources/mode/methods/update'
         select:
+          - $ref: >-
+              #/components/x-stackQL-resources/mode/methods/projects_locations_schema_registries_contexts_mode_get
           - $ref: '#/components/x-stackQL-resources/mode/methods/get'
         update: []
       title: Mode
@@ -2063,28 +2349,35 @@ components:
         cancel:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}:cancel/post
+              #/paths/~1locations~1{locationsId}~1operations~1{operationsId}:cancel/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}/delete
+              #/paths/~1locations~1{locationsId}~1operations~1{operationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations~1{operationsId}/get
+            $ref: '#/paths/~1locations~1{locationsId}~1operations~1{operationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1operations/get
+            $ref: '#/paths/~1locations~1{locationsId}~1operations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -2106,7 +2399,18 @@ components:
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}~1versions~1{versionsId}~1referencedby/get
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}~1versions~1{versionsId}~1referencedby/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_subjects_versions_referencedby_list:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1subjects~1{subjectsId}~1versions~1{versionsId}~1referencedby/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2116,6 +2420,8 @@ components:
         insert: []
         replace: []
         select:
+          - $ref: >-
+              #/components/x-stackQL-resources/referencedby/methods/projects_locations_schema_registries_contexts_subjects_versions_referencedby_list
           - $ref: '#/components/x-stackQL-resources/referencedby/methods/list'
         update: []
       title: Referencedby
@@ -2124,29 +2430,36 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries/post
+            $ref: '#/paths/~1locations~1{locationsId}~1schemaRegistries/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}/delete
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}/get
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries/get
+            $ref: '#/paths/~1locations~1{locationsId}~1schemaRegistries/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2168,7 +2481,18 @@ components:
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1schemas~1{schemasId}/get
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1schemas~1{schemasId}/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_schemas_get:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1schemas~1{schemasId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2178,6 +2502,8 @@ components:
         insert: []
         replace: []
         select:
+          - $ref: >-
+              #/components/x-stackQL-resources/schemas/methods/projects_locations_schema_registries_contexts_schemas_get
           - $ref: '#/components/x-stackQL-resources/schemas/methods/get'
         update: []
       title: Schemas
@@ -2187,7 +2513,18 @@ components:
         get_schema:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1schemas~1{schemasId}~1schema/get
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1schemas~1{schemasId}~1schema/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_schemas_get_schema:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1schemas~1{schemasId}~1schema/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2197,6 +2534,8 @@ components:
         insert: []
         replace: []
         select:
+          - $ref: >-
+              #/components/x-stackQL-resources/schemas_schema/methods/projects_locations_schema_registries_contexts_schemas_get_schema
           - $ref: '#/components/x-stackQL-resources/schemas_schema/methods/get_schema'
         update: []
       title: Schemas_schema
@@ -2206,31 +2545,92 @@ components:
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}/delete
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects/get
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         lookup_version:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}/post
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_schemas_subjects_list:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1schemas~1{schemasId}~1subjects/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_subjects_delete:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1subjects~1{subjectsId}/delete
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_subjects_list:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1subjects/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_subjects_lookup_version:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1subjects~1{subjectsId}/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_schemas_subjects_list:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1schemas~1{schemasId}~1subjects/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
       name: subjects
       sqlVerbs:
         delete:
+          - $ref: >-
+              #/components/x-stackQL-resources/subjects/methods/projects_locations_schema_registries_contexts_subjects_delete
           - $ref: '#/components/x-stackQL-resources/subjects/methods/delete'
         insert: []
         replace: []
         select:
+          - $ref: >-
+              #/components/x-stackQL-resources/subjects/methods/projects_locations_schema_registries_contexts_schemas_subjects_list
+          - $ref: >-
+              #/components/x-stackQL-resources/subjects/methods/projects_locations_schema_registries_contexts_subjects_list
+          - $ref: >-
+              #/components/x-stackQL-resources/subjects/methods/projects_locations_schema_registries_schemas_subjects_list
           - $ref: '#/components/x-stackQL-resources/subjects/methods/list'
         update: []
       title: Subjects
@@ -2240,28 +2640,37 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1topics/post
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1topics/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1topics~1{topicsId}/delete
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1topics~1{topicsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1topics~1{topicsId}/get
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1topics~1{topicsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1topics/get
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1topics/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.topics
@@ -2269,7 +2678,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1clusters~1{clustersId}~1topics~1{topicsId}/patch
+              #/paths/~1locations~1{locationsId}~1clusters~1{clustersId}~1topics~1{topicsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2292,7 +2704,18 @@ components:
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1schemas~1types/get
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1schemas~1types/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_schemas_types_list:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1schemas~1types/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2302,6 +2725,8 @@ components:
         insert: []
         replace: []
         select:
+          - $ref: >-
+              #/components/x-stackQL-resources/types/methods/projects_locations_schema_registries_contexts_schemas_types_list
           - $ref: '#/components/x-stackQL-resources/types/methods/list'
         update: []
       title: Types
@@ -2311,41 +2736,117 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}~1versions/post
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}~1versions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}~1versions~1{versionsId}/delete
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}~1versions~1{versionsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}~1versions~1{versionsId}/get
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}~1versions~1{versionsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}~1versions/get
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1schemas~1{schemasId}~1versions/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_schemas_versions_list:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1schemas~1{schemasId}~1versions/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_subjects_versions_create:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1subjects~1{subjectsId}~1versions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_subjects_versions_delete:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1subjects~1{subjectsId}~1versions~1{versionsId}/delete
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_subjects_versions_get:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1subjects~1{subjectsId}~1versions~1{versionsId}/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_subjects_versions_list:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1subjects~1{subjectsId}~1versions/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_subjects_versions_list:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}~1versions/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
       name: versions
       sqlVerbs:
         delete:
+          - $ref: >-
+              #/components/x-stackQL-resources/versions/methods/projects_locations_schema_registries_contexts_subjects_versions_delete
           - $ref: '#/components/x-stackQL-resources/versions/methods/delete'
         insert:
+          - $ref: >-
+              #/components/x-stackQL-resources/versions/methods/projects_locations_schema_registries_contexts_subjects_versions_create
           - $ref: '#/components/x-stackQL-resources/versions/methods/create'
         replace: []
         select:
+          - $ref: >-
+              #/components/x-stackQL-resources/versions/methods/projects_locations_schema_registries_contexts_subjects_versions_get
           - $ref: '#/components/x-stackQL-resources/versions/methods/get'
+          - $ref: >-
+              #/components/x-stackQL-resources/versions/methods/projects_locations_schema_registries_contexts_schemas_versions_list
+          - $ref: >-
+              #/components/x-stackQL-resources/versions/methods/projects_locations_schema_registries_contexts_subjects_versions_list
           - $ref: '#/components/x-stackQL-resources/versions/methods/list'
+          - $ref: >-
+              #/components/x-stackQL-resources/versions/methods/projects_locations_schema_registries_subjects_versions_list
         update: []
       title: Versions
     versions_schema:
@@ -2354,7 +2855,18 @@ components:
         get_schema:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}~1versions~1{versionsId}~1schema/get
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1subjects~1{subjectsId}~1versions~1{versionsId}~1schema/get
+          request:
+            nativeCasing: camel
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        projects_locations_schema_registries_contexts_subjects_versions_get_schema:
+          operation:
+            $ref: >-
+              #/paths/~1locations~1{locationsId}~1schemaRegistries~1{schemaRegistriesId}~1contexts~1{contextsId}~1subjects~1{subjectsId}~1versions~1{versionsId}~1schema/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2364,6 +2876,8 @@ components:
         insert: []
         replace: []
         select:
+          - $ref: >-
+              #/components/x-stackQL-resources/versions_schema/methods/projects_locations_schema_registries_contexts_subjects_versions_get_schema
           - $ref: >-
               #/components/x-stackQL-resources/versions_schema/methods/get_schema
         update: []
@@ -2378,11 +2892,11 @@ info:
   description: 'Manage Apache Kafka clusters and resources. '
   title: Managed Service for Apache Kafka API
   version: v1
-  x-discovery-doc-revision: '20260806'
-  x-generated-date: '2026-08-20'
+  x-discovery-doc-revision: '20261105'
+  x-generated-date: '2026-12-11'
 openapi: 3.1.0
 paths:
-  /v1/projects/{projectsId}/locations:
+  /locations:
     get:
       description: >-
         Lists information about the supported locations for this service. This
@@ -2399,11 +2913,6 @@ paths:
         version.
       operationId: managedkafka.projects.locations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: extraLocationTypes
           schema:
@@ -2445,16 +2954,11 @@ paths:
       - $ref: '#/components/parameters/quotaUser'
       - $ref: '#/components/parameters/uploadType'
       - $ref: '#/components/parameters/upload_protocol'
-  /v1/projects/{projectsId}/locations/{locationsId}:
+  /locations/{locationsId}:
     get:
       description: Gets information about a location.
       operationId: managedkafka.projects.locations.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2473,16 +2977,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/clusters:
+  /locations/{locationsId}/clusters:
     get:
       description: Lists the clusters in a given project and location.
       operationId: managedkafka.projects.locations.clusters.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2523,11 +3022,6 @@ paths:
       operationId: managedkafka.projects.locations.clusters.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2557,16 +3051,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/clusters/{clustersId}:
+  /locations/{locationsId}/clusters/{clustersId}:
     delete:
       description: Deletes a single cluster.
       operationId: managedkafka.projects.locations.clusters.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2598,11 +3087,6 @@ paths:
       operationId: managedkafka.projects.locations.clusters.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2633,11 +3117,6 @@ paths:
       description: Updates the properties of a single cluster.
       operationId: managedkafka.projects.locations.clusters.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2674,16 +3153,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/clusters/{clustersId}/acls:
+  /locations/{locationsId}/clusters/{clustersId}/acls:
     get:
       description: Lists the acls in a given cluster.
       operationId: managedkafka.projects.locations.clusters.acls.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2721,11 +3195,6 @@ paths:
       operationId: managedkafka.projects.locations.clusters.acls.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2756,16 +3225,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/clusters/{clustersId}/acls/{aclsId}:
+  /locations/{locationsId}/clusters/{clustersId}/acls/{aclsId}:
     delete:
       description: Deletes an acl.
       operationId: managedkafka.projects.locations.clusters.acls.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2798,11 +3262,6 @@ paths:
       operationId: managedkafka.projects.locations.clusters.acls.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -2834,11 +3293,6 @@ paths:
       description: Updates the properties of a single acl.
       operationId: managedkafka.projects.locations.clusters.acls.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2876,7 +3330,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/clusters/{clustersId}/acls/{aclsId}:addAclEntry:
+  /locations/{locationsId}/clusters/{clustersId}/acls/{aclsId}:addAclEntry:
     parameters: *ref_1
     post:
       description: >-
@@ -2884,11 +3338,6 @@ paths:
         does not exist yet.
       operationId: managedkafka.projects.locations.clusters.acls.addAclEntry
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2921,7 +3370,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/clusters/{clustersId}/acls/{aclsId}:removeAclEntry:
+  /locations/{locationsId}/clusters/{clustersId}/acls/{aclsId}:removeAclEntry:
     parameters: *ref_1
     post:
       description: >-
@@ -2930,11 +3379,6 @@ paths:
         in the acl).
       operationId: managedkafka.projects.locations.clusters.acls.removeAclEntry
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -2967,16 +3411,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/clusters/{clustersId}/consumerGroups:
+  /locations/{locationsId}/clusters/{clustersId}/consumerGroups:
     get:
       description: Lists the consumer groups in a given cluster.
       operationId: managedkafka.projects.locations.clusters.consumerGroups.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3017,16 +3456,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/clusters/{clustersId}/consumerGroups/{consumerGroupsId}:
+  /locations/{locationsId}/clusters/{clustersId}/consumerGroups/{consumerGroupsId}:
     delete:
       description: Deletes a single consumer group.
       operationId: managedkafka.projects.locations.clusters.consumerGroups.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3059,11 +3493,6 @@ paths:
       operationId: managedkafka.projects.locations.clusters.consumerGroups.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3095,11 +3524,6 @@ paths:
       description: Updates the properties of a single consumer group.
       operationId: managedkafka.projects.locations.clusters.consumerGroups.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3137,16 +3561,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/clusters/{clustersId}/topics:
+  /locations/{locationsId}/clusters/{clustersId}/topics:
     get:
       description: Lists the topics in a given cluster.
       operationId: managedkafka.projects.locations.clusters.topics.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3184,11 +3603,6 @@ paths:
       operationId: managedkafka.projects.locations.clusters.topics.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3219,16 +3633,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/clusters/{clustersId}/topics/{topicsId}:
+  /locations/{locationsId}/clusters/{clustersId}/topics/{topicsId}:
     delete:
       description: Deletes a single topic.
       operationId: managedkafka.projects.locations.clusters.topics.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3261,11 +3670,6 @@ paths:
       operationId: managedkafka.projects.locations.clusters.topics.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3297,11 +3701,6 @@ paths:
       description: Updates the properties of a single topic.
       operationId: managedkafka.projects.locations.clusters.topics.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3339,16 +3738,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/connectClusters:
+  /locations/{locationsId}/connectClusters:
     get:
       description: Lists the Kafka Connect clusters in a given project and location.
       operationId: managedkafka.projects.locations.connectClusters.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3389,11 +3783,6 @@ paths:
       operationId: managedkafka.projects.locations.connectClusters.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3423,16 +3812,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/connectClusters/{connectClustersId}:
+  /locations/{locationsId}/connectClusters/{connectClustersId}:
     delete:
       description: Deletes a single Connect cluster.
       operationId: managedkafka.projects.locations.connectClusters.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3464,11 +3848,6 @@ paths:
       operationId: managedkafka.projects.locations.connectClusters.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3495,11 +3874,6 @@ paths:
       description: Updates the properties of a single Kafka Connect cluster.
       operationId: managedkafka.projects.locations.connectClusters.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3536,16 +3910,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/connectClusters/{connectClustersId}/connectors:
+  /locations/{locationsId}/connectClusters/{connectClustersId}/connectors:
     get:
       description: Lists the connectors in a given Connect cluster.
       operationId: managedkafka.projects.locations.connectClusters.connectors.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3583,11 +3952,6 @@ paths:
       operationId: managedkafka.projects.locations.connectClusters.connectors.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3618,16 +3982,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/connectClusters/{connectClustersId}/connectors/{connectorsId}:
+  /locations/{locationsId}/connectClusters/{connectClustersId}/connectors/{connectorsId}:
     delete:
       description: Deletes a connector.
       operationId: managedkafka.projects.locations.connectClusters.connectors.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3660,11 +4019,6 @@ paths:
       operationId: managedkafka.projects.locations.connectClusters.connectors.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -3696,11 +4050,6 @@ paths:
       description: Updates the properties of a connector.
       operationId: managedkafka.projects.locations.connectClusters.connectors.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3738,17 +4087,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/connectClusters/{connectClustersId}/connectors/{connectorsId}:pause:
+  /locations/{locationsId}/connectClusters/{connectClustersId}/connectors/{connectorsId}:pause:
     parameters: *ref_1
     post:
       description: Pauses the connector and its tasks.
       operationId: managedkafka.projects.locations.connectClusters.connectors.pause
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3781,17 +4125,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/connectClusters/{connectClustersId}/connectors/{connectorsId}:restart:
+  /locations/{locationsId}/connectClusters/{connectClustersId}/connectors/{connectorsId}:restart:
     parameters: *ref_1
     post:
       description: Restarts the connector.
       operationId: managedkafka.projects.locations.connectClusters.connectors.restart
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3824,17 +4163,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/connectClusters/{connectClustersId}/connectors/{connectorsId}:resume:
+  /locations/{locationsId}/connectClusters/{connectClustersId}/connectors/{connectorsId}:resume:
     parameters: *ref_1
     post:
       description: Resumes the connector and its tasks.
       operationId: managedkafka.projects.locations.connectClusters.connectors.resume
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3867,17 +4201,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/connectClusters/{connectClustersId}/connectors/{connectorsId}:stop:
+  /locations/{locationsId}/connectClusters/{connectClustersId}/connectors/{connectorsId}:stop:
     parameters: *ref_1
     post:
       description: Stops the connector.
       operationId: managedkafka.projects.locations.connectClusters.connectors.stop
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3910,18 +4239,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/operations:
+  /locations/{locationsId}/operations:
     get:
       description: >-
         Lists operations that match the specified filter in the request. If the
         server doesn't support this method, it returns `UNIMPLEMENTED`.
       operationId: managedkafka.projects.locations.operations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -3957,7 +4281,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/operations/{operationsId}:
+  /locations/{locationsId}/operations/{operationsId}:
     delete:
       description: >-
         Deletes a long-running operation. This method indicates that the client
@@ -3966,11 +4290,6 @@ paths:
         `google.rpc.Code.UNIMPLEMENTED`.
       operationId: managedkafka.projects.locations.operations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4001,11 +4320,6 @@ paths:
       operationId: managedkafka.projects.locations.operations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4028,7 +4342,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/operations/{operationsId}:cancel:
+  /locations/{locationsId}/operations/{operationsId}:cancel:
     parameters: *ref_1
     post:
       description: >-
@@ -4043,11 +4357,6 @@ paths:
         `1`, corresponding to `Code.CANCELLED`.
       operationId: managedkafka.projects.locations.operations.cancel
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4075,16 +4384,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries:
+  /locations/{locationsId}/schemaRegistries:
     get:
       description: List schema registries.
       operationId: managedkafka.projects.locations.schemaRegistries.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4112,11 +4416,6 @@ paths:
       operationId: managedkafka.projects.locations.schemaRegistries.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4138,16 +4437,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}:
     delete:
       description: Delete a schema registry instance.
       operationId: managedkafka.projects.locations.schemaRegistries.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4175,11 +4469,6 @@ paths:
       operationId: managedkafka.projects.locations.schemaRegistries.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4202,7 +4491,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/compatibility/{compatibilityId}:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/compatibility/{compatibilityId}:
     parameters: *ref_1
     post:
       description: >-
@@ -4211,11 +4500,6 @@ paths:
       operationId: >-
         managedkafka.projects.locations.schemaRegistries.compatibility.checkCompatibility
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4248,16 +4532,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/config/{configId}:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/config/{configId}:
     delete:
       description: Delete schema config for a subject.
       operationId: managedkafka.projects.locations.schemaRegistries.config.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4289,11 +4568,6 @@ paths:
       description: Get schema config at global level or for a subject.
       operationId: managedkafka.projects.locations.schemaRegistries.config.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4333,11 +4607,6 @@ paths:
       operationId: managedkafka.projects.locations.schemaRegistries.config.update
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4369,16 +4638,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts:
     get:
       description: List contexts for a schema registry.
       operationId: managedkafka.projects.locations.schemaRegistries.contexts.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4402,16 +4666,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}:
     get:
       description: Get the context.
       operationId: managedkafka.projects.locations.schemaRegistries.contexts.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4440,7 +4699,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/compatibility/{compatibilityId}:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/compatibility/{compatibilityId}:
     parameters: *ref_1
     post:
       description: >-
@@ -4449,11 +4708,6 @@ paths:
       operationId: >-
         managedkafka.projects.locations.schemaRegistries.contexts.compatibility.checkCompatibility
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4491,16 +4745,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/config/{configId}:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/config/{configId}:
     delete:
       description: Delete schema config for a subject.
       operationId: managedkafka.projects.locations.schemaRegistries.contexts.config.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4537,11 +4786,6 @@ paths:
       description: Get schema config at global level or for a subject.
       operationId: managedkafka.projects.locations.schemaRegistries.contexts.config.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4586,11 +4830,6 @@ paths:
       operationId: managedkafka.projects.locations.schemaRegistries.contexts.config.update
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4627,16 +4866,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/mode/{modeId}:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/mode/{modeId}:
     delete:
       description: Delete schema mode for a subject.
       operationId: managedkafka.projects.locations.schemaRegistries.contexts.mode.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4673,11 +4907,6 @@ paths:
       description: Get mode at global level or for a subject.
       operationId: managedkafka.projects.locations.schemaRegistries.contexts.mode.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4716,11 +4945,6 @@ paths:
       operationId: managedkafka.projects.locations.schemaRegistries.contexts.mode.update
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -4757,7 +4981,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/schemas/types:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/schemas/types:
     get:
       description: >-
         List the supported schema types. The response will be an array of schema
@@ -4765,11 +4989,6 @@ paths:
       operationId: >-
         managedkafka.projects.locations.schemaRegistries.contexts.schemas.types.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4798,16 +5017,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/schemas/{schemasId}:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/schemas/{schemasId}:
     get:
       description: Get the schema for the given schema id.
       operationId: managedkafka.projects.locations.schemaRegistries.contexts.schemas.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4845,7 +5059,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/schemas/{schemasId}/schema:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/schemas/{schemasId}/schema:
     get:
       description: >-
         Get the schema string for the given schema id. The response will be the
@@ -4853,11 +5067,6 @@ paths:
       operationId: >-
         managedkafka.projects.locations.schemaRegistries.contexts.schemas.getSchema
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4895,7 +5104,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/schemas/{schemasId}/subjects:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/schemas/{schemasId}/subjects:
     get:
       description: >-
         List subjects which reference a particular schema id. The response will
@@ -4903,11 +5112,6 @@ paths:
       operationId: >-
         managedkafka.projects.locations.schemaRegistries.contexts.schemas.subjects.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -4949,7 +5153,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/schemas/{schemasId}/versions:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/schemas/{schemasId}/versions:
     get:
       description: >-
         List the schema versions for the given schema id. The response will be
@@ -4959,11 +5163,6 @@ paths:
         managedkafka.projects.locations.schemaRegistries.contexts.schemas.versions.list
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -5004,18 +5203,13 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/subjects:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/subjects:
     get:
       description: >-
         List subjects in the schema registry. The response will be an array of
         subject names.
       operationId: managedkafka.projects.locations.schemaRegistries.contexts.subjects.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5052,7 +5246,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/subjects/{subjectsId}:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/subjects/{subjectsId}:
     delete:
       description: >-
         Delete a subject. The response will be an array of versions of the
@@ -5060,11 +5254,6 @@ paths:
       operationId: >-
         managedkafka.projects.locations.schemaRegistries.contexts.subjects.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5108,11 +5297,6 @@ paths:
         managedkafka.projects.locations.schemaRegistries.contexts.subjects.lookupVersion
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -5149,7 +5333,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/subjects/{subjectsId}/versions:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/subjects/{subjectsId}/versions:
     get:
       description: >-
         Get all versions of a subject. The response will be an array of versions
@@ -5157,11 +5341,6 @@ paths:
       operationId: >-
         managedkafka.projects.locations.schemaRegistries.contexts.subjects.versions.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5205,11 +5384,6 @@ paths:
         managedkafka.projects.locations.schemaRegistries.contexts.subjects.versions.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -5246,7 +5420,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/subjects/{subjectsId}/versions/{versionsId}:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/subjects/{subjectsId}/versions/{versionsId}:
     delete:
       description: >-
         Delete a version of a subject. The response will be the deleted version
@@ -5254,11 +5428,6 @@ paths:
       operationId: >-
         managedkafka.projects.locations.schemaRegistries.contexts.subjects.versions.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5306,11 +5475,6 @@ paths:
         managedkafka.projects.locations.schemaRegistries.contexts.subjects.versions.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -5352,7 +5516,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/subjects/{subjectsId}/versions/{versionsId}/referencedby:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/subjects/{subjectsId}/versions/{versionsId}/referencedby:
     get:
       description: >-
         Get a list of IDs of schemas that reference the schema with the given
@@ -5360,11 +5524,6 @@ paths:
       operationId: >-
         managedkafka.projects.locations.schemaRegistries.contexts.subjects.versions.referencedby.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5403,7 +5562,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/subjects/{subjectsId}/versions/{versionsId}/schema:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/contexts/{contextsId}/subjects/{subjectsId}/versions/{versionsId}/schema:
     get:
       description: >-
         Get the schema string only for a version of a subject. The response will
@@ -5411,11 +5570,6 @@ paths:
       operationId: >-
         managedkafka.projects.locations.schemaRegistries.contexts.subjects.versions.getSchema
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5458,16 +5612,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/mode/{modeId}:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/mode/{modeId}:
     delete:
       description: Delete schema mode for a subject.
       operationId: managedkafka.projects.locations.schemaRegistries.mode.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5499,11 +5648,6 @@ paths:
       description: Get mode at global level or for a subject.
       operationId: managedkafka.projects.locations.schemaRegistries.mode.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5537,11 +5681,6 @@ paths:
       operationId: managedkafka.projects.locations.schemaRegistries.mode.update
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -5573,18 +5712,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/schemas/types:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/schemas/types:
     get:
       description: >-
         List the supported schema types. The response will be an array of schema
         types.
       operationId: managedkafka.projects.locations.schemaRegistries.schemas.types.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5608,16 +5742,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/schemas/{schemasId}:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/schemas/{schemasId}:
     get:
       description: Get the schema for the given schema id.
       operationId: managedkafka.projects.locations.schemaRegistries.schemas.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5650,18 +5779,13 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/schemas/{schemasId}/schema:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/schemas/{schemasId}/schema:
     get:
       description: >-
         Get the schema string for the given schema id. The response will be the
         schema string.
       operationId: managedkafka.projects.locations.schemaRegistries.schemas.getSchema
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5694,18 +5818,13 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/schemas/{schemasId}/subjects:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/schemas/{schemasId}/subjects:
     get:
       description: >-
         List subjects which reference a particular schema id. The response will
         be an array of subject names.
       operationId: managedkafka.projects.locations.schemaRegistries.schemas.subjects.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5742,7 +5861,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/schemas/{schemasId}/versions:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/schemas/{schemasId}/versions:
     get:
       description: >-
         List the schema versions for the given schema id. The response will be
@@ -5751,11 +5870,6 @@ paths:
       operationId: managedkafka.projects.locations.schemaRegistries.schemas.versions.list
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -5791,18 +5905,13 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/subjects:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/subjects:
     get:
       description: >-
         List subjects in the schema registry. The response will be an array of
         subject names.
       operationId: managedkafka.projects.locations.schemaRegistries.subjects.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5834,18 +5943,13 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/subjects/{subjectsId}:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/subjects/{subjectsId}:
     delete:
       description: >-
         Delete a subject. The response will be an array of versions of the
         deleted subject.
       operationId: managedkafka.projects.locations.schemaRegistries.subjects.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5883,11 +5987,6 @@ paths:
       operationId: managedkafka.projects.locations.schemaRegistries.subjects.lookupVersion
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -5919,18 +6018,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/subjects/{subjectsId}/versions:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/subjects/{subjectsId}/versions:
     get:
       description: >-
         Get all versions of a subject. The response will be an array of versions
         of the subject.
       operationId: managedkafka.projects.locations.schemaRegistries.subjects.versions.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -5969,11 +6063,6 @@ paths:
         managedkafka.projects.locations.schemaRegistries.subjects.versions.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -6005,7 +6094,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/subjects/{subjectsId}/versions/{versionsId}:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/subjects/{subjectsId}/versions/{versionsId}:
     delete:
       description: >-
         Delete a version of a subject. The response will be the deleted version
@@ -6013,11 +6102,6 @@ paths:
       operationId: >-
         managedkafka.projects.locations.schemaRegistries.subjects.versions.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6059,11 +6143,6 @@ paths:
       operationId: managedkafka.projects.locations.schemaRegistries.subjects.versions.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: locationsId
           required: true
           schema:
@@ -6100,7 +6179,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/subjects/{subjectsId}/versions/{versionsId}/referencedby:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/subjects/{subjectsId}/versions/{versionsId}/referencedby:
     get:
       description: >-
         Get a list of IDs of schemas that reference the schema with the given
@@ -6108,11 +6187,6 @@ paths:
       operationId: >-
         managedkafka.projects.locations.schemaRegistries.subjects.versions.referencedby.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6146,7 +6220,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v1/projects/{projectsId}/locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/subjects/{subjectsId}/versions/{versionsId}/schema:
+  /locations/{locationsId}/schemaRegistries/{schemaRegistriesId}/subjects/{subjectsId}/versions/{versionsId}/schema:
     get:
       description: >-
         Get the schema string only for a version of a subject. The response will
@@ -6154,11 +6228,6 @@ paths:
       operationId: >-
         managedkafka.projects.locations.schemaRegistries.subjects.versions.getSchema
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: locationsId
           required: true
@@ -6197,4 +6266,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
 servers:
-  - url: https://managedkafka.googleapis.com
+  - url: https://managedkafka.googleapis.com/v1/projects/{projectsId}
+    variables:
+      projectsId:
+        description: >-
+          Google Cloud project id. Resolved from the GOOGLE_PROJECT environment
+          variable when it is set (x-stackQL-envVar); otherwise it must be
+          supplied on every query as WHERE projectsId = '<project>'. A WHERE
+          value always takes precedence over the environment.
+        x-stackQL-envVar: GOOGLE_PROJECT

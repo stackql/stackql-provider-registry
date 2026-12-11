@@ -169,6 +169,31 @@ components:
       id: AddSplitPointsResponse
       properties: {}
       type: object
+    AllowedProcessingUnits:
+      description: >-
+        Defines a range of processing units supported by an instance
+        configuration.
+      id: AllowedProcessingUnits
+      properties:
+        maxProcessingUnits:
+          description: >-
+            The maximum value of processing units applicable to this interval,
+            inclusive. If unset, there is no predefined limit to the supported
+            number of processing units, although project quota limits still
+            apply.
+          format: int32
+          type: integer
+        minProcessingUnits:
+          description: >-
+            The minimum value of processing units applicable to this interval,
+            inclusive.
+          format: int32
+          type: integer
+        processingUnitIncrement:
+          description: Allowed increments of processing units between “min” and “max”.
+          format: int32
+          type: integer
+      type: object
     AsymmetricAutoscalingOption:
       description: >-
         AsymmetricAutoscalingOption specifies the scaling of replicas identified
@@ -689,10 +714,17 @@ components:
       properties:
         excludeTxnFromChangeStreams:
           description: >-
-            Optional. If you don't set the `exclude_txn_from_change_streams`
-            option or if it's set to `false`, then any change streams monitoring
-            columns modified by transactions will capture the updates made
-            within that transaction.
+            Optional. For change streams monitoring columns modified by
+            transactions, when `exclude_txn_from_change_streams` is set to
+            `true`, two scenarios are possible: * If the DDL option
+            `allow_txn_exclusion` is set to `true`, then the updates made within
+            all transactions in this batch write aren't recorded in the change
+            stream. * If you don't set the DDL option `allow_txn_exclusion` or
+            if it's set to `false`, then the updates made within this
+            transaction are recorded in the change stream. If you don't set the
+            `exclude_txn_from_change_streams` option or if it's set to `false`,
+            then any change streams monitoring columns modified by transactions
+            will capture the updates made within that transaction.
           type: boolean
         mutationGroups:
           description: Required. The groups of mutations to be applied.
@@ -1818,6 +1850,66 @@ components:
             empty.
           readOnly: true
           type: string
+        defaultReadLockMode:
+          description: >-
+            Output only. The default read lock mode for transactions. If not
+            configured via DDL, `READ_LOCK_MODE_UNSPECIFIED` will be returned.
+            For transactions, if lock mode is unspecified, it defaults to
+            `PESSIMISTIC` for `SERIALIZABLE` isolation and `OPTIMISTIC` for
+            `REPEATABLE_READ` isolation.
+          enum:
+            - READ_LOCK_MODE_UNSPECIFIED
+            - PESSIMISTIC
+            - OPTIMISTIC
+          enumDescriptions:
+            - >-
+              If `READ_LOCK_MODE_UNSPECIFIED` is used, the default behavior
+              described in `ReadLockMode` applies.
+            - >-
+              Pessimistic lock mode. Read locks are acquired immediately on
+              read.
+            - >-
+              Optimistic lock mode. Locks for reads within the transaction are
+              not acquired on read. Instead the locks are acquired on a commit
+              to validate that read/queried data has not changed since the
+              transaction started.
+          readOnly: true
+          type: string
+        defaultTransactionIsolation:
+          description: >-
+            Output only. The default isolation level for transactions in this
+            database. If not configured via DDL, `ISOLATION_LEVEL_UNSPECIFIED`
+            will be returned. For transactions, if isolation level is
+            unspecified, it defaults to `SERIALIZABLE`.
+          enum:
+            - ISOLATION_LEVEL_UNSPECIFIED
+            - SERIALIZABLE
+            - REPEATABLE_READ
+          enumDescriptions:
+            - >-
+              Default value. If the value is not specified, the `SERIALIZABLE`
+              isolation level is used.
+            - >-
+              All transactions appear as if they executed in a serial order,
+              even if some of the reads, writes, and other operations of
+              distinct transactions actually occurred in parallel. Spanner
+              assigns commit timestamps that reflect the order of committed
+              transactions to implement this property. Spanner offers a stronger
+              guarantee than serializability called external consistency. For
+              more information, see [TrueTime and external
+              consistency](https://cloud.google.com/spanner/docs/true-time-external-consistency#serializability).
+            - >-
+              All reads performed during the transaction observe a consistent
+              snapshot of the database, and the transaction is only successfully
+              committed in the absence of conflicts between its updates and any
+              concurrent updates that have occurred since that snapshot.
+              Consequently, in contrast to `SERIALIZABLE` transactions, only
+              write-write conflicts are detected in snapshot transactions. This
+              isolation level does not support read-only and partitioned DML
+              transactions. When `REPEATABLE_READ` is specified on a read-write
+              transaction, the locking semantics default to `OPTIMISTIC`.
+          readOnly: true
+          type: string
         earliestVersionTime:
           description: >-
             Output only. Earliest timestamp at which older versions of the data
@@ -2835,6 +2927,13 @@ components:
               creating databases.
           readOnly: true
           type: string
+        tags:
+          additionalProperties:
+            type: string
+          description: >-
+            Optional. Tag keys/values directly bound to this resource. For
+            example: "123/environment": "prod", "123/costCenter": "marketing"
+          type: object
         updateTime:
           description: >-
             Output only. The time at which the instance was most recently
@@ -2849,6 +2948,25 @@ components:
         define the geographic placement of nodes and their replication.
       id: InstanceConfig
       properties:
+        allowedProcessingUnits:
+          description: >-
+            Output only. Defines the ranges of allowed processing units
+            supported by this instance configuration. If multiple ranges are
+            specified, an instance using this configuration may use a valid
+            increment in any of the given ranges. For example, an
+            allowed_processing_units specification of
+            `[{min_processing_units:100, max_processing_units:900,
+            processing_unit_increment:100}, {min_processing_units:1000,
+            processing_unit_increment:1000}]` specifies that the instance
+            configuration supports instances with quantities of processing units
+            in multiples of 100 processing units (100, 200, 300 and so on) up to
+            and including 900 processing units and quantities that are at least
+            1000 processing units and multiples of 1000 processing units (1000,
+            2000, 3000 and so on).
+          items:
+            $ref: '#/components/schemas/AllowedProcessingUnits'
+          readOnly: true
+          type: array
         baseConfig:
           description: >-
             Base configuration name, e.g. projects//instanceConfigs/nam3, based
@@ -3209,6 +3327,32 @@ components:
           description: >-
             Required. Name of the location of the replicas (for example,
             "us-central1").
+          type: string
+        replicaType:
+          description: Optional. The type of replica.
+          enum:
+            - REPLICA_TYPE_UNSPECIFIED
+            - READ_WRITE
+            - READ_ONLY
+            - WITNESS
+          enumDescriptions:
+            - Not specified.
+            - >-
+              Read-write replicas support both reads and writes. These replicas:
+              * Maintain a full copy of your data. * Serve reads. * Can vote
+              whether to commit a write. * Participate in leadership election. *
+              Are eligible to become a leader.
+            - >-
+              Read-only replicas only support reads (not writes). Read-only
+              replicas: * Maintain a full copy of your data. * Serve reads. * Do
+              not participate in voting to commit writes. * Are not eligible to
+              become a leader.
+            - >-
+              Witness replicas don't support reads but do participate in voting
+              to commit writes. Witness replicas: * Do not maintain a full copy
+              of data. * Do not serve reads. * Vote whether to commit writes. *
+              Participate in leader election but are not eligible to become
+              leader.
           type: string
       type: object
     Key:
@@ -6345,8 +6489,9 @@ components:
       methods:
         projects_instances_backup_operations_list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1backupOperations/get
+            $ref: '#/paths/~1instances~1{instancesId}~1backupOperations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -6367,28 +6512,37 @@ components:
         projects_instances_databases_backup_schedules_create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_backup_schedules_delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules~1{backupSchedulesId}/delete
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules~1{backupSchedulesId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_backup_schedules_get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules~1{backupSchedulesId}/get
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules~1{backupSchedulesId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_backup_schedules_list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules/get
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.backupSchedules
@@ -6396,7 +6550,10 @@ components:
         projects_instances_databases_backup_schedules_patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules~1{backupSchedulesId}/patch
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules~1{backupSchedulesId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6424,7 +6581,10 @@ components:
         projects_instances_databases_backup_schedules_get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules~1{backupSchedulesId}:getIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules~1{backupSchedulesId}:getIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -6432,14 +6592,20 @@ components:
         projects_instances_databases_backup_schedules_set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules~1{backupSchedulesId}:setIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules~1{backupSchedulesId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_backup_schedules_test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules~1{backupSchedulesId}:testIamPermissions/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1backupSchedules~1{backupSchedulesId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6460,44 +6626,53 @@ components:
       methods:
         projects_instances_backups_copy:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1backups:copy/post
+            $ref: '#/paths/~1instances~1{instancesId}~1backups:copy/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_backups_create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1backups/post
+            $ref: '#/paths/~1instances~1{instancesId}~1backups/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_backups_delete:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1backups~1{backupsId}/delete
+            $ref: '#/paths/~1instances~1{instancesId}~1backups~1{backupsId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_backups_get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1backups~1{backupsId}/get
+            $ref: '#/paths/~1instances~1{instancesId}~1backups~1{backupsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_backups_list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1backups/get
+            $ref: '#/paths/~1instances~1{instancesId}~1backups/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.backups
             openAPIDocKey: '200'
         projects_instances_backups_patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1backups~1{backupsId}/patch
+            $ref: '#/paths/~1instances~1{instancesId}~1backups~1{backupsId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6525,7 +6700,10 @@ components:
         projects_instances_backups_get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1backups~1{backupsId}:getIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1backups~1{backupsId}:getIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -6533,14 +6711,20 @@ components:
         projects_instances_backups_set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1backups~1{backupsId}:setIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1backups~1{backupsId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_backups_test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1backups~1{backupsId}:testIamPermissions/post
+              #/paths/~1instances~1{instancesId}~1backups~1{backupsId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6561,8 +6745,9 @@ components:
       methods:
         projects_instances_database_operations_list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databaseOperations/get
+            $ref: '#/paths/~1instances~1{instancesId}~1databaseOperations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -6583,7 +6768,9 @@ components:
         projects_instances_databases_database_roles_list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1databaseRoles/get
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1databaseRoles/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.databaseRoles
@@ -6604,7 +6791,10 @@ components:
         projects_instances_databases_database_roles_test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1databaseRoles~1{databaseRolesId}:testIamPermissions/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1databaseRoles~1{databaseRolesId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6622,50 +6812,63 @@ components:
         projects_instances_databases_changequorum:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}:changequorum/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}:changequorum/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases/post
+            $ref: '#/paths/~1instances~1{instancesId}~1databases/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_drop_database:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}/delete
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}/get
+            $ref: '#/paths/~1instances~1{instancesId}~1databases~1{databasesId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases/get
+            $ref: '#/paths/~1instances~1{instancesId}~1databases/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.databases
             openAPIDocKey: '200'
         projects_instances_databases_patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}/patch
+            $ref: '#/paths/~1instances~1{instancesId}~1databases~1{databasesId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_restore:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases:restore/post
+            $ref: '#/paths/~1instances~1{instancesId}~1databases:restore/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6693,14 +6896,19 @@ components:
         projects_instances_databases_get_ddl:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1ddl/get
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1ddl/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_update_ddl:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1ddl/patch
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1ddl/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6722,7 +6930,10 @@ components:
         projects_instances_databases_get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}:getIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}:getIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -6730,14 +6941,20 @@ components:
         projects_instances_databases_set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}:setIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}:testIamPermissions/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6759,7 +6976,9 @@ components:
         projects_instances_databases_get_scans:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1scans/get
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1scans/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6774,12 +6993,18 @@ components:
         update: []
       title: Databases_scans
     databases_split_points:
+      config:
+        lifecycle:
+          state_derivation: none
       id: google.spanner.databases_split_points
       methods:
         projects_instances_databases_add_split_points:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}:addSplitPoints/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}:addSplitPoints/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6798,7 +7023,9 @@ components:
       methods:
         projects_instance_config_operations_list:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1instanceConfigOperations/get'
+            $ref: '#/paths/~1instanceConfigOperations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -6818,35 +7045,44 @@ components:
       methods:
         projects_instance_configs_create:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1instanceConfigs/post'
+            $ref: '#/paths/~1instanceConfigs/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instance_configs_delete:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instanceConfigs~1{instanceConfigsId}/delete
+            $ref: '#/paths/~1instanceConfigs~1{instanceConfigsId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instance_configs_get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instanceConfigs~1{instanceConfigsId}/get
+            $ref: '#/paths/~1instanceConfigs~1{instanceConfigsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instance_configs_list:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1instanceConfigs/get'
+            $ref: '#/paths/~1instanceConfigs/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.instanceConfigs
             openAPIDocKey: '200'
         projects_instance_configs_patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instanceConfigs~1{instanceConfigsId}/patch
+            $ref: '#/paths/~1instanceConfigs~1{instanceConfigsId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6874,7 +7110,9 @@ components:
         projects_instances_instance_partition_operations_list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1instancePartitionOperations/get
+              #/paths/~1instances~1{instancesId}~1instancePartitionOperations/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -6894,29 +7132,36 @@ components:
       methods:
         projects_instances_instance_partitions_create:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1instancePartitions/post
+            $ref: '#/paths/~1instances~1{instancesId}~1instancePartitions/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_instance_partitions_delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1instancePartitions~1{instancePartitionsId}/delete
+              #/paths/~1instances~1{instancesId}~1instancePartitions~1{instancePartitionsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_instance_partitions_get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1instancePartitions~1{instancePartitionsId}/get
+              #/paths/~1instances~1{instancesId}~1instancePartitions~1{instancePartitionsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_instance_partitions_list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1instancePartitions/get
+            $ref: '#/paths/~1instances~1{instancesId}~1instancePartitions/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.instancePartitions
@@ -6924,7 +7169,10 @@ components:
         projects_instances_instance_partitions_patch:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1instancePartitions~1{instancePartitionsId}/patch
+              #/paths/~1instances~1{instancesId}~1instancePartitions~1{instancePartitionsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -6951,41 +7199,53 @@ components:
       methods:
         projects_instances_create:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1instances/post'
+            $ref: '#/paths/~1instances/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_delete:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}/delete
+            $ref: '#/paths/~1instances~1{instancesId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_get:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}/get'
+            $ref: '#/paths/~1instances~1{instancesId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_list:
           operation:
-            $ref: '#/paths/~1v1~1projects~1{projectsId}~1instances/get'
+            $ref: '#/paths/~1instances/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.instances
             openAPIDocKey: '200'
         projects_instances_move:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}:move/post
+            $ref: '#/paths/~1instances~1{instancesId}:move/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_patch:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}/patch
+            $ref: '#/paths/~1instances~1{instancesId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -7012,23 +7272,29 @@ components:
       methods:
         projects_instances_get_iam_policy:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}:getIamPolicy/post
+            $ref: '#/paths/~1instances~1{instancesId}:getIamPolicy/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
             openAPIDocKey: '200'
         projects_instances_set_iam_policy:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}:setIamPolicy/post
+            $ref: '#/paths/~1instances~1{instancesId}:setIamPolicy/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_test_iam_permissions:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}:testIamPermissions/post
+            $ref: '#/paths/~1instances~1{instancesId}:testIamPermissions/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -7050,28 +7316,35 @@ components:
         projects_instance_configs_operations_cancel:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instanceConfigs~1{instanceConfigsId}~1operations~1{operationsId}:cancel/post
+              #/paths/~1instanceConfigs~1{instanceConfigsId}~1operations~1{operationsId}:cancel/post
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instance_configs_operations_delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instanceConfigs~1{instanceConfigsId}~1operations~1{operationsId}/delete
+              #/paths/~1instanceConfigs~1{instanceConfigsId}~1operations~1{operationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instance_configs_operations_get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instanceConfigs~1{instanceConfigsId}~1operations~1{operationsId}/get
+              #/paths/~1instanceConfigs~1{instanceConfigsId}~1operations~1{operationsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instance_configs_operations_list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instanceConfigs~1{instanceConfigsId}~1operations/get
+            $ref: '#/paths/~1instanceConfigs~1{instanceConfigsId}~1operations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -7079,28 +7352,36 @@ components:
         projects_instance_configs_ssd_caches_operations_cancel:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instanceConfigs~1{instanceConfigsId}~1ssdCaches~1{ssdCachesId}~1operations~1{operationsId}:cancel/post
+              #/paths/~1instanceConfigs~1{instanceConfigsId}~1ssdCaches~1{ssdCachesId}~1operations~1{operationsId}:cancel/post
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instance_configs_ssd_caches_operations_delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instanceConfigs~1{instanceConfigsId}~1ssdCaches~1{ssdCachesId}~1operations~1{operationsId}/delete
+              #/paths/~1instanceConfigs~1{instanceConfigsId}~1ssdCaches~1{ssdCachesId}~1operations~1{operationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instance_configs_ssd_caches_operations_get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instanceConfigs~1{instanceConfigsId}~1ssdCaches~1{ssdCachesId}~1operations~1{operationsId}/get
+              #/paths/~1instanceConfigs~1{instanceConfigsId}~1ssdCaches~1{ssdCachesId}~1operations~1{operationsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instance_configs_ssd_caches_operations_list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instanceConfigs~1{instanceConfigsId}~1ssdCaches~1{ssdCachesId}~1operations/get
+              #/paths/~1instanceConfigs~1{instanceConfigsId}~1ssdCaches~1{ssdCachesId}~1operations/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -7108,28 +7389,36 @@ components:
         projects_instances_backups_operations_cancel:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1backups~1{backupsId}~1operations~1{operationsId}:cancel/post
+              #/paths/~1instances~1{instancesId}~1backups~1{backupsId}~1operations~1{operationsId}:cancel/post
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_backups_operations_delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1backups~1{backupsId}~1operations~1{operationsId}/delete
+              #/paths/~1instances~1{instancesId}~1backups~1{backupsId}~1operations~1{operationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_backups_operations_get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1backups~1{backupsId}~1operations~1{operationsId}/get
+              #/paths/~1instances~1{instancesId}~1backups~1{backupsId}~1operations~1{operationsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_backups_operations_list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1backups~1{backupsId}~1operations/get
+              #/paths/~1instances~1{instancesId}~1backups~1{backupsId}~1operations/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -7137,28 +7426,36 @@ components:
         projects_instances_databases_operations_cancel:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1operations~1{operationsId}:cancel/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1operations~1{operationsId}:cancel/post
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_operations_delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1operations~1{operationsId}/delete
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1operations~1{operationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_operations_get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1operations~1{operationsId}/get
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1operations~1{operationsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_operations_list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1operations/get
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1operations/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -7166,28 +7463,36 @@ components:
         projects_instances_instance_partitions_operations_cancel:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1instancePartitions~1{instancePartitionsId}~1operations~1{operationsId}:cancel/post
+              #/paths/~1instances~1{instancesId}~1instancePartitions~1{instancePartitionsId}~1operations~1{operationsId}:cancel/post
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_instance_partitions_operations_delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1instancePartitions~1{instancePartitionsId}~1operations~1{operationsId}/delete
+              #/paths/~1instances~1{instancesId}~1instancePartitions~1{instancePartitionsId}~1operations~1{operationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_instance_partitions_operations_get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1instancePartitions~1{instancePartitionsId}~1operations~1{operationsId}/get
+              #/paths/~1instances~1{instancesId}~1instancePartitions~1{instancePartitionsId}~1operations~1{operationsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_instance_partitions_operations_list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1instancePartitions~1{instancePartitionsId}~1operations/get
+              #/paths/~1instances~1{instancesId}~1instancePartitions~1{instancePartitionsId}~1operations/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -7195,28 +7500,34 @@ components:
         projects_instances_operations_cancel:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1operations~1{operationsId}:cancel/post
+              #/paths/~1instances~1{instancesId}~1operations~1{operationsId}:cancel/post
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_operations_delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1operations~1{operationsId}/delete
+              #/paths/~1instances~1{instancesId}~1operations~1{operationsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_operations_get:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1operations~1{operationsId}/get
+            $ref: '#/paths/~1instances~1{instancesId}~1operations~1{operationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_operations_list:
           operation:
-            $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1operations/get
+            $ref: '#/paths/~1instances~1{instancesId}~1operations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -7271,6 +7582,8 @@ components:
         scans_list:
           operation:
             $ref: '#/paths/~1v1~1scans/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.scans
@@ -7290,91 +7603,127 @@ components:
         projects_instances_databases_sessions_adapt_message:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:adaptMessage/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:adaptMessage/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_adapter:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions:adapter/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions:adapter/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_batch_create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions:batchCreate/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions:batchCreate/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_batch_write:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:batchWrite/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:batchWrite/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_begin_transaction:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:beginTransaction/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:beginTransaction/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_commit:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:commit/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:commit/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_create:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_delete:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}/delete
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_execute_batch_dml:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:executeBatchDml/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:executeBatchDml/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_execute_sql:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:executeSql/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:executeSql/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_execute_streaming_sql:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:executeStreamingSql/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:executeStreamingSql/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_get:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}/get
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_list:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions/get
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.sessions
@@ -7382,35 +7731,50 @@ components:
         projects_instances_databases_sessions_partition_query:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:partitionQuery/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:partitionQuery/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_partition_read:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:partitionRead/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:partitionRead/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_read:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:read/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:read/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_rollback:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:rollback/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:rollback/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         projects_instances_databases_sessions_streaming_read:
           operation:
             $ref: >-
-              #/paths/~1v1~1projects~1{projectsId}~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:streamingRead/post
+              #/paths/~1instances~1{instancesId}~1databases~1{databasesId}~1sessions~1{sessionsId}:streamingRead/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -7422,8 +7786,6 @@ components:
         insert:
           - $ref: >-
               #/components/x-stackQL-resources/sessions/methods/projects_instances_databases_sessions_batch_create
-          - $ref: >-
-              #/components/x-stackQL-resources/sessions/methods/projects_instances_databases_sessions_create
         replace: []
         select:
           - $ref: >-
@@ -7444,11 +7806,11 @@ info:
     scalable relational database service.
   title: Cloud Spanner API
   version: v1
-  x-discovery-doc-revision: '20260724'
-  x-generated-date: '2026-08-20'
+  x-discovery-doc-revision: '20261205'
+  x-generated-date: '2026-12-11'
 openapi: 3.1.0
 paths:
-  /v1/projects/{projectsId}/instanceConfigOperations:
+  /instanceConfigOperations:
     get:
       description: >-
         Lists the user-managed instance configuration long-running operations in
@@ -7462,11 +7824,6 @@ paths:
         the most recently started operation.
       operationId: spanner.projects.instanceConfigOperations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: filter
           schema:
@@ -7508,18 +7865,13 @@ paths:
       - $ref: '#/components/parameters/quotaUser'
       - $ref: '#/components/parameters/uploadType'
       - $ref: '#/components/parameters/upload_protocol'
-  /v1/projects/{projectsId}/instanceConfigs:
+  /instanceConfigs:
     get:
       description: >-
         Lists the supported instance configurations for a given project. Returns
         both Google-managed configurations and user-managed configurations.
       operationId: spanner.projects.instanceConfigs.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: pageSize
           schema:
@@ -7569,12 +7921,6 @@ paths:
         if successful. Authorization requires `spanner.instanceConfigs.create`
         permission on the resource parent.
       operationId: spanner.projects.instanceConfigs.create
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
       requestBody:
         content:
           application/json:
@@ -7596,7 +7942,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instanceConfigs/{instanceConfigsId}:
+  /instanceConfigs/{instanceConfigsId}:
     delete:
       description: >-
         Deletes the instance configuration. Deletion is only allowed when no
@@ -7606,11 +7952,6 @@ paths:
         `spanner.instanceConfigs.delete` permission on the resource name.
       operationId: spanner.projects.instanceConfigs.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instanceConfigsId
           required: true
@@ -7644,11 +7985,6 @@ paths:
       description: Gets information about a particular instance configuration.
       operationId: spanner.projects.instanceConfigs.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instanceConfigsId
           required: true
@@ -7696,11 +8032,6 @@ paths:
       operationId: spanner.projects.instanceConfigs.patch
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instanceConfigsId
           required: true
           schema:
@@ -7726,18 +8057,13 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instanceConfigs/{instanceConfigsId}/operations:
+  /instanceConfigs/{instanceConfigsId}/operations:
     get:
       description: >-
         Lists operations that match the specified filter in the request. If the
         server doesn't support this method, it returns `UNIMPLEMENTED`.
       operationId: spanner.projects.instanceConfigs.operations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instanceConfigsId
           required: true
@@ -7777,7 +8103,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instanceConfigs/{instanceConfigsId}/operations/{operationsId}:
+  /instanceConfigs/{instanceConfigsId}/operations/{operationsId}:
     delete:
       description: >-
         Deletes a long-running operation. This method indicates that the client
@@ -7786,11 +8112,6 @@ paths:
         `google.rpc.Code.UNIMPLEMENTED`.
       operationId: spanner.projects.instanceConfigs.operations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instanceConfigsId
           required: true
@@ -7825,11 +8146,6 @@ paths:
       operationId: spanner.projects.instanceConfigs.operations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instanceConfigsId
           required: true
           schema:
@@ -7856,7 +8172,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instanceConfigs/{instanceConfigsId}/operations/{operationsId}:cancel:
+  /instanceConfigs/{instanceConfigsId}/operations/{operationsId}:cancel:
     parameters: *ref_1
     post:
       description: >-
@@ -7871,11 +8187,6 @@ paths:
         `1`, corresponding to `Code.CANCELLED`.
       operationId: spanner.projects.instanceConfigs.operations.cancel
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instanceConfigsId
           required: true
@@ -7902,18 +8213,13 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instanceConfigs/{instanceConfigsId}/ssdCaches/{ssdCachesId}/operations:
+  /instanceConfigs/{instanceConfigsId}/ssdCaches/{ssdCachesId}/operations:
     get:
       description: >-
         Lists operations that match the specified filter in the request. If the
         server doesn't support this method, it returns `UNIMPLEMENTED`.
       operationId: spanner.projects.instanceConfigs.ssdCaches.operations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instanceConfigsId
           required: true
@@ -7958,7 +8264,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instanceConfigs/{instanceConfigsId}/ssdCaches/{ssdCachesId}/operations/{operationsId}:
+  /instanceConfigs/{instanceConfigsId}/ssdCaches/{ssdCachesId}/operations/{operationsId}:
     delete:
       description: >-
         Deletes a long-running operation. This method indicates that the client
@@ -7967,11 +8273,6 @@ paths:
         `google.rpc.Code.UNIMPLEMENTED`.
       operationId: spanner.projects.instanceConfigs.ssdCaches.operations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instanceConfigsId
           required: true
@@ -8011,11 +8312,6 @@ paths:
       operationId: spanner.projects.instanceConfigs.ssdCaches.operations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instanceConfigsId
           required: true
           schema:
@@ -8047,7 +8343,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instanceConfigs/{instanceConfigsId}/ssdCaches/{ssdCachesId}/operations/{operationsId}:cancel:
+  /instanceConfigs/{instanceConfigsId}/ssdCaches/{ssdCachesId}/operations/{operationsId}:cancel:
     parameters: *ref_1
     post:
       description: >-
@@ -8062,11 +8358,6 @@ paths:
         `1`, corresponding to `Code.CANCELLED`.
       operationId: spanner.projects.instanceConfigs.ssdCaches.operations.cancel
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instanceConfigsId
           required: true
@@ -8098,16 +8389,11 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances:
+  /instances:
     get:
       description: Lists all instances in the given project.
       operationId: spanner.projects.instances.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: filter
           schema:
@@ -8164,12 +8450,6 @@ paths:
         The metadata field type is CreateInstanceMetadata. The response field
         type is Instance, if successful.
       operationId: spanner.projects.instances.create
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
       requestBody:
         content:
           application/json:
@@ -8191,7 +8471,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}:
+  /instances/{instancesId}:
     delete:
       description: >-
         Deletes an instance. Immediately upon completion of the request: *
@@ -8201,11 +8481,6 @@ paths:
         permanently deleted.
       operationId: spanner.projects.instances.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8231,11 +8506,6 @@ paths:
       description: Gets information about a particular instance.
       operationId: spanner.projects.instances.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8290,11 +8560,6 @@ paths:
       operationId: spanner.projects.instances.patch
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -8320,7 +8585,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/backupOperations:
+  /instances/{instancesId}/backupOperations:
     get:
       description: >-
         Lists the backup long-running operations in the given instance. A backup
@@ -8334,11 +8599,6 @@ paths:
         starting from the most recently started operation.
       operationId: spanner.projects.instances.backupOperations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8374,7 +8634,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instances/{instancesId}/backups:
+  /instances/{instancesId}/backups:
     get:
       description: >-
         Lists completed and pending backups. Backups returned are ordered by
@@ -8382,11 +8642,6 @@ paths:
         `create_time`.
       operationId: spanner.projects.instances.backups.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8435,11 +8690,6 @@ paths:
       operationId: spanner.projects.instances.backups.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -8481,16 +8731,11 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/backups/{backupsId}:
+  /instances/{instancesId}/backups/{backupsId}:
     delete:
       description: Deletes a pending or completed Backup.
       operationId: spanner.projects.instances.backups.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8522,11 +8767,6 @@ paths:
       operationId: spanner.projects.instances.backups.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -8557,11 +8797,6 @@ paths:
       description: Updates a pending or completed Backup.
       operationId: spanner.projects.instances.backups.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8598,18 +8833,13 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/backups/{backupsId}/operations:
+  /instances/{instancesId}/backups/{backupsId}/operations:
     get:
       description: >-
         Lists operations that match the specified filter in the request. If the
         server doesn't support this method, it returns `UNIMPLEMENTED`.
       operationId: spanner.projects.instances.backups.operations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8654,7 +8884,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instances/{instancesId}/backups/{backupsId}/operations/{operationsId}:
+  /instances/{instancesId}/backups/{backupsId}/operations/{operationsId}:
     delete:
       description: >-
         Deletes a long-running operation. This method indicates that the client
@@ -8663,11 +8893,6 @@ paths:
         `google.rpc.Code.UNIMPLEMENTED`.
       operationId: spanner.projects.instances.backups.operations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8707,11 +8932,6 @@ paths:
       operationId: spanner.projects.instances.backups.operations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -8743,7 +8963,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instances/{instancesId}/backups/{backupsId}/operations/{operationsId}:cancel:
+  /instances/{instancesId}/backups/{backupsId}/operations/{operationsId}:cancel:
     parameters: *ref_1
     post:
       description: >-
@@ -8758,11 +8978,6 @@ paths:
         `1`, corresponding to `Code.CANCELLED`.
       operationId: spanner.projects.instances.backups.operations.cancel
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8794,7 +9009,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/backups/{backupsId}:getIamPolicy:
+  /instances/{instancesId}/backups/{backupsId}:getIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -8807,11 +9022,6 @@ paths:
         permission on resource.
       operationId: spanner.projects.instances.backups.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8843,7 +9053,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/backups/{backupsId}:setIamPolicy:
+  /instances/{instancesId}/backups/{backupsId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -8855,11 +9065,6 @@ paths:
         `spanner.backupSchedules.setIamPolicy` permission on resource.
       operationId: spanner.projects.instances.backups.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8891,7 +9096,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/backups/{backupsId}:testIamPermissions:
+  /instances/{instancesId}/backups/{backupsId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -8907,11 +9112,6 @@ paths:
         `spanner.backupSchedules.list` permission on the containing database.
       operationId: spanner.projects.instances.backups.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8943,7 +9143,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/backups:copy:
+  /instances/{instancesId}/backups:copy:
     parameters: *ref_1
     post:
       description: >-
@@ -8957,11 +9157,6 @@ paths:
         CopyBackup requests can run on the same source backup.
       operationId: spanner.projects.instances.backups.copy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8988,7 +9183,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databaseOperations:
+  /instances/{instancesId}/databaseOperations:
     get:
       description: >-
         Lists database longrunning-operations. A database operation has a name
@@ -8999,11 +9194,6 @@ paths:
         operations.
       operationId: spanner.projects.instances.databaseOperations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9039,16 +9229,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instances/{instancesId}/databases:
+  /instances/{instancesId}/databases:
     get:
       description: Lists Cloud Spanner databases.
       operationId: spanner.projects.instances.databases.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9090,11 +9275,6 @@ paths:
       operationId: spanner.projects.instances.databases.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -9120,7 +9300,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}:
+  /instances/{instancesId}/databases/{databasesId}:
     delete:
       description: >-
         Drops (aka deletes) a Cloud Spanner database. Completed backups for the
@@ -9129,11 +9309,6 @@ paths:
         database has been deleted.
       operationId: spanner.projects.instances.databases.dropDatabase
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9164,11 +9339,6 @@ paths:
       description: Gets the state of a Cloud Spanner database.
       operationId: spanner.projects.instances.databases.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9218,11 +9388,6 @@ paths:
       operationId: spanner.projects.instances.databases.patch
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -9258,16 +9423,11 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/backupSchedules:
+  /instances/{instancesId}/databases/{databasesId}/backupSchedules:
     get:
       description: Lists all the backup schedules for the database.
       operationId: spanner.projects.instances.databases.backupSchedules.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9309,11 +9469,6 @@ paths:
       operationId: spanner.projects.instances.databases.backupSchedules.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -9348,16 +9503,11 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/backupSchedules/{backupSchedulesId}:
+  /instances/{instancesId}/databases/{databasesId}/backupSchedules/{backupSchedulesId}:
     delete:
       description: Deletes a backup schedule.
       operationId: spanner.projects.instances.databases.backupSchedules.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9394,11 +9544,6 @@ paths:
       operationId: spanner.projects.instances.databases.backupSchedules.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -9434,11 +9579,6 @@ paths:
       description: Updates a backup schedule.
       operationId: spanner.projects.instances.databases.backupSchedules.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9480,7 +9620,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/backupSchedules/{backupSchedulesId}:getIamPolicy:
+  /instances/{instancesId}/databases/{databasesId}/backupSchedules/{backupSchedulesId}:getIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -9493,11 +9633,6 @@ paths:
         permission on resource.
       operationId: spanner.projects.instances.databases.backupSchedules.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9534,7 +9669,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/backupSchedules/{backupSchedulesId}:setIamPolicy:
+  /instances/{instancesId}/databases/{databasesId}/backupSchedules/{backupSchedulesId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -9546,11 +9681,6 @@ paths:
         `spanner.backupSchedules.setIamPolicy` permission on resource.
       operationId: spanner.projects.instances.databases.backupSchedules.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9587,7 +9717,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/backupSchedules/{backupSchedulesId}:testIamPermissions:
+  /instances/{instancesId}/databases/{databasesId}/backupSchedules/{backupSchedulesId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -9603,11 +9733,6 @@ paths:
         `spanner.backupSchedules.list` permission on the containing database.
       operationId: spanner.projects.instances.databases.backupSchedules.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9644,16 +9769,11 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/databaseRoles:
+  /instances/{instancesId}/databases/{databasesId}/databaseRoles:
     get:
       description: Lists Cloud Spanner database roles.
       operationId: spanner.projects.instances.databases.databaseRoles.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9690,7 +9810,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/databaseRoles/{databaseRolesId}:testIamPermissions:
+  /instances/{instancesId}/databases/{databasesId}/databaseRoles/{databaseRolesId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -9706,11 +9826,6 @@ paths:
         `spanner.backupSchedules.list` permission on the containing database.
       operationId: spanner.projects.instances.databases.databaseRoles.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9747,7 +9862,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/ddl:
+  /instances/{instancesId}/databases/{databasesId}/ddl:
     get:
       description: >-
         Returns the schema of a Cloud Spanner database as a list of formatted
@@ -9755,11 +9870,6 @@ paths:
         may be queried using the Operations API.
       operationId: spanner.projects.instances.databases.getDdl
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9797,11 +9907,6 @@ paths:
       operationId: spanner.projects.instances.databases.updateDdl
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -9832,18 +9937,13 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/operations:
+  /instances/{instancesId}/databases/{databasesId}/operations:
     get:
       description: >-
         Lists operations that match the specified filter in the request. If the
         server doesn't support this method, it returns `UNIMPLEMENTED`.
       operationId: spanner.projects.instances.databases.operations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9888,7 +9988,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/operations/{operationsId}:
+  /instances/{instancesId}/databases/{databasesId}/operations/{operationsId}:
     delete:
       description: >-
         Deletes a long-running operation. This method indicates that the client
@@ -9897,11 +9997,6 @@ paths:
         `google.rpc.Code.UNIMPLEMENTED`.
       operationId: spanner.projects.instances.databases.operations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9941,11 +10036,6 @@ paths:
       operationId: spanner.projects.instances.databases.operations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -9977,7 +10067,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/operations/{operationsId}:cancel:
+  /instances/{instancesId}/databases/{databasesId}/operations/{operationsId}:cancel:
     parameters: *ref_1
     post:
       description: >-
@@ -9992,11 +10082,6 @@ paths:
         `1`, corresponding to `Code.CANCELLED`.
       operationId: spanner.projects.instances.databases.operations.cancel
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10028,18 +10113,13 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/scans:
+  /instances/{instancesId}/databases/{databasesId}/scans:
     get:
       description: >-
         Request a specific scan with Database-specific data for Cloud Key
         Visualizer.
       operationId: spanner.projects.instances.databases.getScans
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10081,16 +10161,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
     parameters: *ref_1
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions:
+  /instances/{instancesId}/databases/{databasesId}/sessions:
     get:
       description: Lists all sessions in a given database.
       operationId: spanner.projects.instances.databases.sessions.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10148,11 +10223,6 @@ paths:
       operationId: spanner.projects.instances.databases.sessions.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -10183,7 +10253,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.data
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:
+  /instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:
     delete:
       description: >-
         Ends a session, releasing server resources associated with it. This
@@ -10191,11 +10261,6 @@ paths:
         running with this session.
       operationId: spanner.projects.instances.databases.sessions.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10234,11 +10299,6 @@ paths:
       operationId: spanner.projects.instances.databases.sessions.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -10270,7 +10330,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
     parameters: *ref_1
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:adaptMessage:
+  /instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:adaptMessage:
     parameters: *ref_1
     post:
       description: >-
@@ -10279,11 +10339,6 @@ paths:
         message frames to the client.
       operationId: spanner.projects.instances.databases.sessions.adaptMessage
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10320,7 +10375,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.data
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:batchWrite:
+  /instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:batchWrite:
     parameters: *ref_1
     post:
       description: >-
@@ -10340,11 +10395,6 @@ paths:
         structuring your mutation groups to be idempotent to avoid this issue.
       operationId: spanner.projects.instances.databases.sessions.batchWrite
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10381,7 +10431,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.data
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:beginTransaction:
+  /instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:beginTransaction:
     parameters: *ref_1
     post:
       description: >-
@@ -10389,11 +10439,6 @@ paths:
         ExecuteSql and Commit can begin a new transaction as a side-effect.
       operationId: spanner.projects.instances.databases.sessions.beginTransaction
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10430,7 +10475,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.data
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:commit:
+  /instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:commit:
     parameters: *ref_1
     post:
       description: >-
@@ -10447,11 +10492,6 @@ paths:
         state of things as they are now.
       operationId: spanner.projects.instances.databases.sessions.commit
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10488,7 +10528,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.data
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:executeBatchDml:
+  /instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:executeBatchDml:
     parameters: *ref_1
     post:
       description: >-
@@ -10502,11 +10542,6 @@ paths:
         first failed statement; the remaining statements are not executed.
       operationId: spanner.projects.instances.databases.sessions.executeBatchDml
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10543,7 +10578,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.data
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:executeSql:
+  /instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:executeSql:
     parameters: *ref_1
     post:
       description: >-
@@ -10559,11 +10594,6 @@ paths:
         (GQL)](https://cloud.google.com/spanner/docs/reference/standard-sql/graph-intro).
       operationId: spanner.projects.instances.databases.sessions.executeSql
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10600,7 +10630,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.data
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:executeStreamingSql:
+  /instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:executeStreamingSql:
     parameters: *ref_1
     post:
       description: >-
@@ -10612,11 +10642,6 @@ paths:
         (GQL)](https://cloud.google.com/spanner/docs/reference/standard-sql/graph-intro).
       operationId: spanner.projects.instances.databases.sessions.executeStreamingSql
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10653,7 +10678,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.data
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:partitionQuery:
+  /instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:partitionQuery:
     parameters: *ref_1
     post:
       description: >-
@@ -10669,11 +10694,6 @@ paths:
         operation must be restarted from the beginning.
       operationId: spanner.projects.instances.databases.sessions.partitionQuery
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10710,7 +10730,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.data
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:partitionRead:
+  /instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:partitionRead:
     parameters: *ref_1
     post:
       description: >-
@@ -10729,11 +10749,6 @@ paths:
         from the beginning.
       operationId: spanner.projects.instances.databases.sessions.partitionRead
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10770,7 +10785,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.data
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:read:
+  /instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:read:
     parameters: *ref_1
     post:
       description: >-
@@ -10784,11 +10799,6 @@ paths:
         streaming fashion by calling StreamingRead instead.
       operationId: spanner.projects.instances.databases.sessions.read
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10825,7 +10835,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.data
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:rollback:
+  /instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:rollback:
     parameters: *ref_1
     post:
       description: >-
@@ -10837,11 +10847,6 @@ paths:
         returns `ABORTED`.
       operationId: spanner.projects.instances.databases.sessions.rollback
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10878,7 +10883,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.data
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:streamingRead:
+  /instances/{instancesId}/databases/{databasesId}/sessions/{sessionsId}:streamingRead:
     parameters: *ref_1
     post:
       description: >-
@@ -10888,11 +10893,6 @@ paths:
         can exceed 10 MiB.
       operationId: spanner.projects.instances.databases.sessions.streamingRead
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10929,7 +10929,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.data
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions:adapter:
+  /instances/{instancesId}/databases/{databasesId}/sessions:adapter:
     parameters: *ref_1
     post:
       description: >-
@@ -10938,11 +10938,6 @@ paths:
         meant to be reused across many `AdaptMessage` calls.
       operationId: spanner.projects.instances.databases.sessions.adapter
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -10974,7 +10969,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.data
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}/sessions:batchCreate:
+  /instances/{instancesId}/databases/{databasesId}/sessions:batchCreate:
     parameters: *ref_1
     post:
       description: >-
@@ -10983,11 +10978,6 @@ paths:
         practices on session cache management.
       operationId: spanner.projects.instances.databases.sessions.batchCreate
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11019,17 +11009,12 @@ paths:
             - https://www.googleapis.com/auth/spanner.data
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}:addSplitPoints:
+  /instances/{instancesId}/databases/{databasesId}:addSplitPoints:
     parameters: *ref_1
     post:
       description: Adds split points to specified tables and indexes of a database.
       operationId: spanner.projects.instances.databases.addSplitPoints
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11061,7 +11046,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}:changequorum:
+  /instances/{instancesId}/databases/{databasesId}:changequorum:
     parameters: *ref_1
     post:
       description: >-
@@ -11075,11 +11060,6 @@ paths:
         `spanner.databases.changequorum` permission on the resource database.
       operationId: spanner.projects.instances.databases.changequorum
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11111,7 +11091,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}:getIamPolicy:
+  /instances/{instancesId}/databases/{databasesId}:getIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -11124,11 +11104,6 @@ paths:
         permission on resource.
       operationId: spanner.projects.instances.databases.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11160,7 +11135,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}:setIamPolicy:
+  /instances/{instancesId}/databases/{databasesId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -11172,11 +11147,6 @@ paths:
         `spanner.backupSchedules.setIamPolicy` permission on resource.
       operationId: spanner.projects.instances.databases.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11208,7 +11178,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databases/{databasesId}:testIamPermissions:
+  /instances/{instancesId}/databases/{databasesId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -11224,11 +11194,6 @@ paths:
         `spanner.backupSchedules.list` permission on the containing database.
       operationId: spanner.projects.instances.databases.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11260,7 +11225,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/databases:restore:
+  /instances/{instancesId}/databases:restore:
     parameters: *ref_1
     post:
       description: >-
@@ -11278,11 +11243,6 @@ paths:
         operation associated with the first restore to complete.
       operationId: spanner.projects.instances.databases.restore
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11309,7 +11269,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/instancePartitionOperations:
+  /instances/{instancesId}/instancePartitionOperations:
     get:
       description: >-
         Lists instance partition long-running operations in the given instance.
@@ -11325,11 +11285,6 @@ paths:
         parent.
       operationId: spanner.projects.instances.instancePartitionOperations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11370,16 +11325,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instances/{instancesId}/instancePartitions:
+  /instances/{instancesId}/instancePartitions:
     get:
       description: Lists all instance partitions for the given instance.
       operationId: spanner.projects.instances.instancePartitions.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11441,11 +11391,6 @@ paths:
       operationId: spanner.projects.instances.instancePartitions.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -11471,7 +11416,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/instancePartitions/{instancePartitionsId}:
+  /instances/{instancesId}/instancePartitions/{instancePartitionsId}:
     delete:
       description: >-
         Deletes an existing instance partition. Requires that the instance
@@ -11480,11 +11425,6 @@ paths:
         `spanner.instancePartitions.delete` permission on the resource name.
       operationId: spanner.projects.instances.instancePartitions.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11519,11 +11459,6 @@ paths:
       description: Gets information about a particular instance partition.
       operationId: spanner.projects.instances.instancePartitions.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11579,11 +11514,6 @@ paths:
       operationId: spanner.projects.instances.instancePartitions.patch
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -11614,18 +11544,13 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/instancePartitions/{instancePartitionsId}/operations:
+  /instances/{instancesId}/instancePartitions/{instancePartitionsId}/operations:
     get:
       description: >-
         Lists operations that match the specified filter in the request. If the
         server doesn't support this method, it returns `UNIMPLEMENTED`.
       operationId: spanner.projects.instances.instancePartitions.operations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11670,7 +11595,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instances/{instancesId}/instancePartitions/{instancePartitionsId}/operations/{operationsId}:
+  /instances/{instancesId}/instancePartitions/{instancePartitionsId}/operations/{operationsId}:
     delete:
       description: >-
         Deletes a long-running operation. This method indicates that the client
@@ -11679,11 +11604,6 @@ paths:
         `google.rpc.Code.UNIMPLEMENTED`.
       operationId: spanner.projects.instances.instancePartitions.operations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11723,11 +11643,6 @@ paths:
       operationId: spanner.projects.instances.instancePartitions.operations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -11759,7 +11674,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instances/{instancesId}/instancePartitions/{instancePartitionsId}/operations/{operationsId}:cancel:
+  /instances/{instancesId}/instancePartitions/{instancePartitionsId}/operations/{operationsId}:cancel:
     parameters: *ref_1
     post:
       description: >-
@@ -11774,11 +11689,6 @@ paths:
         `1`, corresponding to `Code.CANCELLED`.
       operationId: spanner.projects.instances.instancePartitions.operations.cancel
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11810,18 +11720,13 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}/operations:
+  /instances/{instancesId}/operations:
     get:
       description: >-
         Lists operations that match the specified filter in the request. If the
         server doesn't support this method, it returns `UNIMPLEMENTED`.
       operationId: spanner.projects.instances.operations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11861,7 +11766,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instances/{instancesId}/operations/{operationsId}:
+  /instances/{instancesId}/operations/{operationsId}:
     delete:
       description: >-
         Deletes a long-running operation. This method indicates that the client
@@ -11870,11 +11775,6 @@ paths:
         `google.rpc.Code.UNIMPLEMENTED`.
       operationId: spanner.projects.instances.operations.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11909,11 +11809,6 @@ paths:
       operationId: spanner.projects.instances.operations.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -11940,7 +11835,7 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
     parameters: *ref_1
-  /v1/projects/{projectsId}/instances/{instancesId}/operations/{operationsId}:cancel:
+  /instances/{instancesId}/operations/{operationsId}:cancel:
     parameters: *ref_1
     post:
       description: >-
@@ -11955,11 +11850,6 @@ paths:
         `1`, corresponding to `Code.CANCELLED`.
       operationId: spanner.projects.instances.operations.cancel
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -11986,7 +11876,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}:getIamPolicy:
+  /instances/{instancesId}:getIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -11995,11 +11885,6 @@ paths:
         Authorization requires `spanner.instances.getIamPolicy` on resource.
       operationId: spanner.projects.instances.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -12026,7 +11911,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}:move:
+  /instances/{instancesId}:move:
     parameters: *ref_1
     post:
       description: >-
@@ -12064,11 +11949,6 @@ paths:
       operationId: spanner.projects.instances.move
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -12094,7 +11974,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}:setIamPolicy:
+  /instances/{instancesId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -12103,11 +11983,6 @@ paths:
         on resource.
       operationId: spanner.projects.instances.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -12134,7 +12009,7 @@ paths:
             - https://www.googleapis.com/auth/spanner.admin
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.admin
-  /v1/projects/{projectsId}/instances/{instancesId}:testIamPermissions:
+  /instances/{instancesId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -12145,11 +12020,6 @@ paths:
         Project. Otherwise returns an empty set of permissions.
       operationId: spanner.projects.instances.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -12215,5 +12085,15 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/spanner.data
     parameters: *ref_1
+    servers:
+      - url: https://spanner.googleapis.com
 servers:
-  - url: https://spanner.googleapis.com
+  - url: https://spanner.googleapis.com/v1/projects/{projectsId}
+    variables:
+      projectsId:
+        description: >-
+          Google Cloud project id. Resolved from the GOOGLE_PROJECT environment
+          variable when it is set (x-stackQL-envVar); otherwise it must be
+          supplied on every query as WHERE projectsId = '<project>'. A WHERE
+          value always takes precedence over the environment.
+        x-stackQL-envVar: GOOGLE_PROJECT

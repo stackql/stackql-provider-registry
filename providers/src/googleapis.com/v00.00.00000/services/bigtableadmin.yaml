@@ -237,11 +237,26 @@ components:
       description: Defines an automated backup policy for a table
       id: AutomatedBackupPolicy
       properties:
+        disabled:
+          description: >-
+            Optional. If `true`, automated backups are explicitly disabled on
+            this table. This allows users to opt out of default enablement.
+          type: boolean
         frequency:
           description: >-
             How frequently automated backups should occur. The only supported
             value at this time is 24 hours. An undefined frequency is treated as
             24 hours.
+          format: google-duration
+          type: string
+        keepHotDuration:
+          description: >-
+            Optional. The amount of time that the automated backups remain hot.
+            If specified, the backups created by this policy are `HOT` backups.
+            If not specified, the backups are `STANDARD` backups. The value must
+            be at least 24 hours and at most 10 days, and can't exceed the
+            policy's `retention_period`. Only SSD instances support `HOT`
+            automated backups.
           format: google-duration
           type: string
         locations:
@@ -256,8 +271,9 @@ components:
           type: array
         retentionPeriod:
           description: >-
-            Required. How long the automated backups should be retained. Values
-            must be at least 3 days and at most 90 days.
+            Optional. How long the automated backups should be retained. Values
+            must be at least 3 days and at most 90 days. Required unless
+            automated backups are disabled.
           format: google-duration
           type: string
       type: object
@@ -298,6 +314,21 @@ components:
             the default value: 2560 for SSD, 8192 for HDD.
           format: int32
           type: integer
+      type: object
+    AvroSchema:
+      description: Represents a collection of Avro schemas.
+      id: AvroSchema
+      properties:
+        jsonSchemas:
+          description: >-
+            Required. The Avro schemas in JSON format. Each element must be the
+            content of a valid, self-contained Avro schema file (.avsc), as
+            described in https://avro.apache.org/docs/1.8.1/spec.html. Use
+            repeated elements to include multiple Avro schema files in a single
+            bundle.
+          items:
+            type: string
+          type: array
       type: object
     Backup:
       description: A backup of a Cloud Bigtable table.
@@ -1503,12 +1534,7 @@ components:
     GoogleBigtableAdminV2MemoryLayerMemoryConfig:
       description: Configuration of a memory layer.
       id: GoogleBigtableAdminV2MemoryLayerMemoryConfig
-      properties:
-        storageSizeGib:
-          description: Output only. Reporting the current size of the memory layer in GiB.
-          format: int32
-          readOnly: true
-          type: integer
+      properties: {}
       type: object
     GoogleBigtableAdminV2TypeAggregate:
       description: >-
@@ -2059,7 +2085,10 @@ components:
             characters long and must conform to the regular expression:
             `[\p{Ll}\p{Lo}\p{N}_-]{0,63}`. * No more than 64 labels can be
             associated with a given resource. * Keys and values must both be
-            under 128 bytes.
+            under 128 bytes. Labels and Tags (below) are both used to bind
+            metadata to resources, with different use-cases. See
+            https://cloud.google.com/resource-manager/docs/tags/tags-overview
+            for an in-depth overview on the difference between tags and labels.
           type: object
         name:
           description: >-
@@ -2958,6 +2987,9 @@ components:
       description: A named collection of related schemas.
       id: SchemaBundle
       properties:
+        avroSchema:
+          $ref: '#/components/schemas/AvroSchema'
+          description: Optional. Schema for Avros.
         etag:
           description: >-
             Optional. The etag for this schema bundle. This may be sent on
@@ -3130,6 +3162,14 @@ components:
             containing the table. Note one can still delete the data stored in
             the table through Data APIs.
           type: boolean
+        effectiveAutomatedBackupPolicy:
+          $ref: '#/components/schemas/AutomatedBackupPolicy'
+          description: >-
+            Output only. The effective automated backup policy applied to the
+            table. This represents the policy actually in effect, which may be a
+            system-default policy if the user has not explicitly configured one.
+            Views: `SCHEMA_VIEW`, `FULL`.
+          readOnly: true
         granularity:
           description: >-
             Immutable. The granularity at which timestamps are stored in this
@@ -3139,11 +3179,13 @@ components:
           enum:
             - TIMESTAMP_GRANULARITY_UNSPECIFIED
             - MILLIS
+            - MICROS
           enumDescriptions:
             - >-
               The user did not specify a granularity. Should not be returned.
               When specified during table creation, MILLIS will be used.
             - The table keeps data versioned at a granularity of 1ms.
+            - The table keeps data versioned at a granularity of 1us.
           type: string
         name:
           description: >-
@@ -3728,29 +3770,36 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1appProfiles/post
+            $ref: '#/paths/~1instances~1{instancesId}~1appProfiles/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1appProfiles~1{appProfilesId}/delete
+              #/paths/~1instances~1{instancesId}~1appProfiles~1{appProfilesId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1appProfiles~1{appProfilesId}/get
+              #/paths/~1instances~1{instancesId}~1appProfiles~1{appProfilesId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1appProfiles/get
+            $ref: '#/paths/~1instances~1{instancesId}~1appProfiles/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.appProfiles
@@ -3758,7 +3807,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1appProfiles~1{appProfilesId}/patch
+              #/paths/~1instances~1{instancesId}~1appProfiles~1{appProfilesId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3781,28 +3833,37 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews~1{authorizedViewsId}/delete
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews~1{authorizedViewsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews~1{authorizedViewsId}/get
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews~1{authorizedViewsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews/get
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.authorizedViews
@@ -3810,7 +3871,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews~1{authorizedViewsId}/patch
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews~1{authorizedViewsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3833,7 +3897,10 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews~1{authorizedViewsId}:getIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews~1{authorizedViewsId}:getIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -3841,14 +3908,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews~1{authorizedViewsId}:setIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews~1{authorizedViewsId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews~1{authorizedViewsId}:testIamPermissions/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1authorizedViews~1{authorizedViewsId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3870,35 +3943,47 @@ components:
         copy:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}~1backups:copy/post
+              #/paths/~1instances~1{instancesId}~1clusters~1{clustersId}~1backups:copy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         create:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}~1backups/post
+              #/paths/~1instances~1{instancesId}~1clusters~1{clustersId}~1backups/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}~1backups~1{backupsId}/delete
+              #/paths/~1instances~1{instancesId}~1clusters~1{clustersId}~1backups~1{backupsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}~1backups~1{backupsId}/get
+              #/paths/~1instances~1{instancesId}~1clusters~1{clustersId}~1backups~1{backupsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}~1backups/get
+              #/paths/~1instances~1{instancesId}~1clusters~1{clustersId}~1backups/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.backups
@@ -3906,7 +3991,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}~1backups~1{backupsId}/patch
+              #/paths/~1instances~1{instancesId}~1clusters~1{clustersId}~1backups~1{backupsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3929,7 +4017,10 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}~1backups~1{backupsId}:getIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1clusters~1{clustersId}~1backups~1{backupsId}:getIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -3937,14 +4028,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}~1backups~1{backupsId}:setIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1clusters~1{clustersId}~1backups~1{backupsId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}~1backups~1{backupsId}:testIamPermissions/post
+              #/paths/~1instances~1{instancesId}~1clusters~1{clustersId}~1backups~1{backupsId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3965,44 +4062,53 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters/post
+            $ref: '#/paths/~1instances~1{instancesId}~1clusters/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}/delete
+            $ref: '#/paths/~1instances~1{instancesId}~1clusters~1{clustersId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}/get
+            $ref: '#/paths/~1instances~1{instancesId}~1clusters~1{clustersId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters/get
+            $ref: '#/paths/~1instances~1{instancesId}~1clusters/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.clusters
             openAPIDocKey: '200'
         partial_update_cluster:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}/patch
+            $ref: '#/paths/~1instances~1{instancesId}~1clusters~1{clustersId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         update:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}/put
+            $ref: '#/paths/~1instances~1{instancesId}~1clusters~1{clustersId}/put'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -4025,14 +4131,19 @@ components:
         get_memory_layer:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}~1memoryLayer/get
+              #/paths/~1instances~1{instancesId}~1clusters~1{clustersId}~1memoryLayer/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         update_memory_layer:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}~1memoryLayer/patch
+              #/paths/~1instances~1{instancesId}~1clusters~1{clustersId}~1memoryLayer/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -4054,7 +4165,9 @@ components:
         list:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}~1hotTablets/get
+              #/paths/~1instances~1{instancesId}~1clusters~1{clustersId}~1hotTablets/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.hotTablets
@@ -4073,40 +4186,53 @@ components:
       methods:
         create:
           operation:
-            $ref: '#/paths/~1v2~1projects~1{projectsId}~1instances/post'
+            $ref: '#/paths/~1instances/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}/delete
+            $ref: '#/paths/~1instances~1{instancesId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: '#/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}/get'
+            $ref: '#/paths/~1instances~1{instancesId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: '#/paths/~1v2~1projects~1{projectsId}~1instances/get'
+            $ref: '#/paths/~1instances/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.instances
             openAPIDocKey: '200'
         partial_update_instance:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}/patch
+            $ref: '#/paths/~1instances~1{instancesId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         update:
           operation:
-            $ref: '#/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}/put'
+            $ref: '#/paths/~1instances~1{instancesId}/put'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -4128,23 +4254,29 @@ components:
       methods:
         get_iam_policy:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}:getIamPolicy/post
+            $ref: '#/paths/~1instances~1{instancesId}:getIamPolicy/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
             openAPIDocKey: '200'
         set_iam_policy:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}:setIamPolicy/post
+            $ref: '#/paths/~1instances~1{instancesId}:setIamPolicy/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}:testIamPermissions/post
+            $ref: '#/paths/~1instances~1{instancesId}:testIamPermissions/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -4165,7 +4297,9 @@ components:
       methods:
         list:
           operation:
-            $ref: '#/paths/~1v2~1projects~1{projectsId}~1locations/get'
+            $ref: '#/paths/~1locations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.locations
@@ -4184,29 +4318,36 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1logicalViews/post
+            $ref: '#/paths/~1instances~1{instancesId}~1logicalViews/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1logicalViews~1{logicalViewsId}/delete
+              #/paths/~1instances~1{instancesId}~1logicalViews~1{logicalViewsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1logicalViews~1{logicalViewsId}/get
+              #/paths/~1instances~1{instancesId}~1logicalViews~1{logicalViewsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1logicalViews/get
+            $ref: '#/paths/~1instances~1{instancesId}~1logicalViews/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.logicalViews
@@ -4214,7 +4355,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1logicalViews~1{logicalViewsId}/patch
+              #/paths/~1instances~1{instancesId}~1logicalViews~1{logicalViewsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -4237,7 +4381,10 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1logicalViews~1{logicalViewsId}:getIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1logicalViews~1{logicalViewsId}:getIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -4245,14 +4392,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1logicalViews~1{logicalViewsId}:setIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1logicalViews~1{logicalViewsId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1logicalViews~1{logicalViewsId}:testIamPermissions/post
+              #/paths/~1instances~1{instancesId}~1logicalViews~1{logicalViewsId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -4273,29 +4426,36 @@ components:
       methods:
         create:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1materializedViews/post
+            $ref: '#/paths/~1instances~1{instancesId}~1materializedViews/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1materializedViews~1{materializedViewsId}/delete
+              #/paths/~1instances~1{instancesId}~1materializedViews~1{materializedViewsId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1materializedViews~1{materializedViewsId}/get
+              #/paths/~1instances~1{instancesId}~1materializedViews~1{materializedViewsId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1materializedViews/get
+            $ref: '#/paths/~1instances~1{instancesId}~1materializedViews/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.materializedViews
@@ -4303,7 +4463,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1materializedViews~1{materializedViewsId}/patch
+              #/paths/~1instances~1{instancesId}~1materializedViews~1{materializedViewsId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -4326,7 +4489,10 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1materializedViews~1{materializedViewsId}:getIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1materializedViews~1{materializedViewsId}:getIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -4334,14 +4500,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1materializedViews~1{materializedViewsId}:setIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1materializedViews~1{materializedViewsId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1materializedViews~1{materializedViewsId}:testIamPermissions/post
+              #/paths/~1instances~1{instancesId}~1materializedViews~1{materializedViewsId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -4363,7 +4535,9 @@ components:
         list:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1clusters~1{clustersId}~1memoryLayers/get
+              #/paths/~1instances~1{instancesId}~1clusters~1{clustersId}~1memoryLayers/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.failedLocations
@@ -4383,12 +4557,16 @@ components:
         get:
           operation:
             $ref: '#/paths/~1v2~1operations~1{operationsId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: '#/paths/~1v2~1operations~1projects~1{projectsId}~1operations/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.operations
@@ -4409,28 +4587,37 @@ components:
         create:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles~1{schemaBundlesId}/delete
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles~1{schemaBundlesId}/delete
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles~1{schemaBundlesId}/get
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles~1{schemaBundlesId}/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles/get
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles/get
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.schemaBundles
@@ -4438,7 +4625,10 @@ components:
         patch:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles~1{schemaBundlesId}/patch
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles~1{schemaBundlesId}/patch
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -4461,7 +4651,10 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles~1{schemaBundlesId}:getIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles~1{schemaBundlesId}:getIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -4469,14 +4662,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles~1{schemaBundlesId}:setIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles~1{schemaBundlesId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles~1{schemaBundlesId}:testIamPermissions/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}~1schemaBundles~1{schemaBundlesId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -4498,49 +4697,63 @@ components:
         check_consistency:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}:checkConsistency/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}:checkConsistency/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         create:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables/post
+            $ref: '#/paths/~1instances~1{instancesId}~1tables/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         delete:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}/delete
+            $ref: '#/paths/~1instances~1{instancesId}~1tables~1{tablesId}/delete'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         drop_row_range:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}:dropRowRange/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}:dropRowRange/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         generate_consistency_token:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}:generateConsistencyToken/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}:generateConsistencyToken/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         get:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}/get
+            $ref: '#/paths/~1instances~1{instancesId}~1tables~1{tablesId}/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         list:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables/get
+            $ref: '#/paths/~1instances~1{instancesId}~1tables/get'
+          request:
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.tables
@@ -4548,28 +4761,38 @@ components:
         modify_column_families:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}:modifyColumnFamilies/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}:modifyColumnFamilies/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         patch:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}/patch
+            $ref: '#/paths/~1instances~1{instancesId}~1tables~1{tablesId}/patch'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         restore:
           operation:
-            $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables:restore/post
+            $ref: '#/paths/~1instances~1{instancesId}~1tables:restore/post'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         undelete:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}:undelete/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}:undelete/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -4592,7 +4815,10 @@ components:
         get_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}:getIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}:getIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             objectKey: $.bindings
@@ -4600,14 +4826,20 @@ components:
         set_iam_policy:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}:setIamPolicy/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}:setIamPolicy/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
         test_iam_permissions:
           operation:
             $ref: >-
-              #/paths/~1v2~1projects~1{projectsId}~1instances~1{instancesId}~1tables~1{tablesId}:testIamPermissions/post
+              #/paths/~1instances~1{instancesId}~1tables~1{tablesId}:testIamPermissions/post
+          request:
+            mediaType: application/json
+            nativeCasing: camel
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -4633,45 +4865,25 @@ info:
   description: Administer your Cloud Bigtable tables and instances.
   title: Cloud Bigtable Admin API
   version: v2
-  x-discovery-doc-revision: '20260725'
-  x-generated-date: '2026-08-20'
+  x-discovery-doc-revision: '20261204'
+  x-generated-date: '2026-12-11'
 openapi: 3.1.0
 paths:
-  /v2/operations/projects/{projectsId}/operations:
+  /instances:
     get:
-      description: >-
-        Lists operations that match the specified filter in the request. If the
-        server doesn't support this method, it returns `UNIMPLEMENTED`.
-      operationId: bigtableadmin.operations.projects.operations.list
+      description: Lists information about instances in a project.
+      operationId: bigtableadmin.projects.instances.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: filter
-          schema:
-            type: string
-        - in: query
-          name: pageSize
-          schema:
-            format: int32
-            type: integer
         - in: query
           name: pageToken
           schema:
             type: string
-        - in: query
-          name: returnPartialSuccess
-          schema:
-            type: boolean
       responses:
         '200':
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ListOperationsResponse'
+                $ref: '#/components/schemas/ListInstancesResponse'
           description: Successful response
       security:
         - Oauth2:
@@ -4714,107 +4926,6 @@ paths:
       - $ref: '#/components/parameters/quotaUser'
       - $ref: '#/components/parameters/uploadType'
       - $ref: '#/components/parameters/upload_protocol'
-  /v2/operations/{operationsId}:
-    get:
-      description: >-
-        Gets the latest state of a long-running operation. Clients can use this
-        method to poll the operation result at intervals as recommended by the
-        API service.
-      operationId: bigtableadmin.operations.get
-      parameters:
-        - in: path
-          name: operationsId
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Operation'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigtable.admin
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigtable.admin
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigtable.admin.cluster
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigtable.admin.cluster
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigtable.admin.instance
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigtable.admin.instance
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-bigtable.admin
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-bigtable.admin
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-bigtable.admin.cluster
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-bigtable.admin.cluster
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform.read-only
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform.read-only
-    parameters: *ref_1
-  /v2/projects/{projectsId}/instances:
-    get:
-      description: Lists information about instances in a project.
-      operationId: bigtableadmin.projects.instances.list
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: query
-          name: pageToken
-          schema:
-            type: string
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListInstancesResponse'
-          description: Successful response
-      security:
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigtable.admin
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigtable.admin
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigtable.admin.cluster
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigtable.admin.cluster
-        - Oauth2:
-            - https://www.googleapis.com/auth/bigtable.admin.instance
-          Oauth2c:
-            - https://www.googleapis.com/auth/bigtable.admin.instance
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-bigtable.admin
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-bigtable.admin
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-bigtable.admin.cluster
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-bigtable.admin.cluster
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform
-        - Oauth2:
-            - https://www.googleapis.com/auth/cloud-platform.read-only
-          Oauth2c:
-            - https://www.googleapis.com/auth/cloud-platform.read-only
-    parameters: *ref_1
     post:
       description: >-
         Create an instance within a project. Note that exactly one of
@@ -4824,12 +4935,6 @@ paths:
         cluster_config.cluster_autoscaling_config is non-empty, then autoscaling
         is enabled.
       operationId: bigtableadmin.projects.instances.create
-      parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
       requestBody:
         content:
           application/json:
@@ -4867,16 +4972,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}:
+  /instances/{instancesId}:
     delete:
       description: Delete an instance from a project.
       operationId: bigtableadmin.projects.instances.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -4918,11 +5018,6 @@ paths:
       description: Gets information about an instance.
       operationId: bigtableadmin.projects.instances.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -4972,11 +5067,6 @@ paths:
         Instance.
       operationId: bigtableadmin.projects.instances.partialUpdateInstance
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -5032,11 +5122,6 @@ paths:
       operationId: bigtableadmin.projects.instances.update
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -5078,16 +5163,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/appProfiles:
+  /instances/{instancesId}/appProfiles:
     get:
       description: Lists information about app profiles in an instance.
       operationId: bigtableadmin.projects.instances.appProfiles.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -5140,11 +5220,6 @@ paths:
       operationId: bigtableadmin.projects.instances.appProfiles.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -5194,16 +5269,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/appProfiles/{appProfilesId}:
+  /instances/{instancesId}/appProfiles/{appProfilesId}:
     delete:
       description: Deletes an app profile from an instance.
       operationId: bigtableadmin.projects.instances.appProfiles.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -5255,11 +5325,6 @@ paths:
       operationId: bigtableadmin.projects.instances.appProfiles.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -5310,11 +5375,6 @@ paths:
       description: Updates an app profile within an instance.
       operationId: bigtableadmin.projects.instances.appProfiles.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -5371,16 +5431,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/clusters:
+  /instances/{instancesId}/clusters:
     get:
       description: Lists information about clusters in an instance.
       operationId: bigtableadmin.projects.instances.clusters.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -5438,11 +5493,6 @@ paths:
       operationId: bigtableadmin.projects.instances.clusters.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -5488,16 +5538,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/clusters/{clustersId}:
+  /instances/{instancesId}/clusters/{clustersId}:
     delete:
       description: Deletes a cluster from an instance.
       operationId: bigtableadmin.projects.instances.clusters.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -5544,11 +5589,6 @@ paths:
       description: Gets information about a cluster.
       operationId: bigtableadmin.projects.instances.clusters.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -5610,11 +5650,6 @@ paths:
       operationId: bigtableadmin.projects.instances.clusters.partialUpdateCluster
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -5668,16 +5703,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
     put:
       description: >-
-        Updates a cluster within an instance. Note that UpdateCluster does not
-        support updating cluster_config.cluster_autoscaling_config. In order to
-        update it, you must use PartialUpdateCluster.
+        Updates a cluster within an instance. This method updates only the
+        serve_nodes for a Cluster, and can only be used on manually scaled
+        clusters. To update autoscaled clusters or enable autoscaling via
+        cluster_config.cluster_autoscaling_config, use PartialUpdateCluster.
       operationId: bigtableadmin.projects.instances.clusters.update
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -5725,18 +5756,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/clusters/{clustersId}/backups:
+  /instances/{instancesId}/clusters/{clustersId}/backups:
     get:
       description: >-
         Lists Cloud Bigtable backups. Returns both completed and pending
         backups.
       operationId: bigtableadmin.projects.instances.clusters.backups.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -5803,11 +5829,6 @@ paths:
       operationId: bigtableadmin.projects.instances.clusters.backups.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -5854,16 +5875,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/clusters/{clustersId}/backups/{backupsId}:
+  /instances/{instancesId}/clusters/{clustersId}/backups/{backupsId}:
     delete:
       description: Deletes a pending or completed Cloud Bigtable backup.
       operationId: bigtableadmin.projects.instances.clusters.backups.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -5912,11 +5928,6 @@ paths:
       operationId: bigtableadmin.projects.instances.clusters.backups.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -5964,11 +5975,6 @@ paths:
       description: Updates a pending or completed Cloud Bigtable Backup.
       operationId: bigtableadmin.projects.instances.clusters.backups.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -6022,7 +6028,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/clusters/{clustersId}/backups/{backupsId}:getIamPolicy:
+  /instances/{instancesId}/clusters/{clustersId}/backups/{backupsId}:getIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -6030,11 +6036,6 @@ paths:
         policy if the resource exists but does not have a policy set.
       operationId: bigtableadmin.projects.instances.clusters.backups.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -6083,7 +6084,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/clusters/{clustersId}/backups/{backupsId}:setIamPolicy:
+  /instances/{instancesId}/clusters/{clustersId}/backups/{backupsId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -6091,11 +6092,6 @@ paths:
         existing policy.
       operationId: bigtableadmin.projects.instances.clusters.backups.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -6144,7 +6140,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/clusters/{clustersId}/backups/{backupsId}:testIamPermissions:
+  /instances/{instancesId}/clusters/{clustersId}/backups/{backupsId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -6152,11 +6148,6 @@ paths:
         resource.
       operationId: bigtableadmin.projects.instances.clusters.backups.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -6205,7 +6196,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/clusters/{clustersId}/backups:copy:
+  /instances/{instancesId}/clusters/{clustersId}/backups:copy:
     parameters: *ref_1
     post:
       description: >-
@@ -6213,11 +6204,6 @@ paths:
         located in the destination instance and project.
       operationId: bigtableadmin.projects.instances.clusters.backups.copy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -6261,18 +6247,13 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/clusters/{clustersId}/hotTablets:
+  /instances/{instancesId}/clusters/{clustersId}/hotTablets:
     get:
       description: >-
         Lists hot tablets in a cluster, within the time range provided. Hot
         tablets are ordered based on CPU usage.
       operationId: bigtableadmin.projects.instances.clusters.hotTablets.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -6335,16 +6316,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v2/projects/{projectsId}/instances/{instancesId}/clusters/{clustersId}/memoryLayer:
+  /instances/{instancesId}/clusters/{clustersId}/memoryLayer:
     get:
       description: Gets information about the memory layer of a cluster.
       operationId: bigtableadmin.projects.instances.clusters.getMemoryLayer
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -6399,11 +6375,6 @@ paths:
       operationId: bigtableadmin.projects.instances.clusters.updateMemoryLayer
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -6455,16 +6426,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/clusters/{clustersId}/memoryLayers:
+  /instances/{instancesId}/clusters/{clustersId}/memoryLayers:
     get:
       description: Lists information about memory layers.
       operationId: bigtableadmin.projects.instances.clusters.memoryLayers.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -6517,16 +6483,11 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
     parameters: *ref_1
-  /v2/projects/{projectsId}/instances/{instancesId}/logicalViews:
+  /instances/{instancesId}/logicalViews:
     get:
       description: Lists information about logical views in an instance.
       operationId: bigtableadmin.projects.instances.logicalViews.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -6579,11 +6540,6 @@ paths:
       operationId: bigtableadmin.projects.instances.logicalViews.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -6629,16 +6585,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/logicalViews/{logicalViewsId}:
+  /instances/{instancesId}/logicalViews/{logicalViewsId}:
     delete:
       description: Deletes a logical view from an instance.
       operationId: bigtableadmin.projects.instances.logicalViews.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -6690,11 +6641,6 @@ paths:
       operationId: bigtableadmin.projects.instances.logicalViews.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -6741,11 +6687,6 @@ paths:
       description: Updates a logical view within an instance.
       operationId: bigtableadmin.projects.instances.logicalViews.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -6798,7 +6739,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/logicalViews/{logicalViewsId}:getIamPolicy:
+  /instances/{instancesId}/logicalViews/{logicalViewsId}:getIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -6806,11 +6747,6 @@ paths:
         empty policy if an instance exists but does not have a policy set.
       operationId: bigtableadmin.projects.instances.logicalViews.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -6858,7 +6794,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/logicalViews/{logicalViewsId}:setIamPolicy:
+  /instances/{instancesId}/logicalViews/{logicalViewsId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -6866,11 +6802,6 @@ paths:
         existing policy.
       operationId: bigtableadmin.projects.instances.logicalViews.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -6918,7 +6849,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/logicalViews/{logicalViewsId}:testIamPermissions:
+  /instances/{instancesId}/logicalViews/{logicalViewsId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -6926,11 +6857,6 @@ paths:
         resource.
       operationId: bigtableadmin.projects.instances.logicalViews.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -6978,16 +6904,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/materializedViews:
+  /instances/{instancesId}/materializedViews:
     get:
       description: Lists information about materialized views in an instance.
       operationId: bigtableadmin.projects.instances.materializedViews.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -7044,11 +6965,6 @@ paths:
       operationId: bigtableadmin.projects.instances.materializedViews.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -7098,16 +7014,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/materializedViews/{materializedViewsId}:
+  /instances/{instancesId}/materializedViews/{materializedViewsId}:
     delete:
       description: Deletes a materialized view from an instance.
       operationId: bigtableadmin.projects.instances.materializedViews.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -7158,11 +7069,6 @@ paths:
       description: Gets information about a materialized view.
       operationId: bigtableadmin.projects.instances.materializedViews.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -7215,11 +7121,6 @@ paths:
       operationId: bigtableadmin.projects.instances.materializedViews.patch
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -7271,7 +7172,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/materializedViews/{materializedViewsId}:getIamPolicy:
+  /instances/{instancesId}/materializedViews/{materializedViewsId}:getIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -7279,11 +7180,6 @@ paths:
         empty policy if an instance exists but does not have a policy set.
       operationId: bigtableadmin.projects.instances.materializedViews.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -7331,7 +7227,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/materializedViews/{materializedViewsId}:setIamPolicy:
+  /instances/{instancesId}/materializedViews/{materializedViewsId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -7339,11 +7235,6 @@ paths:
         existing policy.
       operationId: bigtableadmin.projects.instances.materializedViews.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -7391,7 +7282,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/materializedViews/{materializedViewsId}:testIamPermissions:
+  /instances/{instancesId}/materializedViews/{materializedViewsId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -7399,11 +7290,6 @@ paths:
         resource.
       operationId: bigtableadmin.projects.instances.materializedViews.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -7451,16 +7337,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables:
+  /instances/{instancesId}/tables:
     get:
       description: Lists all tables served from a specified instance.
       operationId: bigtableadmin.projects.instances.tables.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -7519,11 +7400,6 @@ paths:
       operationId: bigtableadmin.projects.instances.tables.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -7561,16 +7437,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}:
+  /instances/{instancesId}/tables/{tablesId}:
     delete:
       description: Permanently deletes a specified table and all of its data.
       operationId: bigtableadmin.projects.instances.tables.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -7613,11 +7484,6 @@ paths:
       description: Gets metadata information about the specified table.
       operationId: bigtableadmin.projects.instances.tables.get
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -7670,11 +7536,6 @@ paths:
       operationId: bigtableadmin.projects.instances.tables.patch
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -7726,16 +7587,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}/authorizedViews:
+  /instances/{instancesId}/tables/{tablesId}/authorizedViews:
     get:
       description: Lists all AuthorizedViews from a specific table.
       operationId: bigtableadmin.projects.instances.tables.authorizedViews.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -7793,11 +7649,6 @@ paths:
       operationId: bigtableadmin.projects.instances.tables.authorizedViews.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -7844,16 +7695,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}/authorizedViews/{authorizedViewsId}:
+  /instances/{instancesId}/tables/{tablesId}/authorizedViews/{authorizedViewsId}:
     delete:
       description: Permanently deletes a specified AuthorizedView.
       operationId: bigtableadmin.projects.instances.tables.authorizedViews.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -7906,11 +7752,6 @@ paths:
       operationId: bigtableadmin.projects.instances.tables.authorizedViews.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -7962,11 +7803,6 @@ paths:
       description: Updates an AuthorizedView in a table.
       operationId: bigtableadmin.projects.instances.tables.authorizedViews.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8024,7 +7860,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}/authorizedViews/{authorizedViewsId}:getIamPolicy:
+  /instances/{instancesId}/tables/{tablesId}/authorizedViews/{authorizedViewsId}:getIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -8032,11 +7868,6 @@ paths:
         policy if the resource exists but does not have a policy set.
       operationId: bigtableadmin.projects.instances.tables.authorizedViews.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8085,7 +7916,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}/authorizedViews/{authorizedViewsId}:setIamPolicy:
+  /instances/{instancesId}/tables/{tablesId}/authorizedViews/{authorizedViewsId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -8093,11 +7924,6 @@ paths:
         existing policy.
       operationId: bigtableadmin.projects.instances.tables.authorizedViews.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8146,7 +7972,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}/authorizedViews/{authorizedViewsId}:testIamPermissions:
+  /instances/{instancesId}/tables/{tablesId}/authorizedViews/{authorizedViewsId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -8155,11 +7981,6 @@ paths:
       operationId: >-
         bigtableadmin.projects.instances.tables.authorizedViews.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8208,16 +8029,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}/schemaBundles:
+  /instances/{instancesId}/tables/{tablesId}/schemaBundles:
     get:
       description: Lists all schema bundles associated with the specified table.
       operationId: bigtableadmin.projects.instances.tables.schemaBundles.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8275,11 +8091,6 @@ paths:
       operationId: bigtableadmin.projects.instances.tables.schemaBundles.create
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -8326,16 +8137,11 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}/schemaBundles/{schemaBundlesId}:
+  /instances/{instancesId}/tables/{tablesId}/schemaBundles/{schemaBundlesId}:
     delete:
       description: Deletes a schema bundle in the specified table.
       operationId: bigtableadmin.projects.instances.tables.schemaBundles.delete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8388,11 +8194,6 @@ paths:
       operationId: bigtableadmin.projects.instances.tables.schemaBundles.get
       parameters:
         - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
-        - in: path
           name: instancesId
           required: true
           schema:
@@ -8440,11 +8241,6 @@ paths:
       description: Updates a schema bundle in the specified table.
       operationId: bigtableadmin.projects.instances.tables.schemaBundles.patch
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8502,7 +8298,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}/schemaBundles/{schemaBundlesId}:getIamPolicy:
+  /instances/{instancesId}/tables/{tablesId}/schemaBundles/{schemaBundlesId}:getIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -8510,11 +8306,6 @@ paths:
         policy if the resource exists but does not have a policy set.
       operationId: bigtableadmin.projects.instances.tables.schemaBundles.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8563,7 +8354,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}/schemaBundles/{schemaBundlesId}:setIamPolicy:
+  /instances/{instancesId}/tables/{tablesId}/schemaBundles/{schemaBundlesId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -8571,11 +8362,6 @@ paths:
         existing policy.
       operationId: bigtableadmin.projects.instances.tables.schemaBundles.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8624,7 +8410,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}/schemaBundles/{schemaBundlesId}:testIamPermissions:
+  /instances/{instancesId}/tables/{tablesId}/schemaBundles/{schemaBundlesId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -8632,11 +8418,6 @@ paths:
         resource.
       operationId: bigtableadmin.projects.instances.tables.schemaBundles.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8685,7 +8466,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}:checkConsistency:
+  /instances/{instancesId}/tables/{tablesId}:checkConsistency:
     parameters: *ref_1
     post:
       description: >-
@@ -8694,11 +8475,6 @@ paths:
         and the check request.
       operationId: bigtableadmin.projects.instances.tables.checkConsistency
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8742,7 +8518,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}:dropRowRange:
+  /instances/{instancesId}/tables/{tablesId}:dropRowRange:
     parameters: *ref_1
     post:
       description: >-
@@ -8754,11 +8530,6 @@ paths:
         Notice](https://cloud.google.com/terms/cloud-privacy-notice).
       operationId: bigtableadmin.projects.instances.tables.dropRowRange
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8802,21 +8573,16 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}:generateConsistencyToken:
+  /instances/{instancesId}/tables/{tablesId}:generateConsistencyToken:
     parameters: *ref_1
     post:
       description: >-
         Generates a consistency token for a Table, which can be used in
         CheckConsistency to check whether mutations to the table that finished
         before this call started have been replicated. The tokens will be
-        available for 90 days.
+        available for 30 days.
       operationId: bigtableadmin.projects.instances.tables.generateConsistencyToken
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8860,7 +8626,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}:getIamPolicy:
+  /instances/{instancesId}/tables/{tablesId}:getIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -8868,11 +8634,6 @@ paths:
         policy if the resource exists but does not have a policy set.
       operationId: bigtableadmin.projects.instances.tables.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8916,7 +8677,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}:modifyColumnFamilies:
+  /instances/{instancesId}/tables/{tablesId}:modifyColumnFamilies:
     parameters: *ref_1
     post:
       description: >-
@@ -8926,11 +8687,6 @@ paths:
         where only some modifications have taken effect.
       operationId: bigtableadmin.projects.instances.tables.modifyColumnFamilies
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -8974,7 +8730,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}:setIamPolicy:
+  /instances/{instancesId}/tables/{tablesId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -8982,11 +8738,6 @@ paths:
         existing policy.
       operationId: bigtableadmin.projects.instances.tables.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9030,7 +8781,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}:testIamPermissions:
+  /instances/{instancesId}/tables/{tablesId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -9038,11 +8789,6 @@ paths:
         resource.
       operationId: bigtableadmin.projects.instances.tables.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9086,17 +8832,12 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables/{tablesId}:undelete:
+  /instances/{instancesId}/tables/{tablesId}:undelete:
     parameters: *ref_1
     post:
       description: Restores a specified table which was accidentally deleted.
       operationId: bigtableadmin.projects.instances.tables.undelete
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9140,7 +8881,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}/tables:restore:
+  /instances/{instancesId}/tables:restore:
     parameters: *ref_1
     post:
       description: >-
@@ -9150,11 +8891,6 @@ paths:
         RestoreTableMetadata. The response type is Table, if successful.
       operationId: bigtableadmin.projects.instances.tables.restore
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9193,7 +8929,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}:getIamPolicy:
+  /instances/{instancesId}:getIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -9201,11 +8937,6 @@ paths:
         empty policy if an instance exists but does not have a policy set.
       operationId: bigtableadmin.projects.instances.getIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9248,7 +8979,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}:setIamPolicy:
+  /instances/{instancesId}:setIamPolicy:
     parameters: *ref_1
     post:
       description: >-
@@ -9256,11 +8987,6 @@ paths:
         existing policy.
       operationId: bigtableadmin.projects.instances.setIamPolicy
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9303,7 +9029,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/instances/{instancesId}:testIamPermissions:
+  /instances/{instancesId}:testIamPermissions:
     parameters: *ref_1
     post:
       description: >-
@@ -9311,11 +9037,6 @@ paths:
         resource.
       operationId: bigtableadmin.projects.instances.testIamPermissions
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: path
           name: instancesId
           required: true
@@ -9358,7 +9079,7 @@ paths:
             - https://www.googleapis.com/auth/cloud-platform
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform
-  /v2/projects/{projectsId}/locations:
+  /locations:
     get:
       description: >-
         Lists information about the supported locations for this service. This
@@ -9375,11 +9096,6 @@ paths:
         version.
       operationId: bigtableadmin.projects.locations.list
       parameters:
-        - in: path
-          name: projectsId
-          required: true
-          schema:
-            type: string
         - in: query
           name: extraLocationTypes
           schema:
@@ -9434,5 +9150,133 @@ paths:
           Oauth2c:
             - https://www.googleapis.com/auth/cloud-platform.read-only
     parameters: *ref_1
+  /v2/operations/projects/{projectsId}/operations:
+    get:
+      description: >-
+        Lists operations that match the specified filter in the request. If the
+        server doesn't support this method, it returns `UNIMPLEMENTED`.
+      operationId: bigtableadmin.operations.projects.operations.list
+      parameters:
+        - in: path
+          name: projectsId
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: filter
+          schema:
+            type: string
+        - in: query
+          name: pageSize
+          schema:
+            format: int32
+            type: integer
+        - in: query
+          name: pageToken
+          schema:
+            type: string
+        - in: query
+          name: returnPartialSuccess
+          schema:
+            type: boolean
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListOperationsResponse'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigtable.admin
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigtable.admin
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigtable.admin.cluster
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigtable.admin.cluster
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigtable.admin.instance
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigtable.admin.instance
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-bigtable.admin
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-bigtable.admin
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-bigtable.admin.cluster
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-bigtable.admin.cluster
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform.read-only
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform.read-only
+    parameters: *ref_1
+    servers:
+      - url: https://bigtableadmin.googleapis.com
+  /v2/operations/{operationsId}:
+    get:
+      description: >-
+        Gets the latest state of a long-running operation. Clients can use this
+        method to poll the operation result at intervals as recommended by the
+        API service.
+      operationId: bigtableadmin.operations.get
+      parameters:
+        - in: path
+          name: operationsId
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Operation'
+          description: Successful response
+      security:
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigtable.admin
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigtable.admin
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigtable.admin.cluster
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigtable.admin.cluster
+        - Oauth2:
+            - https://www.googleapis.com/auth/bigtable.admin.instance
+          Oauth2c:
+            - https://www.googleapis.com/auth/bigtable.admin.instance
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-bigtable.admin
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-bigtable.admin
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-bigtable.admin.cluster
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-bigtable.admin.cluster
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform
+        - Oauth2:
+            - https://www.googleapis.com/auth/cloud-platform.read-only
+          Oauth2c:
+            - https://www.googleapis.com/auth/cloud-platform.read-only
+    parameters: *ref_1
+    servers:
+      - url: https://bigtableadmin.googleapis.com
 servers:
-  - url: https://bigtableadmin.googleapis.com
+  - url: https://bigtableadmin.googleapis.com/v2/projects/{projectsId}
+    variables:
+      projectsId:
+        description: >-
+          Google Cloud project id. Resolved from the GOOGLE_PROJECT environment
+          variable when it is set (x-stackQL-envVar); otherwise it must be
+          supplied on every query as WHERE projectsId = '<project>'. A WHERE
+          value always takes precedence over the environment.
+        x-stackQL-envVar: GOOGLE_PROJECT
