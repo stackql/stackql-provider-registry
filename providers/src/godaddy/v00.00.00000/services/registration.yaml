@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: GoDaddy Registration
-  description: 'Finding and registering domains: availability checks, suggestions, TLDs, legal agreements, purchase schemas and validation (Domains v1), asynchronous registration (Domains v2), and the quote-then-register model with registration status (Domains v3).'
+  description: 'Finding and registering domains: availability checks, suggestions, TLDs, legal agreements, purchase schemas and validation (Domains v1), asynchronous registration (Domains v2), and the quote-then-register model with registration status and the per-TLD registration profile schemas (Domains v3).'
   version: v00.00.00000
 servers:
   - url: https://api.godaddy.com
@@ -183,7 +183,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       operationId: getAgreement
-      summary: Retrieve the legal agreement(s) required to purchase the specified TLD and add-ons
+      summary: Get required legal agreements for a TLD
       description: Returns the TLD-specific legal agreements that must be accepted before purchase or transfer. The agreementKeys from this response are required in the consent object.
   /v1/domains/available:
     get:
@@ -354,7 +354,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       operationId: available
-      summary: Determine whether or not the specified domain is available for purchase
+      summary: Check availability of a domain
       description: Checks whether a single domain is available to register and returns the current price in currency-micro-unit format. The definitive flag indicates whether the result came from a live registry query.
     post:
       tags:
@@ -569,7 +569,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       operationId: availableBulk
-      summary: Determine whether or not the specified domains are available for purchase
+      summary: Check availability of multiple domains
       description: Checks availability for multiple domains in a single request. Returns an array of availability and pricing results, one per domain queried.
   /v1/domains/contacts/validate:
     post:
@@ -674,9 +674,9 @@ paths:
             text/xml:
               schema:
                 $ref: '#/components/schemas/Error'
-      description: All contacts specified in request will be validated against all domains specified in "domains". As an alternative, you can also pass in tlds, with the exception of `uk`, which requires full domain names
+      description: Validates contact information against the domain-level rules for each domain in the domains list. Pass tlds as an alternative, except for .uk domains which require full domain names.
       operationId: ContactsValidate
-      summary: Validate the request body using the Domain Contact Validation Schema for specified domains.
+      summary: Validate a domain contact request body
   /v1/domains/purchase:
     post:
       tags:
@@ -1008,7 +1008,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       operationId: schema
-      summary: Retrieve the schema to be submitted when registering a Domain for the specified TLD
+      summary: Get the registration schema for a TLD
       description: Returns the JSON schema for the domain purchase request body for the specified TLD. Fetch before purchasing to identify required fields and TLD-specific constraints.
   /v1/domains/purchase/validate:
     post:
@@ -1146,7 +1146,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       operationId: validate
-      summary: Validate the request body using the Domain Purchase Schema for the specified TLD
+      summary: Validate a domain purchase request body
       description: Validates a purchase request body against the TLD schema with no side effects and no charge. Returns 200 on success.
   /v1/domains/suggest:
     get:
@@ -1666,7 +1666,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       operationId: suggest
-      summary: Suggest alternate Domain names based on a seed Domain, a set of keywords, or the shopper's purchase history
+      summary: Suggest alternate domain names
       description: Returns domain name suggestions based on a seed domain, keywords, or purchase history. Useful for presenting alternatives when a desired domain is unavailable.
   /v1/domains/tlds:
     get:
@@ -2006,8 +2006,8 @@ paths:
       description: |
         Returns available domain name suggestions for a natural-language query
         or keyword set. All results are available (available-only contract).
-        Prices are indicative; the authoritative price and availability check
-        is at quote time.
+        Prices are indicative and exclude taxes and fees; the authoritative
+        price and availability check is at quote time.
       parameters:
         - $ref: '#/components/parameters/xRequestId'
         - name: query
@@ -2157,14 +2157,7 @@ paths:
       tags:
         - Discovery
       summary: Check availability of a single domain
-      description: |
-        Returns an indicative availability result for one domain, including
-        per-term pricing when available. Availability is best-effort; the
-        authoritative check is performed at quote time. This operation does
-        not persist the check — there is no check identity or poll URL.
-
-        A domain that cannot be checked is still returned as a `200` with an
-        `error` object on the body; request-level failures use the `4xx` responses.
+      description: Returns an indicative availability and pricing result for a single domain. Prices exclude taxes and fees. Best-effort only; the authoritative check runs at quote time. Unavailable or uncheckable domains return 200 with an error object; request-level failures use 4xx.
       parameters:
         - $ref: '#/components/parameters/xRequestId'
         - name: domain
@@ -2268,20 +2261,7 @@ paths:
       tags:
         - Discovery
       summary: Check availability of one or more specific domains
-      description: |
-        Batch controller for domain availability checking. Accepts 1–25 domain
-        names alongside optional check criteria (optimization mode, ISC pricing
-        code). Returns one Availability result per requested domain in input
-        order inside `{ items: [...] }`. Domains that cannot be checked carry
-        an `error` object on that item.
-
-        For a single domain, GET /check-availability (getDomainAvailability)
-        offers the same check semantics and Availability result without a
-        request body; the response is the lone item unwrapped.
-
-        Availability is best-effort indicative; the authoritative check is
-        always performed at quote time. This controller does not persist the
-        check — there is no check identity or poll URL.
+      description: Batch availability check for 1-25 domains. Returns one availability result per domain in input order. Domains that cannot be checked carry an error object on that item; the overall request still returns 200. Results are indicative and prices exclude taxes and fees; the authoritative check runs at quote time.
       parameters:
         - $ref: '#/components/parameters/xRequestId'
       requestBody:
@@ -2395,30 +2375,7 @@ paths:
       tags:
         - Registration Quotes
       summary: Quote a single-domain registration (no commitment)
-      description: |
-        Prices the registration, resolves contact and preference settings,
-        returns required legal agreements, and mints a single-use quoteToken
-        with a 10-minute TTL. Free and read-only; safe to call speculatively.
-
-        When the domain is unavailable, `available: false` is returned with
-        no quoteToken — this is a valid non-error response.
-
-        When required contact fields are missing, a `422` is returned with
-        field-level details so the agent can collect the missing data and re-quote.
-
-        May pass `iscCode` to lock pricing at applicable rates;
-        the same value must be supplied on /registrations if provided here.
-        The `period` supplied here must be re-supplied on /registrations;
-        a mismatch returns `quote_mismatch`.
-        If `profile` or `profileId` is supplied here, the same value must be
-        re-supplied on /registrations; a mismatch returns `quote_mismatch`.
-
-        **PREMIUM domains:** when the quoted domain has inventory `PREMIUM`,
-        the response includes a `fees` array containing a
-        `ONE_TIME_PREMIUM_DOMAIN_PURCHASE` entry. The execute request must
-        echo this array verbatim in `consent.acknowledgedFees` to confirm
-        the customer accepted the specific charge before the irreversible
-        purchase proceeds.
+      description: Prices the registration, resolves contact settings, and returns required legal agreements alongside a single-use quoteToken (10-minute TTL). The quoted price excludes taxes and fees. Free and read-only; safe to call speculatively. Returns 422 with field-level detail when required contacts are missing.
       parameters:
         - $ref: '#/components/parameters/xRequestId'
         - $ref: '#/components/parameters/iscCode'
@@ -2913,53 +2870,7 @@ paths:
       tags:
         - Registrations
       summary: Register a domain (requires quoteToken)
-      description: |
-        Executes a previously quoted domain registration. **Irreversible once
-        accepted; creates a charge.** Requires a valid unexpired quoteToken from
-        `quoteDomainRegistration`, an `Idempotency-Key` header, and a consent
-        record. The target domain and period are in the request body alongside
-        the quoteToken.
-
-        Before calling this endpoint, retrieve `requiredAgreements` from the
-        quote response and review each agreement before submitting the registration. Each agreement
-        includes a `title` (display label) and optional `url` (full legal text).
-        The `consent.agreementTypes` array must contain the `agreementType` value
-        from every item in `requiredAgreements`; a mismatch returns
-        `INVALID_AGREEMENT_KEYS`.
-
-        Idempotency takes precedence over the single-use check: retrying with
-        the same `Idempotency-Key` replays the original operation even after
-        the token is consumed.
-
-        Returns a `Registration` entity. Poll `links[rel=self]`
-        (`GET /registrations/{registrationId}`) until status is `COMPLETED` or
-        `FAILED`. The `operationId` field is also provided for clients that
-        prefer `GET /operations/{operationId}`; both resolve the same resource.
-
-        Poll either until status is `COMPLETED` or `FAILED`. The operation is
-        fire-and-forget; always poll at least once even if the server completed
-        it synchronously.
-
-        When `iscCode` was supplied at quote time, the same value must be
-        provided here or the request fails with `422 quote_mismatch`.
-        When `period` was supplied at quote time, the same value must be
-        provided here or the request fails with `422 quote_mismatch`.
-        When `profile` or `profileId` was supplied at quote time, the same
-        value must be provided here or the request fails with `422 quote_mismatch`.
-
-        **PREMIUM domains:** when the quote's `fees` array is non-empty
-        (inventory `PREMIUM`), the execute request must include
-        `consent.acknowledgedFees` containing the same fees verbatim —
-        same types, amounts, and currencies. This confirms the customer
-        explicitly saw and accepted the specific charge before the
-        irreversible purchase is executed.
-
-        - `acknowledgedFees` absent when fees exist → `422` with error
-          name `consent_fees_required` (conditionally required by the quote; the
-          constraint spans two requests and cannot be expressed in the
-          schema).
-        - `acknowledgedFees` present but type or amount does not match
-          the locked quote → `422` with error name `quote_mismatch`.
+      description: Executes a previously quoted domain registration. Irreversible once accepted; creates a charge. Requires a valid unexpired quoteToken, an Idempotency-Key header, and a consent record. Returns a Registration entity; poll links[rel=self] until status is COMPLETED or FAILED.
       parameters:
         - $ref: '#/components/parameters/xRequestId'
         - $ref: '#/components/parameters/idempotencyKey'
@@ -3075,6 +2986,44 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Registration'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
+  /v3/domains/profile-schemas/{tld}:
+    get:
+      operationId: getProfileSchema
+      tags:
+        - Registration Profiles
+      summary: Retrieve the profile schema for a TLD
+      description: |
+        Returns the TLD-specific JSON Schema describing the fields required
+        when calling POST /registration-quotes or POST /registrations for
+        the given TLD. The schema shape varies by TLD; clients should call
+        this endpoint before quoting or registering to discover required
+        contact and eligibility fields.
+      parameters:
+        - $ref: '#/components/parameters/xRequestId'
+        - $ref: '#/components/parameters/tld'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: TLD-specific profile schema.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/xRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileSchema'
+              examples: {}
+        '400':
+          $ref: '#/components/responses/400'
         '401':
           $ref: '#/components/responses/401'
         '403':
@@ -5003,8 +4952,8 @@ components:
         fees:
           type: array
           description: |
-            Fees charged at the time of purchase, in addition to the registration price. Present when the domain incurs purchase fees beyond the base registration cost.
-            These are the same fees as TermPrice.fees for the selected term (this quote's period) — not a separate term-independent fee list and not additional to term-level fees. Execute cost is price plus this array. Mirrored on Registration.fees after execute.
+            Premium domain fees charged at the time of purchase, in addition to the registration price. Present only for premium (aftermarket) domains. Doesn't include the ICANN fee or taxes, which aren't itemized in this response.
+            These are the same fees as TermPrice.fees for the selected term (this quote's period) — not a separate term-independent fee list and not additional to term-level fees. Mirrored on Registration.fees after execute.
           items:
             $ref: '#/components/schemas/Fee'
     Registration:
@@ -5562,7 +5511,7 @@ components:
         fees:
           type: array
           description: |
-            Fees charged at the time of purchase, in addition to the registration price. Present when purchase fees were incurred. Same fees as RegistrationQuote.fees (the selected term's TermPrice.fees) from the preceding quote.
+            Premium domain fees charged at the time of purchase, in addition to the registration price. Present when premium fees were incurred. Doesn't include the ICANN fee or taxes, which aren't itemized in this response. Same fees as RegistrationQuote.fees (the selected term's TermPrice.fees) from the preceding quote.
           items:
             $ref: '#/components/schemas/Fee'
           readOnly: true
@@ -5606,10 +5555,36 @@ components:
           description: |
             HATEOAS link relations for this registration. rel=self — the canonical URL for this registration record. rel=domain — the registered domain-name resource once the registration is complete.
           readOnly: true
+    ProfileSchema:
+      title: Profile Schema
+      description: |
+        TLD-specific JSON Schema describing the fields required to build a profile for a domain under this TLD. The structure varies per TLD and is not further constrained at the API layer. Use the contents to guide construction of POST /registration-quotes and POST /registrations request bodies.
+      type: object
+      properties:
+        $schema:
+          type: string
+          description: The JSON Schema dialect of the profile schema.
+        title:
+          type: string
+          description: Title of the profile schema.
+        description:
+          type: string
+          description: What the profile schema describes.
+        type:
+          type: string
+          description: JSON Schema type of the profile (object).
+        properties:
+          type: object
+          additionalProperties: true
+          description: The profile fields keyed by name (JSON Schema `properties`), for example `contacts`.
+        $defs:
+          type: object
+          additionalProperties: true
+          description: Definitions the profile fields reference (JSON Schema `$defs`), for example `Contact` and `Address`.
     TermPrice:
       title: Term Price
       description: |
-        Pricing for a single registration term (period and unit combination). A term is self-contained: the full cost of choosing it is price plus all fees listed here.
+        Pricing for a single registration term (period and unit combination). Registration prices exclude taxes and fees. The amount charged at purchase also includes any ICANN fee and applicable tax, which this object doesn't list.
       type: object
       required:
         - term
@@ -5672,7 +5647,7 @@ components:
         fees:
           type: array
           description: |
-            Fees charged at the time of purchase for this term, in addition to price. Present when the domain incurs purchase fees beyond the base registration cost. The full cost of choosing this term is price plus these fees.
+            Premium domain fees charged at the time of purchase for this term, in addition to price. Present only for premium (aftermarket) domains. Doesn't include the ICANN fee or taxes, which aren't included in this response.
           items:
             $ref: '#/components/schemas/Fee'
     InventoryType:
@@ -6211,7 +6186,7 @@ components:
     Fee:
       title: Fee
       description: |
-        Fees charged at the time of purchase, separate from the registration price. The type identifies the nature of the charge.
+        A premium domain fee charged at the time of purchase, separate from the registration price. Doesn't include the ICANN fee or taxes. The type identifies the nature of the charge.
       type: object
       required:
         - type
@@ -6220,7 +6195,7 @@ components:
         type:
           title: Fee Type
           description: |
-            The type of a fee charged at the time of purchase. ONE_TIME_PREMIUM_DOMAIN_PURCHASE — one-time acquisition cost charged by the aftermarket marketplace when purchasing a premium domain.
+            The type of a premium domain fee charged at the time of purchase. ONE_TIME_PREMIUM_DOMAIN_PURCHASE — one-time acquisition cost charged by the aftermarket marketplace when purchasing a premium domain.
           type: string
           example: ONE_TIME_PREMIUM_DOMAIN_PURCHASE
         fee:
@@ -6496,7 +6471,7 @@ components:
     FeeType:
       title: Fee Type
       description: |
-        The type of a fee charged at the time of purchase. ONE_TIME_PREMIUM_DOMAIN_PURCHASE — one-time acquisition cost charged by the aftermarket marketplace when purchasing a premium domain.
+        The type of a premium domain fee charged at the time of purchase. ONE_TIME_PREMIUM_DOMAIN_PURCHASE — one-time acquisition cost charged by the aftermarket marketplace when purchasing a premium domain.
       type: string
     ConsentActor:
       title: Consent Actor
@@ -6661,6 +6636,15 @@ components:
       required: true
       schema:
         $ref: '#/components/schemas/Uuid'
+    tld:
+      name: tld
+      in: path
+      description: |
+        The Top-Level Domain (e.g. com, net, io) whose registration schema should be retrieved.
+      required: true
+      schema:
+        type: string
+      example: com
   responses:
     '400':
       description: Malformed request syntax, missing required field, or invalid field type.
@@ -7087,6 +7071,27 @@ components:
           - $ref: '#/components/x-stackQL-resources/registrations_v3/methods/get'
         insert:
           - $ref: '#/components/x-stackQL-resources/registrations_v3/methods/create'
+        update: []
+        delete: []
+        replace: []
+      description: GoDaddy Domains v3 API (Personal Access Token only). Mutations are asynchronous and return an operation to poll via domains.operations_v3.
+    profile_schemas_v3:
+      id: godaddy.registration.profile_schemas_v3
+      name: profile_schemas_v3
+      title: Profile Schemas (Domains v3)
+      methods:
+        get:
+          operation:
+            $ref: '#/paths/~1v3~1domains~1profile-schemas~1{tld}/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/profile_schemas_v3/methods/get'
+        insert: []
         update: []
         delete: []
         replace: []

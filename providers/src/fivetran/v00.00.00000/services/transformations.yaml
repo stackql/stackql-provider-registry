@@ -324,7 +324,7 @@ paths:
       tags:
         - Transformation Management
       summary: Create a Transformation
-      description: Creates a new transformation.
+      description: Creates a new transformation. For Quickstart transformations, `transformation_config.schema_name` sets the base name of the destination schemas. Omit it to use the default name. A name that another Quickstart transformation already uses in the destination returns `409 Conflict`.
       operationId: create_transformation
       requestBody:
         content:
@@ -540,7 +540,7 @@ paths:
       tags:
         - Transformation Management
       summary: Update a Transformation
-      description: Updates the transformation if a valid identifier is provided.
+      description: Updates the transformation if a valid identifier is provided. For Quickstart transformations, `transformation_config.configurable_variables` replaces all existing variable values and flags all models for a full refresh on the next run. To clear all variable values, pass an empty object `{}`. `null` is not accepted. Omit the field to leave the variables unchanged. `transformation_config.schema_name` changes the base name of the destination schemas used from the next run and flags all models for a full refresh. It does not rename or remove the existing schemas in the destination. Sending the current name is not a change. Omit the field to keep the current name.
       operationId: update_transformation
       parameters:
         - name: transformation_id
@@ -723,7 +723,7 @@ components:
             - DBT_CORE
         run_tests:
           type: boolean
-          description: The boolean flag specifies if the project should be tested after creation or update operation
+          description: The boolean flag defining if the project should be tested after creation or update operation
         project_config:
           type: object
           description: Depends on `type` (DBT_CORE).
@@ -756,6 +756,12 @@ components:
               items:
                 type: string
                 description: ''
+            use_latest_patch_version:
+              type: boolean
+              description: The boolean flag defining if the project should run on the latest patch version of its dbt minor version. The value `false` requires a full `dbt_version`, for example `1.10.20`. The default value is `true`. This field is in Private Preview
+            should_run_dbt_deps:
+              type: boolean
+              description: The boolean flag defining if the `dbt deps` command should install the dbt packages before each transformation run. The default value is `true`
     TransformationProjectDetailsResponse:
       type: object
       properties:
@@ -794,6 +800,7 @@ components:
           description: The setup tests results
           items:
             $ref: '#/components/schemas/SetupTestResultResponse'
+          x-terraform-ignore: setup_tests are execution results surfaced as Terraform diagnostics, not persisted desired state
         project_config:
           type: object
           description: Depends on `type` (DBT_CORE).
@@ -826,6 +833,12 @@ components:
               items:
                 type: string
                 description: ''
+            use_latest_patch_version:
+              type: boolean
+              description: The boolean flag defining if the project should run on the latest patch version of its dbt minor version. The value `false` requires a full `dbt_version`, for example `1.10.20`. The default value is `true`. This field is in Private Preview
+            should_run_dbt_deps:
+              type: boolean
+              description: The boolean flag defining if the `dbt deps` command should install the dbt packages before each transformation run. The default value is `true`
             public_key:
               type: string
               description: The public key used to grant Fivetran SSH access to the dbt project Git repository
@@ -834,11 +847,17 @@ components:
       properties:
         run_tests:
           type: boolean
-          description: The boolean flag specifies if the project should be tested after creation or update operation
+          description: The boolean flag defining if the project should be tested after creation or update operation
         project_config:
           type: object
           description: Depends on `type` (DBT_CORE).
           properties:
+            dbt_version:
+              type: string
+              description: The version of dbt that should run the project
+            git_remote_url:
+              type: string
+              description: The Git remote URL of your dbt project
             folder_path:
               type: string
               description: The path to the folder in the Git repo where your dbt project is stored.
@@ -858,6 +877,12 @@ components:
               items:
                 type: string
                 description: ''
+            use_latest_patch_version:
+              type: boolean
+              description: The boolean flag defining if the project should run on the latest patch version of its dbt minor version. The value `false` requires a full `dbt_version`, for example `1.10.20`. The default value is `true`. This field is in Private Preview
+            should_run_dbt_deps:
+              type: boolean
+              description: The boolean flag defining if the `dbt deps` command should install the dbt packages before each transformation run. The default value is `true`
     TransformationResponse:
       required:
         - created_at
@@ -887,6 +912,7 @@ components:
             - BLOCKED
             - CANCELED
             - PARTIALLY_SUCCEEDED
+            - RESCHEDULED
         schedule:
           description: The transformation schedule
           required:
@@ -938,7 +964,7 @@ components:
             connection_ids:
               uniqueItems: true
               type: array
-              description: 'The list of connection IDs that the Transformation for dbt depends on when using the integrated schedule (`schedule_type: INTEGRATED`) or custom schedules (`schedule_type: TIME_OF_DAY` or `schedule_type: INTERVAL`)  with smart syncing enabled (`smart_syncing: true`). These connections must belong to the same group as the dbt project. This field should not be used for Quickstart transformations.'
+              description: 'The list of connection IDs that the Transformation for dbt depends on when using the integrated schedule (`schedule_type: INTEGRATED`) or custom schedules (`schedule_type: TIME_OF_DAY` or `schedule_type: INTERVAL`) with smart syncing enabled (`smart_syncing: true`). A connection with a custom connection time zone can''t be included. These connections must belong to the same group as the dbt project. This field should not be used for Quickstart transformations.'
               example:
                 - connection_id
               items:
@@ -979,11 +1005,13 @@ components:
           description: The timestamp when the transformation was started last time
           format: date-time
           example: '2024-01-02T00:00:00.000001Z'
+          x-terraform-ignore: run timestamp reported by the server, not user-managed configuration
         last_ended_at:
           type: string
           description: The timestamp when the transformation was ended last time
           format: date-time
           example: '2024-01-02T00:00:00.000001Z'
+          x-terraform-ignore: run timestamp reported by the server, not user-managed configuration
         output_model_names:
           uniqueItems: true
           type: array
@@ -1018,7 +1046,7 @@ components:
               description: The Quickstart transformation package name
             connection_ids:
               type: array
-              description: 'The list of connection IDs that the Quickstart transformation depends on when using the integrated schedule (`schedule_type: INTEGRATED`) or custom schedules (`schedule_type: TIME_OF_DAY` or `schedule_type: INTERVAL`)  with smart syncing enabled (`smart_syncing: true`). This is also used to auto-detect `package_name` if it is not provided. This field should not be used for Transformations for dbt.'
+              description: 'The list of connection IDs that the Quickstart transformation depends on when using the integrated schedule (`schedule_type: INTEGRATED`) or custom schedules (`schedule_type: TIME_OF_DAY` or `schedule_type: INTERVAL`) with smart syncing enabled (`smart_syncing: true`). A connection with a custom connection time zone can''t be included in this list for Quickstart transformations with integrated or custom schedules with smart syncing enabled. This is also used to auto-detect `package_name` if it is not provided. This field should not be used for Transformations for dbt.'
               items:
                 type: string
                 description: ''
@@ -1037,6 +1065,9 @@ components:
             group_id:
               type: string
               description: The destination group identifier to run the Quickstart transformation against. Required only when it differs from the connections' own group, for example, when the connections land data through Managed Data Lake Service (MDLS) and this group is linked to it. Defaults to the connections' own group.
+            schema_name:
+              type: string
+              description: 'The base name of the destination schemas that the Quickstart transformation writes to. It is not a schema itself: Fivetran adds a suffix to it, writing staging and intermediate models to `<schema_name>_staging` and output models to `<schema_name>_reports`. For example, `hubspot` creates the `hubspot_staging` and `hubspot_reports` schemas. Transformations created before this naming scheme may use different schema names until `schema_name` is changed. The name must start with a letter or underscore, contain only letters, digits, and underscores, and leave room for the suffix within the destination''s schema name length limit.'
     NewTransformationRequest:
       type: object
       properties:
@@ -1077,7 +1108,7 @@ components:
               description: The Quickstart transformation package name
             connection_ids:
               type: array
-              description: 'The list of connection IDs that the Quickstart transformation depends on when using the integrated schedule (`schedule_type: INTEGRATED`) or custom schedules (`schedule_type: TIME_OF_DAY` or `schedule_type: INTERVAL`)  with smart syncing enabled (`smart_syncing: true`). This is also used to auto-detect `package_name` if it is not provided. This field should not be used for Transformations for dbt.'
+              description: 'The list of connection IDs that the Quickstart transformation depends on when using the integrated schedule (`schedule_type: INTEGRATED`) or custom schedules (`schedule_type: TIME_OF_DAY` or `schedule_type: INTERVAL`) with smart syncing enabled (`smart_syncing: true`). A connection with a custom connection time zone can''t be included in this list for Quickstart transformations with integrated or custom schedules with smart syncing enabled. This is also used to auto-detect `package_name` if it is not provided. This field should not be used for Transformations for dbt.'
               items:
                 type: string
                 description: ''
@@ -1093,6 +1124,9 @@ components:
             group_id:
               type: string
               description: The destination group identifier to run the Quickstart transformation against. Required only when it differs from the connections' own group, for example, when the connections land data through Managed Data Lake Service (MDLS) and this group is linked to it. Defaults to the connections' own group.
+            schema_name:
+              type: string
+              description: 'The base name of the destination schemas that the Quickstart transformation writes to. It is not a schema itself: Fivetran adds a suffix to it, writing staging and intermediate models to `<schema_name>_staging` and output models to `<schema_name>_reports`. For example, `hubspot` creates the `hubspot_staging` and `hubspot_reports` schemas. Transformations created before this naming scheme may use different schema names until `schema_name` is changed. The name must start with a letter or underscore, contain only letters, digits, and underscores, and leave room for the suffix within the destination''s schema name length limit.'
     TransformationPackageMetadataResponse:
       required:
         - id
@@ -1168,6 +1202,9 @@ components:
             group_id:
               type: string
               description: The destination group identifier to run the Quickstart transformation against. Required only when it differs from the connections' own group, for example, when the connections land data through Managed Data Lake Service (MDLS) and this group is linked to it. Defaults to the connections' own group.
+            schema_name:
+              type: string
+              description: 'The base name of the destination schemas that the Quickstart transformation writes to. It is not a schema itself: Fivetran adds a suffix to it, writing staging and intermediate models to `<schema_name>_staging` and output models to `<schema_name>_reports`. For example, `hubspot` creates the `hubspot_staging` and `hubspot_reports` schemas. Transformations created before this naming scheme may use different schema names until `schema_name` is changed. The name must start with a letter or underscore, contain only letters, digits, and underscores, and leave room for the suffix within the destination''s schema name length limit.'
     RunTransformationRequest:
       type: object
       properties:
@@ -1251,7 +1288,7 @@ components:
         connection_ids:
           uniqueItems: true
           type: array
-          description: 'The list of connection IDs that the Transformation for dbt depends on when using the integrated schedule (`schedule_type: INTEGRATED`) or custom schedules (`schedule_type: TIME_OF_DAY` or `schedule_type: INTERVAL`)  with smart syncing enabled (`smart_syncing: true`). These connections must belong to the same group as the dbt project. This field should not be used for Quickstart transformations.'
+          description: 'The list of connection IDs that the Transformation for dbt depends on when using the integrated schedule (`schedule_type: INTEGRATED`) or custom schedules (`schedule_type: TIME_OF_DAY` or `schedule_type: INTERVAL`) with smart syncing enabled (`smart_syncing: true`). A connection with a custom connection time zone can''t be included. These connections must belong to the same group as the dbt project. This field should not be used for Quickstart transformations.'
           example:
             - connection_id
           items:
