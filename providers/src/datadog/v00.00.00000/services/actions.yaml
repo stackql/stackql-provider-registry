@@ -1126,13 +1126,14 @@ paths:
       summary: List execution policies
       tags:
         - Execution Policy
+      x-pagination:
+        limitParam: page[size]
+        pageParam: page[number]
+        resultsPath: data
       x-permission:
         operator: OR
         permissions:
           - execution_groups_read
-      x-unstable: |-
-        **Note**: This endpoint is in preview and is subject to change.
-        If you have any feedback, contact [Datadog support](https://docs.datadoghq.com/help/).
     post:
       description: Create a new execution policy.
       operationId: CreateExecutionPolicy
@@ -1203,9 +1204,6 @@ paths:
         operator: OR
         permissions:
           - execution_groups_write
-      x-unstable: |-
-        **Note**: This endpoint is in preview and is subject to change.
-        If you have any feedback, contact [Datadog support](https://docs.datadoghq.com/help/).
   /api/v2/actions/execution-policies/{policy_id}:
     delete:
       description: Delete a specific execution policy.
@@ -1236,9 +1234,6 @@ paths:
         operator: OR
         permissions:
           - execution_groups_write
-      x-unstable: |-
-        **Note**: This endpoint is in preview and is subject to change.
-        If you have any feedback, contact [Datadog support](https://docs.datadoghq.com/help/).
     get:
       description: Retrieve an existing execution policy by ID.
       operationId: GetExecutionPolicy
@@ -1291,9 +1286,6 @@ paths:
         operator: OR
         permissions:
           - execution_groups_read
-      x-unstable: |-
-        **Note**: This endpoint is in preview and is subject to change.
-        If you have any feedback, contact [Datadog support](https://docs.datadoghq.com/help/).
     put:
       description: |-
         Update an existing execution policy.
@@ -1375,9 +1367,6 @@ paths:
         operator: OR
         permissions:
           - execution_groups_write
-      x-unstable: |-
-        **Note**: This endpoint is in preview and is subject to change.
-        If you have any feedback, contact [Datadog support](https://docs.datadoghq.com/help/).
 components:
   schemas:
     DatastoreArray:
@@ -1563,12 +1552,18 @@ components:
         - INTEGRATION_KUBERNETES
         - INTEGRATION_SCRIPT
         - INTEGRATION_REMOTE_ACTION
+        - INTEGRATION_SLACK
+        - INTEGRATION_AWS
+        - INTEGRATION_AZURE
       example: INTEGRATION_SCRIPT
       type: string
       x-enum-varnames:
         - INTEGRATION_KUBERNETES
         - INTEGRATION_SCRIPT
         - INTEGRATION_REMOTE_ACTION
+        - INTEGRATION_SLACK
+        - INTEGRATION_AWS
+        - INTEGRATION_AZURE
     ExecutionPolicyEffect:
       description: Whether the policy allows or denies matching actions.
       enum:
@@ -1630,21 +1625,6 @@ components:
       required:
         - type
       type: object
-    APIErrorResponse:
-      description: API error response.
-      properties:
-        errors:
-          description: A list of errors.
-          example:
-            - Bad Request
-          items:
-            description: A list of items.
-            example: Bad Request
-            type: string
-          type: array
-      required:
-        - errors
-      type: object
     CreateAppsDatastoreRequestData:
       description: Data wrapper containing the configuration needed to create a new datastore.
       properties:
@@ -1672,6 +1652,10 @@ components:
     JSONAPIErrorItem:
       description: API error response body
       properties:
+        code:
+          description: An application-specific error code.
+          example: invalid_request
+          type: string
         detail:
           description: A human-readable explanation specific to this occurrence of the error.
           example: Missing required attribute in body
@@ -2130,6 +2114,8 @@ components:
     ActionConnectionAttributes:
       description: The definition of `ActionConnectionAttributes` object.
       properties:
+        external_secrets_manager:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManager'
         integration:
           $ref: '#/components/schemas/ActionConnectionIntegration'
         name:
@@ -2163,6 +2149,8 @@ components:
     ActionConnectionAttributesUpdate:
       description: The definition of `ActionConnectionAttributesUpdate` object.
       properties:
+        external_secrets_manager:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManager'
         integration:
           $ref: '#/components/schemas/ActionConnectionIntegrationUpdate'
         name:
@@ -2327,7 +2315,11 @@ components:
         - type
       type: object
     UpdateAppsDatastoreItemRequestDataAttributesItemChanges:
-      description: Changes to apply to a datastore item using set operations.
+      additionalProperties: {}
+      description: |-
+        Changes to apply to a datastore item using set operations.
+        Top-level keys other than `ops_set` are treated as implicit set operations, so `{"status": "active"}` is equivalent to `{"ops_set": {"status": "active"}}`.
+        Keys starting with `ops_` other than `ops_set` are rejected.
       properties:
         ops_set:
           additionalProperties: {}
@@ -2357,6 +2349,26 @@ components:
         type: object
       maxItems: 100
       type: array
+    ActionConnectionAWSSecretsManager:
+      description: AWS Secrets Manager settings shared by the credential references on a `DATACENTER` connection. These settings are required whenever a field uses an AWS Secrets Manager reference.
+      nullable: true
+      properties:
+        connection_id:
+          description: ID of the AWS connection used to retrieve secrets. This connection must be in the same Datadog organization.
+          example: 00000000-0000-0000-0000-000000000001
+          type: string
+        region:
+          description: AWS region containing the referenced secrets.
+          example: us-east-1
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+      required:
+        - type
+        - connection_id
+        - region
+      type: object
     ActionConnectionIntegration:
       description: The definition of `ActionConnectionIntegration` object.
       properties:
@@ -2393,8 +2405,8 @@ components:
         action_fqns:
           description: |-
             The fully qualified action names this policy matches. Use `*` to match all actions
-            of the integration, or a fully qualified name prefixed with the integration's action
-            namespace (for example `com.datadoghq.script.*` for the Script integration).
+            of the integration, or a fully qualified name prefixed with the action
+            namespace of the integration (for example `com.datadoghq.script.*` for the Script integration).
           example:
             - com.datadoghq.script.*
           items:
@@ -2408,22 +2420,32 @@ components:
       type: object
     ExecutionPolicyScope:
       description: |-
-        Restricts where the policy applies. At most one of `kubernetes`, `scripts`,
-        or `remote_action_rshell` can be set. An empty object means the policy has
-        no scope restriction.
+        Restricts where the policy applies. At most one scope type can be set,
+        and it must match the integration of the action pattern. An empty object means
+        the policy has no scope restriction.
       properties:
+        aws:
+          $ref: '#/components/schemas/ExecutionPolicyAWSScope'
+        azure:
+          $ref: '#/components/schemas/ExecutionPolicyAzureScope'
         kubernetes:
           $ref: '#/components/schemas/ExecutionPolicyKubernetesScope'
         remote_action_rshell:
           $ref: '#/components/schemas/ExecutionPolicyRemoteActionRshellScope'
         scripts:
           $ref: '#/components/schemas/ExecutionPolicyScriptScope'
+        slack:
+          $ref: '#/components/schemas/ExecutionPolicySlackScope'
       type: object
     ExecutionPolicyTarget:
-      description: A target this policy is scoped to, expressed as a set of Agent tags.
+      description: A target this policy is scoped to, expressed as a set of tags.
       properties:
         agent_tags:
-          description: The Agent tags identifying the target.
+          description: |-
+            The tags identifying the resource target. For on-premises actions,
+            such as Kubernetes actions, use agent tags to select the target Agents.
+            For AWS, use `aws_integration_id:<account-integration-uuid>`. For Azure,
+            use `azure_tenant_id:<tenant-id>` and `azure_client_id:<client-id>`.
           example:
             - env:prod
           items:
@@ -2437,6 +2459,14 @@ components:
       required:
         - agent_tags
       type: object
+    ActionConnectionAWSSecretsManagerType:
+      description: AWS Secrets Manager secret backend.
+      enum:
+        - aws_secrets_manager
+      example: aws_secrets_manager
+      type: string
+      x-enum-varnames:
+        - AWS_SECRETS_MANAGER
     AWSIntegration:
       description: The definition of `AWSIntegration` object.
       properties:
@@ -2576,6 +2606,17 @@ components:
           $ref: '#/components/schemas/GeminiCredentials'
         type:
           $ref: '#/components/schemas/GeminiIntegrationType'
+      required:
+        - type
+        - credentials
+      type: object
+    GithubIntegration:
+      description: GitHub connection integration.
+      properties:
+        credentials:
+          $ref: '#/components/schemas/GithubCredentials'
+        type:
+          $ref: '#/components/schemas/GithubIntegrationType'
       required:
         - type
         - credentials
@@ -2836,6 +2877,16 @@ components:
       required:
         - type
       type: object
+    GithubIntegrationUpdate:
+      description: GitHub connection integration update.
+      properties:
+        credentials:
+          $ref: '#/components/schemas/GithubCredentialsUpdate'
+        type:
+          $ref: '#/components/schemas/GithubIntegrationType'
+      required:
+        - type
+      type: object
     GitlabIntegrationUpdate:
       description: The definition of the `GitlabIntegrationUpdate` object.
       properties:
@@ -2950,6 +3001,28 @@ components:
       required:
         - type
       type: object
+    ExecutionPolicyAWSScope:
+      description: Restricts the policy to specific AWS regions.
+      properties:
+        rules:
+          description: The AWS scope rules.
+          items:
+            $ref: '#/components/schemas/ExecutionPolicyAWSScopeRule'
+          type: array
+      required:
+        - rules
+      type: object
+    ExecutionPolicyAzureScope:
+      description: Restricts the policy to specific Azure subscriptions.
+      properties:
+        rules:
+          description: The Azure scope rules.
+          items:
+            $ref: '#/components/schemas/ExecutionPolicyAzureScopeRule'
+          type: array
+      required:
+        - rules
+      type: object
     ExecutionPolicyKubernetesScope:
       description: Restricts the policy to specific Kubernetes namespaces.
       properties:
@@ -2979,6 +3052,18 @@ components:
           description: The script scope rules.
           items:
             $ref: '#/components/schemas/ExecutionPolicyScriptScopeRule'
+          type: array
+      required:
+        - rules
+      type: object
+    ExecutionPolicySlackScope:
+      description: Restricts the policy to specific Slack private channel names.
+      properties:
+        rules:
+          description: The Slack scope rules.
+          items:
+            $ref: '#/components/schemas/ExecutionPolicySlackScopeRule'
+          minItems: 1
           type: array
       required:
         - rules
@@ -3024,9 +3109,7 @@ components:
       description: The definition of the `AnthropicCredentials` object.
       properties:
         api_token:
-          description: The `AnthropicAPIKey` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/AnthropicAPIKeyApiToken'
         type:
           $ref: '#/components/schemas/AnthropicAPIKeyType'
       required:
@@ -3045,9 +3128,7 @@ components:
       description: The definition of the `AsanaCredentials` object.
       properties:
         access_token:
-          description: The `AsanaAccessToken` `access_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/AsanaAccessTokenAccessToken'
         type:
           $ref: '#/components/schemas/AsanaAccessTokenType'
       required:
@@ -3100,9 +3181,7 @@ components:
       description: The definition of the `CircleCICredentials` object.
       properties:
         api_token:
-          description: The `CircleCIAPIKey` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/CircleCIAPIKeyApiToken'
         type:
           $ref: '#/components/schemas/CircleCIAPIKeyType'
       required:
@@ -3121,9 +3200,7 @@ components:
       description: The definition of the `ClickupCredentials` object.
       properties:
         api_token:
-          description: The `ClickupAPIKey` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/ClickupAPIKeyApiToken'
         type:
           $ref: '#/components/schemas/ClickupAPIKeyType'
       required:
@@ -3142,19 +3219,13 @@ components:
       description: The definition of the `CloudflareCredentials` object.
       properties:
         api_token:
-          description: The `CloudflareAPIToken` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/CloudflareAPITokenApiToken'
         type:
           $ref: '#/components/schemas/CloudflareAPITokenType'
         auth_email:
-          description: The `CloudflareGlobalAPIToken` `auth_email`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/CloudflareGlobalAPITokenAuthEmail'
         global_api_key:
-          description: The `CloudflareGlobalAPIToken` `global_api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/CloudflareGlobalAPITokenGlobalApiKey'
       required:
         - type
         - api_token
@@ -3173,17 +3244,11 @@ components:
       description: The definition of the `ConfigCatCredentials` object.
       properties:
         api_password:
-          description: The `ConfigCatSDKKey` `api_password`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/ConfigCatSDKKeyApiPassword'
         api_username:
-          description: The `ConfigCatSDKKey` `api_username`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/ConfigCatSDKKeyApiUsername'
         sdk_key:
-          description: The `ConfigCatSDKKey` `sdk_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/ConfigCatSDKKeySdkKey'
         type:
           $ref: '#/components/schemas/ConfigCatSDKKeyType'
       required:
@@ -3204,20 +3269,13 @@ components:
       description: The definition of the `DatadogCredentials` object.
       properties:
         api_key:
-          description: The `DatadogAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeyApiKey'
         app_key:
-          description: The `DatadogAPIKey` `app_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeyAppKey'
         datacenter:
-          description: The `DatadogAPIKey` `datacenter`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeyDatacenter'
         subdomain:
-          description: Custom subdomain used for Datadog URLs generated with this Connection. For example, if this org uses `https://acme.datadoghq.com` to access Datadog, set this field to `acme`. If this field is omitted, generated URLs will use the default site URL for its datacenter (see [https://docs.datadoghq.com/getting_started/site](https://docs.datadoghq.com/getting_started/site)).
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeySubdomain'
         type:
           $ref: '#/components/schemas/DatadogAPIKeyType'
       required:
@@ -3238,9 +3296,7 @@ components:
       description: The definition of the `FastlyCredentials` object.
       properties:
         api_key:
-          description: The `FastlyAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/FastlyAPIKeyApiKey'
         type:
           $ref: '#/components/schemas/FastlyAPIKeyType'
       required:
@@ -3259,13 +3315,9 @@ components:
       description: The definition of the `FreshserviceCredentials` object.
       properties:
         api_key:
-          description: The `FreshserviceAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/FreshserviceAPIKeyApiKey'
         domain:
-          description: The `FreshserviceAPIKey` `domain`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/FreshserviceAPIKeyDomain'
         type:
           $ref: '#/components/schemas/FreshserviceAPIKeyType'
       required:
@@ -3285,13 +3337,9 @@ components:
       description: The definition of the `GCPCredentials` object.
       properties:
         private_key:
-          description: The `GCPServiceAccount` `private_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/GCPServiceAccountPrivateKey'
         service_account_email:
-          description: The `GCPServiceAccount` `service_account_email`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/GCPServiceAccountServiceAccountEmail'
         type:
           $ref: '#/components/schemas/GCPServiceAccountCredentialType'
       required:
@@ -3311,9 +3359,7 @@ components:
       description: The definition of the `GeminiCredentials` object.
       properties:
         api_key:
-          description: The `GeminiAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/GeminiAPIKeyApiKey'
         type:
           $ref: '#/components/schemas/GeminiAPIKeyType'
       required:
@@ -3328,13 +3374,41 @@ components:
       type: string
       x-enum-varnames:
         - GEMINI
+    GithubCredentials:
+      description: Supported GitHub connection credentials.
+      properties:
+        github_app_id:
+          $ref: '#/components/schemas/GithubAppGithubAppId'
+        github_installation_id:
+          $ref: '#/components/schemas/GithubAppGithubInstallationId'
+        hostname:
+          $ref: '#/components/schemas/GithubAppHostname'
+        private_key:
+          $ref: '#/components/schemas/GithubAppPrivateKey'
+        type:
+          $ref: '#/components/schemas/GithubAppType'
+        access_token:
+          $ref: '#/components/schemas/GithubPersonalAccessTokenAccessToken'
+      required:
+        - type
+        - github_app_id
+        - github_installation_id
+        - private_key
+        - access_token
+      type: object
+    GithubIntegrationType:
+      description: The GitHub integration type.
+      enum:
+        - Github
+      example: Github
+      type: string
+      x-enum-varnames:
+        - GITHUB
     GitlabCredentials:
       description: The definition of the `GitlabCredentials` object.
       properties:
         api_token:
-          description: The `GitlabAPIKey` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/GitlabAPIKeyApiToken'
         type:
           $ref: '#/components/schemas/GitlabAPIKeyType'
       required:
@@ -3353,9 +3427,7 @@ components:
       description: The definition of the `GreyNoiseCredentials` object.
       properties:
         api_key:
-          description: The `GreyNoiseAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/GreyNoiseAPIKeyApiKey'
         type:
           $ref: '#/components/schemas/GreyNoiseAPIKeyType'
       required:
@@ -3379,6 +3451,12 @@ components:
           description: The `HTTPTokenAuth` `headers`.
           items:
             $ref: '#/components/schemas/HTTPHeader'
+          type: array
+        http_tokens:
+          description: HTTP authentication tokens returned by the API. Use `tokens` when creating or updating tokens.
+          items:
+            $ref: '#/components/schemas/HTTPTokenResponse'
+          readOnly: true
           type: array
         tokens:
           description: The `HTTPTokenAuth` `tokens`.
@@ -3407,9 +3485,7 @@ components:
       description: The definition of the `LaunchDarklyCredentials` object.
       properties:
         api_token:
-          description: The `LaunchDarklyAPIKey` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/LaunchDarklyAPIKeyApiToken'
         type:
           $ref: '#/components/schemas/LaunchDarklyAPIKeyType'
       required:
@@ -3428,9 +3504,7 @@ components:
       description: The definition of the `NotionCredentials` object.
       properties:
         api_token:
-          description: The `NotionAPIKey` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/NotionAPIKeyApiToken'
         type:
           $ref: '#/components/schemas/NotionAPIKeyType'
       required:
@@ -3449,13 +3523,9 @@ components:
       description: The definition of the `OktaCredentials` object.
       properties:
         api_token:
-          description: The `OktaAPIToken` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/OktaAPITokenApiToken'
         domain:
-          description: The `OktaAPIToken` `domain`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/OktaAPITokenDomain'
         type:
           $ref: '#/components/schemas/OktaAPITokenType'
       required:
@@ -3475,9 +3545,7 @@ components:
       description: The definition of the `OpenAICredentials` object.
       properties:
         api_token:
-          description: The `OpenAIAPIKey` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/OpenAIAPIKeyApiToken'
         type:
           $ref: '#/components/schemas/OpenAIAPIKeyType'
       required:
@@ -3496,19 +3564,13 @@ components:
       description: The definition of the `ServiceNowCredentials` object.
       properties:
         instance:
-          description: The `ServiceNowBasicAuth` `instance`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/ServiceNowBasicAuthInstance'
         password:
-          description: The `ServiceNowBasicAuth` `password`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/ServiceNowBasicAuthPassword'
         type:
           $ref: '#/components/schemas/ServiceNowBasicAuthType'
         username:
-          description: The `ServiceNowBasicAuth` `username`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/ServiceNowBasicAuthUsername'
       required:
         - type
         - instance
@@ -3527,9 +3589,7 @@ components:
       description: The definition of the `SplitCredentials` object.
       properties:
         api_key:
-          description: The `SplitAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/SplitAPIKeyApiKey'
         type:
           $ref: '#/components/schemas/SplitAPIKeyType'
       required:
@@ -3548,9 +3608,7 @@ components:
       description: The definition of the `StatsigCredentials` object.
       properties:
         api_key:
-          description: The `StatsigAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/StatsigAPIKeyApiKey'
         type:
           $ref: '#/components/schemas/StatsigAPIKeyType'
       required:
@@ -3569,9 +3627,7 @@ components:
       description: The definition of the `VirusTotalCredentials` object.
       properties:
         api_key:
-          description: The `VirusTotalAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/VirusTotalAPIKeyApiKey'
         type:
           $ref: '#/components/schemas/VirusTotalAPIKeyType'
       required:
@@ -3610,8 +3666,7 @@ components:
       description: The definition of the `AnthropicCredentialsUpdate` object.
       properties:
         api_token:
-          description: The `AnthropicAPIKeyUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/AnthropicAPIKeyUpdateApiToken'
         type:
           $ref: '#/components/schemas/AnthropicAPIKeyType'
       required:
@@ -3621,8 +3676,7 @@ components:
       description: The definition of the `AsanaCredentialsUpdate` object.
       properties:
         access_token:
-          description: The `AsanaAccessTokenUpdate` `access_token`.
-          type: string
+          $ref: '#/components/schemas/AsanaAccessTokenUpdateAccessToken'
         type:
           $ref: '#/components/schemas/AsanaAccessTokenType'
       required:
@@ -3652,8 +3706,7 @@ components:
       description: The definition of the `CircleCICredentialsUpdate` object.
       properties:
         api_token:
-          description: The `CircleCIAPIKeyUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/CircleCIAPIKeyUpdateApiToken'
         type:
           $ref: '#/components/schemas/CircleCIAPIKeyType'
       required:
@@ -3663,8 +3716,7 @@ components:
       description: The definition of the `ClickupCredentialsUpdate` object.
       properties:
         api_token:
-          description: The `ClickupAPIKeyUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/ClickupAPIKeyUpdateApiToken'
         type:
           $ref: '#/components/schemas/ClickupAPIKeyType'
       required:
@@ -3674,16 +3726,13 @@ components:
       description: The definition of the `CloudflareCredentialsUpdate` object.
       properties:
         api_token:
-          description: The `CloudflareAPITokenUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/CloudflareAPITokenUpdateApiToken'
         type:
           $ref: '#/components/schemas/CloudflareAPITokenType'
         auth_email:
-          description: The `CloudflareGlobalAPITokenUpdate` `auth_email`.
-          type: string
+          $ref: '#/components/schemas/CloudflareGlobalAPITokenUpdateAuthEmail'
         global_api_key:
-          description: The `CloudflareGlobalAPITokenUpdate` `global_api_key`.
-          type: string
+          $ref: '#/components/schemas/CloudflareGlobalAPITokenUpdateGlobalApiKey'
       required:
         - type
       type: object
@@ -3691,14 +3740,11 @@ components:
       description: The definition of the `ConfigCatCredentialsUpdate` object.
       properties:
         api_password:
-          description: The `ConfigCatSDKKeyUpdate` `api_password`.
-          type: string
+          $ref: '#/components/schemas/ConfigCatSDKKeyUpdateApiPassword'
         api_username:
-          description: The `ConfigCatSDKKeyUpdate` `api_username`.
-          type: string
+          $ref: '#/components/schemas/ConfigCatSDKKeyUpdateApiUsername'
         sdk_key:
-          description: The `ConfigCatSDKKeyUpdate` `sdk_key`.
-          type: string
+          $ref: '#/components/schemas/ConfigCatSDKKeyUpdateSdkKey'
         type:
           $ref: '#/components/schemas/ConfigCatSDKKeyType'
       required:
@@ -3708,17 +3754,13 @@ components:
       description: The definition of the `DatadogCredentialsUpdate` object.
       properties:
         api_key:
-          description: The `DatadogAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeyUpdateApiKey'
         app_key:
-          description: The `DatadogAPIKeyUpdate` `app_key`.
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeyUpdateAppKey'
         datacenter:
-          description: The `DatadogAPIKeyUpdate` `datacenter`.
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeyUpdateDatacenter'
         subdomain:
-          description: Custom subdomain used for Datadog URLs generated with this Connection. For example, if this org uses `https://acme.datadoghq.com` to access Datadog, set this field to `acme`. If this field is omitted, generated URLs will use the default site URL for its datacenter (see [https://docs.datadoghq.com/getting_started/site](https://docs.datadoghq.com/getting_started/site)).
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeySubdomain'
         type:
           $ref: '#/components/schemas/DatadogAPIKeyType'
       required:
@@ -3728,8 +3770,7 @@ components:
       description: The definition of the `FastlyCredentialsUpdate` object.
       properties:
         api_key:
-          description: The `FastlyAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/FastlyAPIKeyUpdateApiKey'
         type:
           $ref: '#/components/schemas/FastlyAPIKeyType'
       required:
@@ -3739,11 +3780,9 @@ components:
       description: The definition of the `FreshserviceCredentialsUpdate` object.
       properties:
         api_key:
-          description: The `FreshserviceAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/FreshserviceAPIKeyUpdateApiKey'
         domain:
-          description: The `FreshserviceAPIKeyUpdate` `domain`.
-          type: string
+          $ref: '#/components/schemas/FreshserviceAPIKeyUpdateDomain'
         type:
           $ref: '#/components/schemas/FreshserviceAPIKeyType'
       required:
@@ -3753,11 +3792,9 @@ components:
       description: The definition of the `GCPCredentialsUpdate` object.
       properties:
         private_key:
-          description: The `GCPServiceAccountUpdate` `private_key`.
-          type: string
+          $ref: '#/components/schemas/GCPServiceAccountUpdatePrivateKey'
         service_account_email:
-          description: The `GCPServiceAccountUpdate` `service_account_email`.
-          type: string
+          $ref: '#/components/schemas/GCPServiceAccountUpdateServiceAccountEmail'
         type:
           $ref: '#/components/schemas/GCPServiceAccountCredentialType'
       required:
@@ -3767,10 +3804,27 @@ components:
       description: The definition of the `GeminiCredentialsUpdate` object.
       properties:
         api_key:
-          description: The `GeminiAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/GeminiAPIKeyUpdateApiKey'
         type:
           $ref: '#/components/schemas/GeminiAPIKeyType'
+      required:
+        - type
+      type: object
+    GithubCredentialsUpdate:
+      description: Supported GitHub connection credentials for an update.
+      properties:
+        github_app_id:
+          $ref: '#/components/schemas/GithubAppUpdateGithubAppId'
+        github_installation_id:
+          $ref: '#/components/schemas/GithubAppUpdateGithubInstallationId'
+        hostname:
+          $ref: '#/components/schemas/GithubAppUpdateHostname'
+        private_key:
+          $ref: '#/components/schemas/GithubAppUpdatePrivateKey'
+        type:
+          $ref: '#/components/schemas/GithubAppType'
+        access_token:
+          $ref: '#/components/schemas/GithubPersonalAccessTokenUpdateAccessToken'
       required:
         - type
       type: object
@@ -3778,8 +3832,7 @@ components:
       description: The definition of the `GitlabCredentialsUpdate` object.
       properties:
         api_token:
-          description: The `GitlabAPIKeyUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/GitlabAPIKeyUpdateApiToken'
         type:
           $ref: '#/components/schemas/GitlabAPIKeyType'
       required:
@@ -3789,8 +3842,7 @@ components:
       description: The definition of the `GreyNoiseCredentialsUpdate` object.
       properties:
         api_key:
-          description: The `GreyNoiseAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/GreyNoiseAPIKeyUpdateApiKey'
         type:
           $ref: '#/components/schemas/GreyNoiseAPIKeyType'
       required:
@@ -3825,8 +3877,7 @@ components:
       description: The definition of the `LaunchDarklyCredentialsUpdate` object.
       properties:
         api_token:
-          description: The `LaunchDarklyAPIKeyUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/LaunchDarklyAPIKeyUpdateApiToken'
         type:
           $ref: '#/components/schemas/LaunchDarklyAPIKeyType'
       required:
@@ -3836,8 +3887,7 @@ components:
       description: The definition of the `NotionCredentialsUpdate` object.
       properties:
         api_token:
-          description: The `NotionAPIKeyUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/NotionAPIKeyUpdateApiToken'
         type:
           $ref: '#/components/schemas/NotionAPIKeyType'
       required:
@@ -3847,11 +3897,9 @@ components:
       description: The definition of the `OktaCredentialsUpdate` object.
       properties:
         api_token:
-          description: The `OktaAPITokenUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/OktaAPITokenUpdateApiToken'
         domain:
-          description: The `OktaAPITokenUpdate` `domain`.
-          type: string
+          $ref: '#/components/schemas/OktaAPITokenUpdateDomain'
         type:
           $ref: '#/components/schemas/OktaAPITokenType'
       required:
@@ -3861,8 +3909,7 @@ components:
       description: The definition of the `OpenAICredentialsUpdate` object.
       properties:
         api_token:
-          description: The `OpenAIAPIKeyUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/OpenAIAPIKeyUpdateApiToken'
         type:
           $ref: '#/components/schemas/OpenAIAPIKeyType'
       required:
@@ -3872,16 +3919,13 @@ components:
       description: The definition of the `ServiceNowCredentialsUpdate` object.
       properties:
         instance:
-          description: The `ServiceNowBasicAuthUpdate` `instance`.
-          type: string
+          $ref: '#/components/schemas/ServiceNowBasicAuthUpdateInstance'
         password:
-          description: The `ServiceNowBasicAuthUpdate` `password`.
-          type: string
+          $ref: '#/components/schemas/ServiceNowBasicAuthUpdatePassword'
         type:
           $ref: '#/components/schemas/ServiceNowBasicAuthType'
         username:
-          description: The `ServiceNowBasicAuthUpdate` `username`.
-          type: string
+          $ref: '#/components/schemas/ServiceNowBasicAuthUpdateUsername'
       required:
         - type
       type: object
@@ -3889,8 +3933,7 @@ components:
       description: The definition of the `SplitCredentialsUpdate` object.
       properties:
         api_key:
-          description: The `SplitAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/SplitAPIKeyUpdateApiKey'
         type:
           $ref: '#/components/schemas/SplitAPIKeyType'
       required:
@@ -3900,8 +3943,7 @@ components:
       description: The definition of the `StatsigCredentialsUpdate` object.
       properties:
         api_key:
-          description: The `StatsigAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/StatsigAPIKeyUpdateApiKey'
         type:
           $ref: '#/components/schemas/StatsigAPIKeyType'
       required:
@@ -3911,12 +3953,37 @@ components:
       description: The definition of the `VirusTotalCredentialsUpdate` object.
       properties:
         api_key:
-          description: The `VirusTotalAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/VirusTotalAPIKeyUpdateApiKey'
         type:
           $ref: '#/components/schemas/VirusTotalAPIKeyType'
       required:
         - type
+      type: object
+    ExecutionPolicyAWSScopeRule:
+      description: A rule restricting an AWS scope to specific regions.
+      properties:
+        target_regions:
+          description: The AWS regions this rule applies to.
+          example:
+            - us-east-1
+          items:
+            type: string
+          type: array
+      required:
+        - target_regions
+      type: object
+    ExecutionPolicyAzureScopeRule:
+      description: A rule restricting an Azure scope to specific subscriptions.
+      properties:
+        target_subscriptions:
+          description: The Azure subscription IDs this rule applies to.
+          example:
+            - 11111111-1111-1111-1111-111111111111
+          items:
+            type: string
+          type: array
+      required:
+        - target_subscriptions
       type: object
     ExecutionPolicyKubernetesScopeRule:
       description: A rule restricting a Kubernetes scope to specific namespaces.
@@ -3960,6 +4027,26 @@ components:
       required:
         - target_script_names
       type: object
+    ExecutionPolicySlackScopeRule:
+      description: A rule restricting a Slack scope to specific private channel names.
+      properties:
+        channel_name_selectors:
+          description: |-
+            The private channel name selectors this rule applies to. Selectors are lowercase private channel names
+            without the leading `#`, and can contain `*` wildcards. Use `*` alone to match any private channel name.
+          example:
+            - incident-*
+          items:
+            maxLength: 80
+            minLength: 1
+            type: string
+          maxItems: 100
+          minItems: 1
+          type: array
+          uniqueItems: true
+      required:
+        - channel_name_selectors
+      type: object
     AWSAssumeRole:
       description: The definition of `AWSAssumeRole` object.
       properties:
@@ -3993,9 +4080,7 @@ components:
       description: The definition of the `AnthropicAPIKey` object.
       properties:
         api_token:
-          description: The `AnthropicAPIKey` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/AnthropicAPIKeyApiToken'
         type:
           $ref: '#/components/schemas/AnthropicAPIKeyType'
       required:
@@ -4006,9 +4091,7 @@ components:
       description: The definition of the `AsanaAccessToken` object.
       properties:
         access_token:
-          description: The `AsanaAccessToken` `access_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/AsanaAccessTokenAccessToken'
         type:
           $ref: '#/components/schemas/AsanaAccessTokenType'
       required:
@@ -4045,9 +4128,7 @@ components:
       description: The definition of the `CircleCIAPIKey` object.
       properties:
         api_token:
-          description: The `CircleCIAPIKey` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/CircleCIAPIKeyApiToken'
         type:
           $ref: '#/components/schemas/CircleCIAPIKeyType'
       required:
@@ -4058,9 +4139,7 @@ components:
       description: The definition of the `ClickupAPIKey` object.
       properties:
         api_token:
-          description: The `ClickupAPIKey` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/ClickupAPIKeyApiToken'
         type:
           $ref: '#/components/schemas/ClickupAPIKeyType'
       required:
@@ -4071,9 +4150,7 @@ components:
       description: The definition of the `CloudflareAPIToken` object.
       properties:
         api_token:
-          description: The `CloudflareAPIToken` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/CloudflareAPITokenApiToken'
         type:
           $ref: '#/components/schemas/CloudflareAPITokenType'
       required:
@@ -4084,13 +4161,9 @@ components:
       description: The definition of the `CloudflareGlobalAPIToken` object.
       properties:
         auth_email:
-          description: The `CloudflareGlobalAPIToken` `auth_email`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/CloudflareGlobalAPITokenAuthEmail'
         global_api_key:
-          description: The `CloudflareGlobalAPIToken` `global_api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/CloudflareGlobalAPITokenGlobalApiKey'
         type:
           $ref: '#/components/schemas/CloudflareGlobalAPITokenType'
       required:
@@ -4102,17 +4175,11 @@ components:
       description: The definition of the `ConfigCatSDKKey` object.
       properties:
         api_password:
-          description: The `ConfigCatSDKKey` `api_password`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/ConfigCatSDKKeyApiPassword'
         api_username:
-          description: The `ConfigCatSDKKey` `api_username`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/ConfigCatSDKKeyApiUsername'
         sdk_key:
-          description: The `ConfigCatSDKKey` `sdk_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/ConfigCatSDKKeySdkKey'
         type:
           $ref: '#/components/schemas/ConfigCatSDKKeyType'
       required:
@@ -4125,20 +4192,13 @@ components:
       description: The definition of the `DatadogAPIKey` object.
       properties:
         api_key:
-          description: The `DatadogAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeyApiKey'
         app_key:
-          description: The `DatadogAPIKey` `app_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeyAppKey'
         datacenter:
-          description: The `DatadogAPIKey` `datacenter`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeyDatacenter'
         subdomain:
-          description: Custom subdomain used for Datadog URLs generated with this Connection. For example, if this org uses `https://acme.datadoghq.com` to access Datadog, set this field to `acme`. If this field is omitted, generated URLs will use the default site URL for its datacenter (see [https://docs.datadoghq.com/getting_started/site](https://docs.datadoghq.com/getting_started/site)).
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeySubdomain'
         type:
           $ref: '#/components/schemas/DatadogAPIKeyType'
       required:
@@ -4151,9 +4211,7 @@ components:
       description: The definition of the `FastlyAPIKey` object.
       properties:
         api_key:
-          description: The `FastlyAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/FastlyAPIKeyApiKey'
         type:
           $ref: '#/components/schemas/FastlyAPIKeyType'
       required:
@@ -4164,13 +4222,9 @@ components:
       description: The definition of the `FreshserviceAPIKey` object.
       properties:
         api_key:
-          description: The `FreshserviceAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/FreshserviceAPIKeyApiKey'
         domain:
-          description: The `FreshserviceAPIKey` `domain`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/FreshserviceAPIKeyDomain'
         type:
           $ref: '#/components/schemas/FreshserviceAPIKeyType'
       required:
@@ -4182,13 +4236,9 @@ components:
       description: The definition of the `GCPServiceAccount` object.
       properties:
         private_key:
-          description: The `GCPServiceAccount` `private_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/GCPServiceAccountPrivateKey'
         service_account_email:
-          description: The `GCPServiceAccount` `service_account_email`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/GCPServiceAccountServiceAccountEmail'
         type:
           $ref: '#/components/schemas/GCPServiceAccountCredentialType'
       required:
@@ -4200,22 +4250,50 @@ components:
       description: The definition of the `GeminiAPIKey` object.
       properties:
         api_key:
-          description: The `GeminiAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/GeminiAPIKeyApiKey'
         type:
           $ref: '#/components/schemas/GeminiAPIKeyType'
       required:
         - type
         - api_key
       type: object
+    GithubApp:
+      description: GitHub App credentials.
+      properties:
+        github_app_id:
+          $ref: '#/components/schemas/GithubAppGithubAppId'
+        github_installation_id:
+          $ref: '#/components/schemas/GithubAppGithubInstallationId'
+        hostname:
+          $ref: '#/components/schemas/GithubAppHostname'
+        private_key:
+          $ref: '#/components/schemas/GithubAppPrivateKey'
+        type:
+          $ref: '#/components/schemas/GithubAppType'
+      required:
+        - type
+        - github_app_id
+        - github_installation_id
+        - private_key
+      type: object
+    GithubPersonalAccessToken:
+      description: GitHub personal access token credentials.
+      properties:
+        access_token:
+          $ref: '#/components/schemas/GithubPersonalAccessTokenAccessToken'
+        hostname:
+          $ref: '#/components/schemas/GithubPersonalAccessTokenHostname'
+        type:
+          $ref: '#/components/schemas/GithubPersonalAccessTokenType'
+      required:
+        - type
+        - access_token
+      type: object
     GitlabAPIKey:
       description: The definition of the `GitlabAPIKey` object.
       properties:
         api_token:
-          description: The `GitlabAPIKey` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/GitlabAPIKeyApiToken'
         type:
           $ref: '#/components/schemas/GitlabAPIKeyType'
       required:
@@ -4226,9 +4304,7 @@ components:
       description: The definition of the `GreyNoiseAPIKey` object.
       properties:
         api_key:
-          description: The `GreyNoiseAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/GreyNoiseAPIKeyApiKey'
         type:
           $ref: '#/components/schemas/GreyNoiseAPIKeyType'
       required:
@@ -4244,6 +4320,12 @@ components:
           description: The `HTTPTokenAuth` `headers`.
           items:
             $ref: '#/components/schemas/HTTPHeader'
+          type: array
+        http_tokens:
+          description: HTTP authentication tokens returned by the API. Use `tokens` when creating or updating tokens.
+          items:
+            $ref: '#/components/schemas/HTTPTokenResponse'
+          readOnly: true
           type: array
         tokens:
           description: The `HTTPTokenAuth` `tokens`.
@@ -4264,9 +4346,7 @@ components:
       description: The definition of the `LaunchDarklyAPIKey` object.
       properties:
         api_token:
-          description: The `LaunchDarklyAPIKey` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/LaunchDarklyAPIKeyApiToken'
         type:
           $ref: '#/components/schemas/LaunchDarklyAPIKeyType'
       required:
@@ -4277,9 +4357,7 @@ components:
       description: The definition of the `NotionAPIKey` object.
       properties:
         api_token:
-          description: The `NotionAPIKey` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/NotionAPIKeyApiToken'
         type:
           $ref: '#/components/schemas/NotionAPIKeyType'
       required:
@@ -4290,13 +4368,9 @@ components:
       description: The definition of the `OktaAPIToken` object.
       properties:
         api_token:
-          description: The `OktaAPIToken` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/OktaAPITokenApiToken'
         domain:
-          description: The `OktaAPIToken` `domain`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/OktaAPITokenDomain'
         type:
           $ref: '#/components/schemas/OktaAPITokenType'
       required:
@@ -4308,9 +4382,7 @@ components:
       description: The definition of the `OpenAIAPIKey` object.
       properties:
         api_token:
-          description: The `OpenAIAPIKey` `api_token`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/OpenAIAPIKeyApiToken'
         type:
           $ref: '#/components/schemas/OpenAIAPIKeyType'
       required:
@@ -4321,19 +4393,13 @@ components:
       description: The definition of the `ServiceNowBasicAuth` object.
       properties:
         instance:
-          description: The `ServiceNowBasicAuth` `instance`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/ServiceNowBasicAuthInstance'
         password:
-          description: The `ServiceNowBasicAuth` `password`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/ServiceNowBasicAuthPassword'
         type:
           $ref: '#/components/schemas/ServiceNowBasicAuthType'
         username:
-          description: The `ServiceNowBasicAuth` `username`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/ServiceNowBasicAuthUsername'
       required:
         - type
         - instance
@@ -4344,9 +4410,7 @@ components:
       description: The definition of the `SplitAPIKey` object.
       properties:
         api_key:
-          description: The `SplitAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/SplitAPIKeyApiKey'
         type:
           $ref: '#/components/schemas/SplitAPIKeyType'
       required:
@@ -4357,9 +4421,7 @@ components:
       description: The definition of the `StatsigAPIKey` object.
       properties:
         api_key:
-          description: The `StatsigAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/StatsigAPIKeyApiKey'
         type:
           $ref: '#/components/schemas/StatsigAPIKeyType'
       required:
@@ -4370,9 +4432,7 @@ components:
       description: The definition of the `VirusTotalAPIKey` object.
       properties:
         api_key:
-          description: The `VirusTotalAPIKey` `api_key`.
-          example: ''
-          type: string
+          $ref: '#/components/schemas/VirusTotalAPIKeyApiKey'
         type:
           $ref: '#/components/schemas/VirusTotalAPIKeyType'
       required:
@@ -4403,8 +4463,7 @@ components:
       description: The definition of the `AnthropicAPIKey` object.
       properties:
         api_token:
-          description: The `AnthropicAPIKeyUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/AnthropicAPIKeyUpdateApiToken'
         type:
           $ref: '#/components/schemas/AnthropicAPIKeyType'
       required:
@@ -4414,8 +4473,7 @@ components:
       description: The definition of the `AsanaAccessToken` object.
       properties:
         access_token:
-          description: The `AsanaAccessTokenUpdate` `access_token`.
-          type: string
+          $ref: '#/components/schemas/AsanaAccessTokenUpdateAccessToken'
         type:
           $ref: '#/components/schemas/AsanaAccessTokenType'
       required:
@@ -4445,8 +4503,7 @@ components:
       description: The definition of the `CircleCIAPIKey` object.
       properties:
         api_token:
-          description: The `CircleCIAPIKeyUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/CircleCIAPIKeyUpdateApiToken'
         type:
           $ref: '#/components/schemas/CircleCIAPIKeyType'
       required:
@@ -4456,8 +4513,7 @@ components:
       description: The definition of the `ClickupAPIKey` object.
       properties:
         api_token:
-          description: The `ClickupAPIKeyUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/ClickupAPIKeyUpdateApiToken'
         type:
           $ref: '#/components/schemas/ClickupAPIKeyType'
       required:
@@ -4467,8 +4523,7 @@ components:
       description: The definition of the `CloudflareAPIToken` object.
       properties:
         api_token:
-          description: The `CloudflareAPITokenUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/CloudflareAPITokenUpdateApiToken'
         type:
           $ref: '#/components/schemas/CloudflareAPITokenType'
       required:
@@ -4478,11 +4533,9 @@ components:
       description: The definition of the `CloudflareGlobalAPIToken` object.
       properties:
         auth_email:
-          description: The `CloudflareGlobalAPITokenUpdate` `auth_email`.
-          type: string
+          $ref: '#/components/schemas/CloudflareGlobalAPITokenUpdateAuthEmail'
         global_api_key:
-          description: The `CloudflareGlobalAPITokenUpdate` `global_api_key`.
-          type: string
+          $ref: '#/components/schemas/CloudflareGlobalAPITokenUpdateGlobalApiKey'
         type:
           $ref: '#/components/schemas/CloudflareGlobalAPITokenType'
       required:
@@ -4492,14 +4545,11 @@ components:
       description: The definition of the `ConfigCatSDKKey` object.
       properties:
         api_password:
-          description: The `ConfigCatSDKKeyUpdate` `api_password`.
-          type: string
+          $ref: '#/components/schemas/ConfigCatSDKKeyUpdateApiPassword'
         api_username:
-          description: The `ConfigCatSDKKeyUpdate` `api_username`.
-          type: string
+          $ref: '#/components/schemas/ConfigCatSDKKeyUpdateApiUsername'
         sdk_key:
-          description: The `ConfigCatSDKKeyUpdate` `sdk_key`.
-          type: string
+          $ref: '#/components/schemas/ConfigCatSDKKeyUpdateSdkKey'
         type:
           $ref: '#/components/schemas/ConfigCatSDKKeyType'
       required:
@@ -4509,17 +4559,13 @@ components:
       description: The definition of the `DatadogAPIKey` object.
       properties:
         api_key:
-          description: The `DatadogAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeyUpdateApiKey'
         app_key:
-          description: The `DatadogAPIKeyUpdate` `app_key`.
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeyUpdateAppKey'
         datacenter:
-          description: The `DatadogAPIKeyUpdate` `datacenter`.
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeyUpdateDatacenter'
         subdomain:
-          description: Custom subdomain used for Datadog URLs generated with this Connection. For example, if this org uses `https://acme.datadoghq.com` to access Datadog, set this field to `acme`. If this field is omitted, generated URLs will use the default site URL for its datacenter (see [https://docs.datadoghq.com/getting_started/site](https://docs.datadoghq.com/getting_started/site)).
-          type: string
+          $ref: '#/components/schemas/DatadogAPIKeySubdomain'
         type:
           $ref: '#/components/schemas/DatadogAPIKeyType'
       required:
@@ -4529,8 +4575,7 @@ components:
       description: The definition of the `FastlyAPIKey` object.
       properties:
         api_key:
-          description: The `FastlyAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/FastlyAPIKeyUpdateApiKey'
         type:
           $ref: '#/components/schemas/FastlyAPIKeyType'
       required:
@@ -4540,11 +4585,9 @@ components:
       description: The definition of the `FreshserviceAPIKey` object.
       properties:
         api_key:
-          description: The `FreshserviceAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/FreshserviceAPIKeyUpdateApiKey'
         domain:
-          description: The `FreshserviceAPIKeyUpdate` `domain`.
-          type: string
+          $ref: '#/components/schemas/FreshserviceAPIKeyUpdateDomain'
         type:
           $ref: '#/components/schemas/FreshserviceAPIKeyType'
       required:
@@ -4554,11 +4597,9 @@ components:
       description: The definition of the `GCPServiceAccount` object.
       properties:
         private_key:
-          description: The `GCPServiceAccountUpdate` `private_key`.
-          type: string
+          $ref: '#/components/schemas/GCPServiceAccountUpdatePrivateKey'
         service_account_email:
-          description: The `GCPServiceAccountUpdate` `service_account_email`.
-          type: string
+          $ref: '#/components/schemas/GCPServiceAccountUpdateServiceAccountEmail'
         type:
           $ref: '#/components/schemas/GCPServiceAccountCredentialType'
       required:
@@ -4568,10 +4609,37 @@ components:
       description: The definition of the `GeminiAPIKey` object.
       properties:
         api_key:
-          description: The `GeminiAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/GeminiAPIKeyUpdateApiKey'
         type:
           $ref: '#/components/schemas/GeminiAPIKeyType'
+      required:
+        - type
+      type: object
+    GithubAppUpdate:
+      description: Update to GitHub App credentials.
+      properties:
+        github_app_id:
+          $ref: '#/components/schemas/GithubAppUpdateGithubAppId'
+        github_installation_id:
+          $ref: '#/components/schemas/GithubAppUpdateGithubInstallationId'
+        hostname:
+          $ref: '#/components/schemas/GithubAppUpdateHostname'
+        private_key:
+          $ref: '#/components/schemas/GithubAppUpdatePrivateKey'
+        type:
+          $ref: '#/components/schemas/GithubAppType'
+      required:
+        - type
+      type: object
+    GithubPersonalAccessTokenUpdate:
+      description: Update to GitHub personal access token credentials.
+      properties:
+        access_token:
+          $ref: '#/components/schemas/GithubPersonalAccessTokenUpdateAccessToken'
+        hostname:
+          $ref: '#/components/schemas/GithubPersonalAccessTokenUpdateHostname'
+        type:
+          $ref: '#/components/schemas/GithubPersonalAccessTokenType'
       required:
         - type
       type: object
@@ -4579,8 +4647,7 @@ components:
       description: The definition of the `GitlabAPIKey` object.
       properties:
         api_token:
-          description: The `GitlabAPIKeyUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/GitlabAPIKeyUpdateApiToken'
         type:
           $ref: '#/components/schemas/GitlabAPIKeyType'
       required:
@@ -4590,8 +4657,7 @@ components:
       description: The definition of the `GreyNoiseAPIKey` object.
       properties:
         api_key:
-          description: The `GreyNoiseAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/GreyNoiseAPIKeyUpdateApiKey'
         type:
           $ref: '#/components/schemas/GreyNoiseAPIKeyType'
       required:
@@ -4626,8 +4692,7 @@ components:
       description: The definition of the `LaunchDarklyAPIKey` object.
       properties:
         api_token:
-          description: The `LaunchDarklyAPIKeyUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/LaunchDarklyAPIKeyUpdateApiToken'
         type:
           $ref: '#/components/schemas/LaunchDarklyAPIKeyType'
       required:
@@ -4637,8 +4702,7 @@ components:
       description: The definition of the `NotionAPIKey` object.
       properties:
         api_token:
-          description: The `NotionAPIKeyUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/NotionAPIKeyUpdateApiToken'
         type:
           $ref: '#/components/schemas/NotionAPIKeyType'
       required:
@@ -4648,11 +4712,9 @@ components:
       description: The definition of the `OktaAPIToken` object.
       properties:
         api_token:
-          description: The `OktaAPITokenUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/OktaAPITokenUpdateApiToken'
         domain:
-          description: The `OktaAPITokenUpdate` `domain`.
-          type: string
+          $ref: '#/components/schemas/OktaAPITokenUpdateDomain'
         type:
           $ref: '#/components/schemas/OktaAPITokenType'
       required:
@@ -4662,8 +4724,7 @@ components:
       description: The definition of the `OpenAIAPIKey` object.
       properties:
         api_token:
-          description: The `OpenAIAPIKeyUpdate` `api_token`.
-          type: string
+          $ref: '#/components/schemas/OpenAIAPIKeyUpdateApiToken'
         type:
           $ref: '#/components/schemas/OpenAIAPIKeyType'
       required:
@@ -4673,16 +4734,13 @@ components:
       description: The definition of the `ServiceNowBasicAuth` object.
       properties:
         instance:
-          description: The `ServiceNowBasicAuthUpdate` `instance`.
-          type: string
+          $ref: '#/components/schemas/ServiceNowBasicAuthUpdateInstance'
         password:
-          description: The `ServiceNowBasicAuthUpdate` `password`.
-          type: string
+          $ref: '#/components/schemas/ServiceNowBasicAuthUpdatePassword'
         type:
           $ref: '#/components/schemas/ServiceNowBasicAuthType'
         username:
-          description: The `ServiceNowBasicAuthUpdate` `username`.
-          type: string
+          $ref: '#/components/schemas/ServiceNowBasicAuthUpdateUsername'
       required:
         - type
       type: object
@@ -4690,8 +4748,7 @@ components:
       description: The definition of the `SplitAPIKey` object.
       properties:
         api_key:
-          description: The `SplitAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/SplitAPIKeyUpdateApiKey'
         type:
           $ref: '#/components/schemas/SplitAPIKeyType'
       required:
@@ -4701,8 +4758,7 @@ components:
       description: The definition of the `StatsigAPIKey` object.
       properties:
         api_key:
-          description: The `StatsigAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/StatsigAPIKeyUpdateApiKey'
         type:
           $ref: '#/components/schemas/StatsigAPIKeyType'
       required:
@@ -4712,8 +4768,7 @@ components:
       description: The definition of the `VirusTotalAPIKey` object.
       properties:
         api_key:
-          description: The `VirusTotalAPIKeyUpdate` `api_key`.
-          type: string
+          $ref: '#/components/schemas/VirusTotalAPIKeyUpdateApiKey'
         type:
           $ref: '#/components/schemas/VirusTotalAPIKeyType'
       required:
@@ -4737,6 +4792,32 @@ components:
       type: string
       x-enum-varnames:
         - AWSASSUMEROLE
+    AnthropicAPIKeyApiToken:
+      description: The `AnthropicAPIKey` `api_token`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     AnthropicAPIKeyType:
       description: The definition of the `AnthropicAPIKey` object.
       enum:
@@ -4745,6 +4826,32 @@ components:
       type: string
       x-enum-varnames:
         - ANTHROPICAPIKEY
+    AsanaAccessTokenAccessToken:
+      description: The `AsanaAccessToken` `access_token`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     AsanaAccessTokenType:
       description: The definition of the `AsanaAccessToken` object.
       enum:
@@ -4761,6 +4868,32 @@ components:
       type: string
       x-enum-varnames:
         - AZURETENANT
+    CircleCIAPIKeyApiToken:
+      description: The `CircleCIAPIKey` `api_token`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     CircleCIAPIKeyType:
       description: The definition of the `CircleCIAPIKey` object.
       enum:
@@ -4769,6 +4902,32 @@ components:
       type: string
       x-enum-varnames:
         - CIRCLECIAPIKEY
+    ClickupAPIKeyApiToken:
+      description: The `ClickupAPIKey` `api_token`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     ClickupAPIKeyType:
       description: The definition of the `ClickupAPIKey` object.
       enum:
@@ -4777,6 +4936,32 @@ components:
       type: string
       x-enum-varnames:
         - CLICKUPAPIKEY
+    CloudflareAPITokenApiToken:
+      description: The `CloudflareAPIToken` `api_token`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     CloudflareAPITokenType:
       description: The definition of the `CloudflareAPIToken` object.
       enum:
@@ -4785,6 +4970,58 @@ components:
       type: string
       x-enum-varnames:
         - CLOUDFLAREAPITOKEN
+    CloudflareGlobalAPITokenAuthEmail:
+      description: The `CloudflareGlobalAPIToken` `auth_email`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    CloudflareGlobalAPITokenGlobalApiKey:
+      description: The `CloudflareGlobalAPIToken` `global_api_key`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     CloudflareGlobalAPITokenType:
       description: The definition of the `CloudflareGlobalAPIToken` object.
       enum:
@@ -4793,6 +5030,84 @@ components:
       type: string
       x-enum-varnames:
         - CLOUDFLAREGLOBALAPITOKEN
+    ConfigCatSDKKeyApiPassword:
+      description: The `ConfigCatSDKKey` `api_password`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    ConfigCatSDKKeyApiUsername:
+      description: The `ConfigCatSDKKey` `api_username`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    ConfigCatSDKKeySdkKey:
+      description: The `ConfigCatSDKKey` `sdk_key`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     ConfigCatSDKKeyType:
       description: The definition of the `ConfigCatSDKKey` object.
       enum:
@@ -4801,6 +5116,109 @@ components:
       type: string
       x-enum-varnames:
         - CONFIGCATSDKKEY
+    DatadogAPIKeyApiKey:
+      description: The `DatadogAPIKey` `api_key`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    DatadogAPIKeyAppKey:
+      description: The `DatadogAPIKey` `app_key`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    DatadogAPIKeyDatacenter:
+      description: The `DatadogAPIKey` `datacenter`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    DatadogAPIKeySubdomain:
+      description: Custom subdomain used for Datadog URLs generated with this Connection. For example, if this org uses `https://acme.datadoghq.com` to access Datadog, set this field to `acme`. If this field is omitted, generated URLs will use the default site URL for its datacenter (see [https://docs.datadoghq.com/getting_started/site](https://docs.datadoghq.com/getting_started/site)).
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     DatadogAPIKeyType:
       description: The definition of the `DatadogAPIKey` object.
       enum:
@@ -4809,6 +5227,32 @@ components:
       type: string
       x-enum-varnames:
         - DATADOGAPIKEY
+    FastlyAPIKeyApiKey:
+      description: The `FastlyAPIKey` `api_key`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     FastlyAPIKeyType:
       description: The definition of the `FastlyAPIKey` object.
       enum:
@@ -4817,6 +5261,58 @@ components:
       type: string
       x-enum-varnames:
         - FASTLYAPIKEY
+    FreshserviceAPIKeyApiKey:
+      description: The `FreshserviceAPIKey` `api_key`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    FreshserviceAPIKeyDomain:
+      description: The `FreshserviceAPIKey` `domain`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     FreshserviceAPIKeyType:
       description: The definition of the `FreshserviceAPIKey` object.
       enum:
@@ -4825,6 +5321,58 @@ components:
       type: string
       x-enum-varnames:
         - FRESHSERVICEAPIKEY
+    GCPServiceAccountPrivateKey:
+      description: The `GCPServiceAccount` `private_key`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GCPServiceAccountServiceAccountEmail:
+      description: The `GCPServiceAccount` `service_account_email`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     GCPServiceAccountCredentialType:
       description: The definition of the `GCPServiceAccount` object.
       enum:
@@ -4833,6 +5381,32 @@ components:
       type: string
       x-enum-varnames:
         - GCPSERVICEACCOUNT
+    GeminiAPIKeyApiKey:
+      description: The `GeminiAPIKey` `api_key`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     GeminiAPIKeyType:
       description: The definition of the `GeminiAPIKey` object.
       enum:
@@ -4841,6 +5415,204 @@ components:
       type: string
       x-enum-varnames:
         - GEMINIAPIKEY
+    GithubAppGithubAppId:
+      description: The numeric ID of your GitHub App, found on the app settings page.
+      example: '123456'
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GithubAppGithubInstallationId:
+      description: 'The installation ID from the URL after installing the app on your org: github.com/organizations/{org}/settings/installations/{id}'
+      example: '789012'
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GithubAppHostname:
+      description: Override for GitHub Enterprise Server (leave blank for github.com).
+      example: github.example.com
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GithubAppPrivateKey:
+      description: PEM-encoded RSA private key generated from the GitHub App settings page.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GithubAppType:
+      description: The credential type for `GithubApp`.
+      enum:
+        - GithubApp
+      example: GithubApp
+      type: string
+      x-enum-varnames:
+        - GITHUBAPP
+    GithubPersonalAccessTokenAccessToken:
+      description: GitHub personal access token.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GithubPersonalAccessTokenHostname:
+      description: Override for GitHub Enterprise Server (leave blank for github.com).
+      example: github.example.com
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GithubPersonalAccessTokenType:
+      description: The credential type for `GithubPersonalAccessToken`.
+      enum:
+        - GithubPersonalAccessToken
+      example: GithubPersonalAccessToken
+      type: string
+      x-enum-varnames:
+        - GITHUBPERSONALACCESSTOKEN
+    GitlabAPIKeyApiToken:
+      description: The `GitlabAPIKey` `api_token`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     GitlabAPIKeyType:
       description: The definition of the `GitlabAPIKey` object.
       enum:
@@ -4849,6 +5621,32 @@ components:
       type: string
       x-enum-varnames:
         - GITLABAPIKEY
+    GreyNoiseAPIKeyApiKey:
+      description: The `GreyNoiseAPIKey` `api_key`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     GreyNoiseAPIKeyType:
       description: The definition of the `GreyNoiseAPIKey` object.
       enum:
@@ -4885,6 +5683,19 @@ components:
         - name
         - value
       type: object
+    HTTPTokenResponse:
+      description: An HTTP authentication token returned by the API. Its type is implicitly `SECRET`.
+      properties:
+        name:
+          description: Name of the HTTP authentication token.
+          example: MyToken
+          type: string
+        value:
+          $ref: '#/components/schemas/HTTPTokenResponseValue'
+      required:
+        - name
+        - value
+      type: object
     HTTPToken:
       description: The definition of `HTTPToken` object.
       properties:
@@ -4896,9 +5707,7 @@ components:
         type:
           $ref: '#/components/schemas/TokenType'
         value:
-          description: The `HTTPToken` `value`.
-          example: Some Token Value
-          type: string
+          $ref: '#/components/schemas/HTTPTokenValue'
       required:
         - name
         - value
@@ -4926,6 +5735,32 @@ components:
         - name
         - value
       type: object
+    LaunchDarklyAPIKeyApiToken:
+      description: The `LaunchDarklyAPIKey` `api_token`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     LaunchDarklyAPIKeyType:
       description: The definition of the `LaunchDarklyAPIKey` object.
       enum:
@@ -4934,6 +5769,32 @@ components:
       type: string
       x-enum-varnames:
         - LAUNCHDARKLYAPIKEY
+    NotionAPIKeyApiToken:
+      description: The `NotionAPIKey` `api_token`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     NotionAPIKeyType:
       description: The definition of the `NotionAPIKey` object.
       enum:
@@ -4942,6 +5803,58 @@ components:
       type: string
       x-enum-varnames:
         - NOTIONAPIKEY
+    OktaAPITokenApiToken:
+      description: The `OktaAPIToken` `api_token`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    OktaAPITokenDomain:
+      description: The `OktaAPIToken` `domain`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     OktaAPITokenType:
       description: The definition of the `OktaAPIToken` object.
       enum:
@@ -4950,6 +5863,32 @@ components:
       type: string
       x-enum-varnames:
         - OKTAAPITOKEN
+    OpenAIAPIKeyApiToken:
+      description: The `OpenAIAPIKey` `api_token`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     OpenAIAPIKeyType:
       description: The definition of the `OpenAIAPIKey` object.
       enum:
@@ -4958,6 +5897,58 @@ components:
       type: string
       x-enum-varnames:
         - OPENAIAPIKEY
+    ServiceNowBasicAuthInstance:
+      description: The `ServiceNowBasicAuth` `instance`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    ServiceNowBasicAuthPassword:
+      description: The `ServiceNowBasicAuth` `password`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     ServiceNowBasicAuthType:
       description: The definition of the `ServiceNowBasicAuth` object.
       enum:
@@ -4966,6 +5957,58 @@ components:
       type: string
       x-enum-varnames:
         - SERVICENOWBASICAUTH
+    ServiceNowBasicAuthUsername:
+      description: The `ServiceNowBasicAuth` `username`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    SplitAPIKeyApiKey:
+      description: The `SplitAPIKey` `api_key`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     SplitAPIKeyType:
       description: The definition of the `SplitAPIKey` object.
       enum:
@@ -4974,6 +6017,32 @@ components:
       type: string
       x-enum-varnames:
         - SPLITAPIKEY
+    StatsigAPIKeyApiKey:
+      description: The `StatsigAPIKey` `api_key`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     StatsigAPIKeyType:
       description: The definition of the `StatsigAPIKey` object.
       enum:
@@ -4982,6 +6051,32 @@ components:
       type: string
       x-enum-varnames:
         - STATSIGAPIKEY
+    VirusTotalAPIKeyApiKey:
+      description: The `VirusTotalAPIKey` `api_key`.
+      example: ''
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     VirusTotalAPIKeyType:
       description: The definition of the `VirusTotalAPIKey` object.
       enum:
@@ -4990,6 +6085,681 @@ components:
       type: string
       x-enum-varnames:
         - VIRUSTOTALAPIKEY
+    AnthropicAPIKeyUpdateApiToken:
+      description: The `AnthropicAPIKeyUpdate` `api_token`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    AsanaAccessTokenUpdateAccessToken:
+      description: The `AsanaAccessTokenUpdate` `access_token`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    CircleCIAPIKeyUpdateApiToken:
+      description: The `CircleCIAPIKeyUpdate` `api_token`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    ClickupAPIKeyUpdateApiToken:
+      description: The `ClickupAPIKeyUpdate` `api_token`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    CloudflareAPITokenUpdateApiToken:
+      description: The `CloudflareAPITokenUpdate` `api_token`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    CloudflareGlobalAPITokenUpdateAuthEmail:
+      description: The `CloudflareGlobalAPITokenUpdate` `auth_email`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    CloudflareGlobalAPITokenUpdateGlobalApiKey:
+      description: The `CloudflareGlobalAPITokenUpdate` `global_api_key`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    ConfigCatSDKKeyUpdateApiPassword:
+      description: The `ConfigCatSDKKeyUpdate` `api_password`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    ConfigCatSDKKeyUpdateApiUsername:
+      description: The `ConfigCatSDKKeyUpdate` `api_username`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    ConfigCatSDKKeyUpdateSdkKey:
+      description: The `ConfigCatSDKKeyUpdate` `sdk_key`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    DatadogAPIKeyUpdateApiKey:
+      description: The `DatadogAPIKeyUpdate` `api_key`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    DatadogAPIKeyUpdateAppKey:
+      description: The `DatadogAPIKeyUpdate` `app_key`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    DatadogAPIKeyUpdateDatacenter:
+      description: The `DatadogAPIKeyUpdate` `datacenter`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    FastlyAPIKeyUpdateApiKey:
+      description: The `FastlyAPIKeyUpdate` `api_key`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    FreshserviceAPIKeyUpdateApiKey:
+      description: The `FreshserviceAPIKeyUpdate` `api_key`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    FreshserviceAPIKeyUpdateDomain:
+      description: The `FreshserviceAPIKeyUpdate` `domain`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GCPServiceAccountUpdatePrivateKey:
+      description: The `GCPServiceAccountUpdate` `private_key`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GCPServiceAccountUpdateServiceAccountEmail:
+      description: The `GCPServiceAccountUpdate` `service_account_email`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GeminiAPIKeyUpdateApiKey:
+      description: The `GeminiAPIKeyUpdate` `api_key`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GithubAppUpdateGithubAppId:
+      description: The numeric ID of your GitHub App, found on the app settings page.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GithubAppUpdateGithubInstallationId:
+      description: 'The installation ID from the URL after installing the app on your org: github.com/organizations/{org}/settings/installations/{id}'
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GithubAppUpdateHostname:
+      description: Override for GitHub Enterprise Server (leave blank for github.com).
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GithubAppUpdatePrivateKey:
+      description: PEM-encoded RSA private key generated from the GitHub App settings page.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GithubPersonalAccessTokenUpdateAccessToken:
+      description: GitHub personal access token.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GithubPersonalAccessTokenUpdateHostname:
+      description: Override for GitHub Enterprise Server (leave blank for github.com).
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GitlabAPIKeyUpdateApiToken:
+      description: The `GitlabAPIKeyUpdate` `api_token`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    GreyNoiseAPIKeyUpdateApiKey:
+      description: The `GreyNoiseAPIKeyUpdate` `api_key`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     HTTPHeaderUpdate:
       description: The definition of `HTTPHeaderUpdate` object.
       properties:
@@ -5022,9 +6792,7 @@ components:
         type:
           $ref: '#/components/schemas/TokenType'
         value:
-          description: The `HTTPToken` `value`.
-          example: Some Token Value
-          type: string
+          $ref: '#/components/schemas/HTTPTokenValue'
       required:
         - name
         - type
@@ -5046,6 +6814,335 @@ components:
       required:
         - name
       type: object
+    LaunchDarklyAPIKeyUpdateApiToken:
+      description: The `LaunchDarklyAPIKeyUpdate` `api_token`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    NotionAPIKeyUpdateApiToken:
+      description: The `NotionAPIKeyUpdate` `api_token`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    OktaAPITokenUpdateApiToken:
+      description: The `OktaAPITokenUpdate` `api_token`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    OktaAPITokenUpdateDomain:
+      description: The `OktaAPITokenUpdate` `domain`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    OpenAIAPIKeyUpdateApiToken:
+      description: The `OpenAIAPIKeyUpdate` `api_token`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    ServiceNowBasicAuthUpdateInstance:
+      description: The `ServiceNowBasicAuthUpdate` `instance`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    ServiceNowBasicAuthUpdatePassword:
+      description: The `ServiceNowBasicAuthUpdate` `password`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    ServiceNowBasicAuthUpdateUsername:
+      description: The `ServiceNowBasicAuthUpdate` `username`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    SplitAPIKeyUpdateApiKey:
+      description: The `SplitAPIKeyUpdate` `api_key`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    StatsigAPIKeyUpdateApiKey:
+      description: The `StatsigAPIKeyUpdate` `api_key`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    VirusTotalAPIKeyUpdateApiKey:
+      description: The `VirusTotalAPIKeyUpdate` `api_key`.
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+    ActionConnectionLiteralValue:
+      description: A literal string value for a connection credential.
+      type: string
+    ActionConnectionAWSSecretsManagerReference:
+      description: Reference to a string value in AWS Secrets Manager. The connection must also specify `external_secrets_manager` settings. AWS Secrets Manager references are supported for token-based credentials and HTTP authentication tokens on `DATACENTER` connections.
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
+      type: object
+    HTTPTokenResponseValue:
+      description: The `HTTPTokenResponse` `value`.
+      example: Some Token Value
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     TokenType:
       description: The definition of `TokenType` object.
       enum:
@@ -5054,6 +7151,32 @@ components:
       type: string
       x-enum-varnames:
         - SECRET
+    HTTPTokenValue:
+      description: The `HTTPToken` `value`.
+      example: Some Token Value
+      type: string
+      properties:
+        key:
+          description: Top-level JSON key to extract from the secret string. Omit this field to use the entire secret string.
+          example: private_key
+          type: string
+        secret_id:
+          description: Name or ARN of the AWS Secrets Manager secret.
+          example: example/gcp/service-account
+          minLength: 1
+          type: string
+        type:
+          $ref: '#/components/schemas/ActionConnectionAWSSecretsManagerType'
+        version_id:
+          description: ID of the secret version to retrieve. Cannot be used together with `version_stage`. If both are omitted, the current version is used.
+          type: string
+        version_stage:
+          description: Staging label of the secret version to retrieve. Cannot be used together with `version_id`. If both are omitted, the current version is used.
+          example: AWSCURRENT
+          type: string
+      required:
+        - type
+        - secret_id
     TokenName:
       description: Name for tokens.
       example: MyTokenName
@@ -5064,8 +7187,29 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/APIErrorResponse'
+            $ref: '#/components/schemas/JSONAPIErrorResponse'
       description: Too many requests
+      headers:
+        X-RateLimit-Limit:
+          description: Number of requests allowed in the rate-limit period.
+          schema:
+            format: int64
+            type: integer
+        X-RateLimit-Period:
+          description: Length of the rate-limit period in seconds.
+          schema:
+            format: int64
+            type: integer
+        X-RateLimit-Remaining:
+          description: Number of requests remaining in the current rate-limit period.
+          schema:
+            format: int64
+            type: integer
+        X-RateLimit-Reset:
+          description: Number of seconds until the current rate-limit period resets.
+          schema:
+            format: int64
+            type: integer
   parameters:
     ApplicationKeyId:
       description: The ID of the app key

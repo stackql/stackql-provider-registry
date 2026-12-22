@@ -1,11 +1,128 @@
 openapi: 3.0.3
 info:
   title: Projects API
-  description: Projects and their lifecycle, members, invitations, invite codes, project tokens, permissions, canvas groups and compliance.
+  description: Projects and their lifecycle, members, invitations, invite codes, project tokens, clearance tokens, permissions, canvas groups, compliance and claims of builds requested from the Railway agent on X.
   version: v00.00.00000
 servers:
   - url: https://backboard.railway.com
 paths:
+  /graphql/v2?__resource=clearance_tokens&__method=create:
+    post:
+      operationId: clearance_tokens_create
+      summary: Creates a Railway Authentication token for a project's protected services and returns it once
+      description: Creates a Railway Authentication token for a project's protected services and returns it once. Requires a workspace admin and the workspace's Railway Authentication entitlement. Backed by the Railway GraphQL mutation clearanceTokenCreate.
+      externalDocs:
+        description: Railway public API documentation
+        url: https://docs.railway.com/integrations/api
+      x-stackql-protocol: graphql
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - project_id
+              properties:
+                environment_id:
+                  type: string
+                  description: Limit the token to one persistent environment. Omit for every environment, including PR environments made later.
+                expires_in_days:
+                  type: integer
+                  description: 'Days until the token expires: 1 to 365, default 90.'
+                name:
+                  type: string
+                project_id:
+                  type: string
+      responses:
+        '200':
+          description: The ClearanceTokenCreatePayload the mutation returns.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      clearanceTokenCreate:
+                        $ref: '#/components/schemas/ClearanceTokenCreatePayload'
+  /graphql/v2?__resource=clearance_tokens&__method=list:
+    post:
+      operationId: clearance_tokens_list
+      summary: The project's Railway Authentication tokens that still work (not revoked, not expired), newest first
+      description: The project's Railway Authentication tokens that still work (not revoked, not expired), newest first. Backed by the Railway GraphQL query project.clearanceTokens.
+      externalDocs:
+        description: Railway public API documentation
+        url: https://docs.railway.com/integrations/api
+      x-stackQL-graphQL:
+        id: railway.projects.clearance_tokens.list
+        url: https://backboard.railway.com/graphql/v2
+        httpVerb: POST
+        responseSelection:
+          jsonPath: $.data.project.clearanceTokens[*]
+        cursor:
+          jsonPath: $.stackql_gql_get_sentinel
+        query: 'query { project(id: "{{ .project_id }}") { clearanceTokens { created_at: createdAt creator { avatar email id name } environment_id: environmentId environment_name: environmentName expires_at: expiresAt id name } } }'
+      x-stackql-protocol: graphql
+      parameters:
+        - name: project_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 'One row per ClearanceToken. A Railway Authentication machine token: gets non-human callers past the sign-in on a project''s protected services. The token itself is only returned when it''s created.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      project:
+                        type: object
+                        properties:
+                          clearanceTokens:
+                            type: array
+                            items:
+                              $ref: '#/components/schemas/ClearanceToken'
+  /graphql/v2?__resource=clearance_tokens&__method=revoke:
+    post:
+      operationId: clearance_tokens_revoke
+      summary: Revokes a Railway Authentication token
+      description: Revokes a Railway Authentication token. Requires a workspace admin; works without the entitlement. Revoking a revoked token succeeds. Backed by the Railway GraphQL mutation clearanceTokenRevoke.
+      externalDocs:
+        description: Railway public API documentation
+        url: https://docs.railway.com/integrations/api
+      x-stackql-protocol: graphql
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - id
+              properties:
+                id:
+                  type: string
+      responses:
+        '200':
+          description: The value the mutation returns, as the result column.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      clearanceTokenRevoke:
+                        $ref: '#/components/schemas/ClearanceTokenRevokeResult'
   /graphql/v2?__resource=invite_codes&__method=get:
     post:
       operationId: invite_codes_get
@@ -22,7 +139,7 @@ paths:
           jsonPath: $.data.*
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { inviteCode(code: "{{ .code }}") { code created_at: createdAt id project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId role } }'
+        query: 'query { inviteCode(code: "{{ .code }}") { code created_at: createdAt expires_at: expiresAt id is_expired: isExpired project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId role } }'
       x-stackql-protocol: graphql
       parameters:
         - name: code
@@ -219,7 +336,7 @@ paths:
           strategy: page_info
           jsonPath: $.data.project.groups.pageInfo.endCursor
           terminateOnJsonPath: $.data.project.groups.pageInfo.hasNextPage
-        query: 'query { project(id: "{{ .project_id }}") { groups(first: 100{{ .cursor }}) { edges { node { color group_id: groupId icon id is_collapsed: isCollapsed name project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId } } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { project(id: "{{ .project_id }}") { groups(first: 100{{ .cursor }}) { edges { node { color group_id: groupId icon id is_collapsed: isCollapsed name project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId } } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: project_id
@@ -436,6 +553,46 @@ paths:
                     properties:
                       projectInvitationResend:
                         $ref: '#/components/schemas/ProjectInvitation'
+  /graphql/v2?__resource=project_invite_codes&__method=create:
+    post:
+      operationId: project_invite_codes_create
+      summary: Create a 24-hour project invite link, reusing a link created within the last hour
+      description: Create a 24-hour project invite link, reusing a link created within the last hour. Backed by the Railway GraphQL mutation projectInviteCodeCreate.
+      externalDocs:
+        description: Railway public API documentation
+        url: https://docs.railway.com/integrations/api
+      x-stackql-protocol: graphql
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - project_id
+                - role
+              properties:
+                project_id:
+                  type: string
+                role:
+                  type: string
+                  enum:
+                    - ADMIN
+                    - MEMBER
+                    - VIEWER
+      responses:
+        '200':
+          description: The InviteCode the mutation returns.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      projectInviteCodeCreate:
+                        $ref: '#/components/schemas/InviteCode'
   /graphql/v2?__resource=project_invite_codes&__method=get:
     post:
       operationId: project_invite_codes_get
@@ -452,7 +609,7 @@ paths:
           jsonPath: $.data.*
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { projectInviteCode(projectId: "{{ .project_id }}" role: {{ .role }}) { code created_at: createdAt id project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId role } }'
+        query: 'query { projectInviteCode(projectId: "{{ .project_id }}" role: {{ .role }}) { code created_at: createdAt expires_at: expiresAt id is_expired: isExpired project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId role } }'
       x-stackql-protocol: graphql
       parameters:
         - name: project_id
@@ -826,7 +983,7 @@ paths:
           strategy: page_info
           jsonPath: $.data.projectTokens.pageInfo.endCursor
           terminateOnJsonPath: $.data.projectTokens.pageInfo.hasNextPage
-        query: 'query { projectTokens(first: 100{{ .cursor }} projectId: "{{ .project_id }}") { edges { node { created_at: createdAt display_token: displayToken environment { can_access: canAccess config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } environment_id: environmentId id name project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId } } pageInfo { hasNextPage endCursor } } }'
+        query: 'query { projectTokens(first: 100{{ .cursor }} projectId: "{{ .project_id }}") { edges { node { created_at: createdAt display_token: displayToken environment { can_access: canAccess clearance_caching_turned_off: clearanceCachingTurnedOff clearance_default: clearanceDefault clearance_default_updated_at: clearanceDefaultUpdatedAt clearance_propagated_at: clearancePropagatedAt clearance_propagation_error: clearancePropagationError config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId source_environment_name: sourceEnvironmentName unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } environment_id: environmentId id name project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId } } pageInfo { hasNextPage endCursor } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: project_id
@@ -923,8 +1080,15 @@ paths:
                 flag:
                   type: string
                   enum:
+                    - BUCKET_FORKS
+                    - INBOUND_HOOKS
+                    - LEGACY_CONFIG_AS_CODE
+                    - OTEL_METRICS
                     - PLACEHOLDER
                     - RBS_VOLUMES
+                    - TRACING_AUTO_INSTRUMENTATION
+                    - VERIFIERS
+                    - VM_CONFORMANCE_PROJECT
                 project_id:
                   type: string
       responses:
@@ -1031,8 +1195,8 @@ paths:
   /graphql/v2?__resource=projects&__method=delete:
     post:
       operationId: projects_delete
-      summary: Deletes a project
-      description: Deletes a project. Backed by the Railway GraphQL mutation projectDelete.
+      summary: Deletes a project immediately, with no way to undo
+      description: Deletes a project immediately, with no way to undo. Prefer projectScheduleDelete, which can be cancelled during a 48 hour grace period. Backed by the Railway GraphQL mutation projectDelete.
       externalDocs:
         description: Railway public API documentation
         url: https://docs.railway.com/integrations/api
@@ -1077,7 +1241,7 @@ paths:
           jsonPath: $.data.*
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { project(id: "{{ .id }}") { base_environment: baseEnvironment { can_access: canAccess config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } }'
+        query: 'query { project(id: "{{ .id }}") { base_environment: baseEnvironment { can_access: canAccess clearance_caching_turned_off: clearanceCachingTurnedOff clearance_default: clearanceDefault clearance_default_updated_at: clearanceDefaultUpdatedAt clearance_propagated_at: clearancePropagatedAt clearance_propagation_error: clearancePropagationError config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId source_environment_name: sourceEnvironmentName unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments clearance_tokens: clearanceTokens { created_at: createdAt environment_id: environmentId environment_name: environmentName expires_at: expiresAt id name } created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } }'
       x-stackql-protocol: graphql
       parameters:
         - name: id
@@ -1098,45 +1262,6 @@ paths:
                     properties:
                       project:
                         $ref: '#/components/schemas/Project'
-  /graphql/v2?__resource=projects&__method=invite_user:
-    post:
-      operationId: projects_invite_user
-      summary: Invite a user by email to a project
-      description: Invite a user by email to a project. Backed by the Railway GraphQL mutation projectInviteUser.
-      externalDocs:
-        description: Railway public API documentation
-        url: https://docs.railway.com/integrations/api
-      x-stackql-protocol: graphql
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-                - id
-                - email
-                - link
-              properties:
-                id:
-                  type: string
-                email:
-                  type: string
-                link:
-                  type: string
-      responses:
-        '200':
-          description: The value the mutation returns, as the result column.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
-                      projectInviteUser:
-                        $ref: '#/components/schemas/ProjectInviteUserResult'
   /graphql/v2?__resource=projects&__method=leave:
     post:
       operationId: projects_leave
@@ -1188,7 +1313,7 @@ paths:
           strategy: page_info
           jsonPath: $.data.projects.pageInfo.endCursor
           terminateOnJsonPath: $.data.projects.pageInfo.hasNextPage
-        query: 'query { projects(first: 100{{ .cursor }} {{ if .include_deleted }}includeDeleted: {{ .include_deleted }} {{ end }}{{ if .order_by }}orderBy: {{ .order_by }} {{ end }}{{ if .user_id }}userId: "{{ .user_id }}" {{ end }}{{ if .workspace_id }}workspaceId: "{{ .workspace_id }}" {{ end }}) { edges { node { base_environment: baseEnvironment { can_access: canAccess config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } } pageInfo { hasNextPage endCursor } } }'
+        query: 'query { projects(first: 100{{ .cursor }} {{ if .include_deleted }}includeDeleted: {{ .include_deleted }} {{ end }}{{ if .order_by }}orderBy: {{ .order_by }} {{ end }}{{ if .user_id }}userId: "{{ .user_id }}" {{ end }}{{ if .workspace_id }}workspaceId: "{{ .workspace_id }}" {{ end }}) { edges { node { base_environment: baseEnvironment { can_access: canAccess clearance_caching_turned_off: clearanceCachingTurnedOff clearance_default: clearanceDefault clearance_default_updated_at: clearanceDefaultUpdatedAt clearance_propagated_at: clearancePropagatedAt clearance_propagation_error: clearancePropagationError config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId source_environment_name: sourceEnvironmentName unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments clearance_tokens: clearanceTokens { created_at: createdAt environment_id: environmentId environment_name: environmentName expires_at: expiresAt id name } created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } } pageInfo { hasNextPage endCursor } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: include_deleted
@@ -1256,7 +1381,7 @@ paths:
           jsonPath: $.data.projectsByIds[*]
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { projectsByIds(ids: {{ .ids }}) { base_environment: baseEnvironment { can_access: canAccess config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } }'
+        query: 'query { projectsByIds(ids: {{ .ids }}) { base_environment: baseEnvironment { can_access: canAccess clearance_caching_turned_off: clearanceCachingTurnedOff clearance_default: clearanceDefault clearance_default_updated_at: clearanceDefaultUpdatedAt clearance_propagated_at: clearancePropagatedAt clearance_propagation_error: clearancePropagationError config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId source_environment_name: sourceEnvironmentName unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments clearance_tokens: clearanceTokens { created_at: createdAt environment_id: environmentId environment_name: environmentName expires_at: expiresAt id name } created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } }'
       x-stackql-protocol: graphql
       parameters:
         - name: ids
@@ -1337,8 +1462,15 @@ paths:
                 flag:
                   type: string
                   enum:
+                    - BUCKET_FORKS
+                    - INBOUND_HOOKS
+                    - LEGACY_CONFIG_AS_CODE
+                    - OTEL_METRICS
                     - PLACEHOLDER
                     - RBS_VOLUMES
+                    - TRACING_AUTO_INSTRUMENTATION
+                    - VERIFIERS
+                    - VM_CONFORMANCE_PROJECT
                 project_id:
                   type: string
       responses:
@@ -1599,12 +1731,6 @@ paths:
                   type: string
                 pr_deploys:
                   type: boolean
-                tracing_enabled:
-                  type: boolean
-                  description: 'Trace the project''s services by default: the edge records a span for each sampled request to their domains, and the next deploy configures each app''s OpenTelemetry SDK to export to Railway. A service''s own tracingEnabled overrides this.'
-                tracing_sample_rate:
-                  type: number
-                  description: Fraction of client-facing requests the edge traces, 0..1, for every traced service in the project. Null resets to Railway's default.
       responses:
         '200':
           description: The Project the mutation returns.
@@ -1618,6 +1744,46 @@ paths:
                     properties:
                       projectUpdate:
                         $ref: '#/components/schemas/Project'
+  /graphql/v2?__resource=projects&__method=update_clearance_default:
+    post:
+      operationId: projects_update_clearance_default
+      summary: Sets whether environments created from now on start with Railway Authentication protecting services that have no setting of their own
+      description: Sets whether environments created from now on start with Railway Authentication protecting services that have no setting of their own. Existing environments are unchanged. Requires a workspace admin; turning it on also requires the workspace's Railway Authentication entitlement. Backed by the Railway GraphQL mutation projectClearanceDefaultUpdate.
+      externalDocs:
+        description: Railway public API documentation
+        url: https://docs.railway.com/integrations/api
+      x-stackql-protocol: graphql
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - enabled
+                - project_id
+              properties:
+                enabled:
+                  type: string
+                  enum:
+                    - 'true'
+                    - 'false'
+                  description: Boolean passed as a string, for example 'true'.
+                project_id:
+                  type: string
+      responses:
+        '200':
+          description: The value the mutation returns, as the result column.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      projectClearanceDefaultUpdate:
+                        $ref: '#/components/schemas/ProjectClearanceDefaultUpdateResult'
   /graphql/v2?__resource=resource_access&__method=get:
     post:
       operationId: resource_access_get
@@ -1664,6 +1830,79 @@ paths:
                     properties:
                       resourceAccess:
                         $ref: '#/components/schemas/ResourceAccess'
+  /graphql/v2?__resource=x_agent_builds&__method=claim:
+    post:
+      operationId: x_agent_builds_claim
+      summary: Claim a build requested from @RailwayAgent on X into workspaceId
+      description: Claim a build requested from @RailwayAgent on X into workspaceId. The caller's connected X account must be the one that requested it. Backed by the Railway GraphQL mutation xAgentProjectClaim.
+      externalDocs:
+        description: Railway public API documentation
+        url: https://docs.railway.com/integrations/api
+      x-stackql-protocol: graphql
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - build_id
+                - workspace_id
+              properties:
+                build_id:
+                  type: string
+                workspace_id:
+                  type: string
+      responses:
+        '200':
+          description: The XAgentClaimResult the mutation returns.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      xAgentProjectClaim:
+                        $ref: '#/components/schemas/XAgentClaimResult'
+  /graphql/v2?__resource=x_agent_builds&__method=get:
+    post:
+      operationId: x_agent_builds_get
+      summary: 'Details for the X build claim page: the build, whether it can be claimed, and whether the caller''s connected X account owns it'
+      description: 'Details for the X build claim page: the build, whether it can be claimed, and whether the caller''s connected X account owns it. Backed by the Railway GraphQL query xAgentClaimInfo.'
+      externalDocs:
+        description: Railway public API documentation
+        url: https://docs.railway.com/integrations/api
+      x-stackQL-graphQL:
+        id: railway.projects.x_agent_builds.get
+        url: https://backboard.railway.com/graphql/v2
+        httpVerb: POST
+        responseSelection:
+          jsonPath: $.data.*
+        cursor:
+          jsonPath: $.stackql_gql_get_sentinel
+        query: 'query { xAgentClaimInfo(buildId: "{{ .build_id }}") { build_id: buildId claimable_workspaces: claimableWorkspaces { id name } connected_x_username: connectedXUsername expires_at: expiresAt intent matches_owner: matchesOwner owner_username: ownerUsername preview_url: previewUrl status } }'
+      x-stackql-protocol: graphql
+      parameters:
+        - name: build_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: One XAgentClaimInfo row. A build requested from @RailwayAgent on X, as its claim page shows it to the signed-in user.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      xAgentClaimInfo:
+                        $ref: '#/components/schemas/XAgentClaimInfo'
 components:
   schemas:
     BaseEnvironmentOverrideResult:
@@ -1672,6 +1911,67 @@ components:
         result:
           type: boolean
           description: Value returned by the baseEnvironmentOverride mutation (Boolean!)
+    ClearanceToken:
+      type: object
+      properties:
+        created_at:
+          type: string
+          format: date-time
+        creator:
+          type: object
+          properties:
+            avatar:
+              type: string
+            email:
+              type: string
+            id:
+              type: string
+            name:
+              type: string
+          description: ClearanceTokenCreator object
+        environment_id:
+          type: string
+          description: Null means every environment of the project.
+        environment_name:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        id:
+          type: string
+        name:
+          type: string
+    ClearanceTokenCreatePayload:
+      type: object
+      properties:
+        clearance_token:
+          type: object
+          properties:
+            created_at:
+              type: string
+              format: date-time
+            environment_id:
+              type: string
+              description: Null means every environment of the project.
+            environment_name:
+              type: string
+            expires_at:
+              type: string
+              format: date-time
+            id:
+              type: string
+            name:
+              type: string
+          description: ClearanceToken object
+        token:
+          type: string
+          description: The token. Shown this once; it isn't stored.
+    ClearanceTokenRevokeResult:
+      type: object
+      properties:
+        result:
+          type: boolean
+          description: Value returned by the clearanceTokenRevoke mutation (Boolean!)
     Group:
       type: object
       properties:
@@ -1694,6 +1994,9 @@ components:
               type: string
             bot_pr_environments:
               type: boolean
+            clearance_default_for_new_environments:
+              type: boolean
+              description: Whether environments created from now on start with Railway Authentication protecting services that have no setting of their own. Existing environments keep their own default.
             created_at:
               type: string
               format: date-time
@@ -1710,13 +2013,22 @@ components:
               items:
                 type: string
                 enum:
+                  - BUCKET_FORKS
+                  - INBOUND_HOOKS
+                  - LEGACY_CONFIG_AS_CODE
+                  - OTEL_METRICS
                   - PLACEHOLDER
                   - RBS_VOLUMES
+                  - TRACING_AUTO_INSTRUMENTATION
+                  - VERIFIERS
+                  - VM_CONFORMANCE_PROJECT
             focused_pr_environments:
               type: boolean
             id:
               type: string
             is_public:
+              type: boolean
+            is_scratchpad:
               type: boolean
             is_temp_project:
               type: boolean
@@ -1736,12 +2048,6 @@ components:
                 - hobby
                 - pro
                 - trial
-            tracing_enabled:
-              type: boolean
-              description: Whether the project's services are traced by default. A service can override it with its own tracingEnabled.
-            tracing_sample_rate:
-              type: number
-              description: Fraction of client-facing requests the edge traces, 0..1. Null uses Railway's default.
             updated_at:
               type: string
               format: date-time
@@ -1765,8 +2071,14 @@ components:
         created_at:
           type: string
           format: date-time
+        expires_at:
+          type: string
+          format: date-time
+          description: When this invite link expires.
         id:
           type: string
+        is_expired:
+          type: boolean
         project:
           type: object
           properties:
@@ -1774,6 +2086,9 @@ components:
               type: string
             bot_pr_environments:
               type: boolean
+            clearance_default_for_new_environments:
+              type: boolean
+              description: Whether environments created from now on start with Railway Authentication protecting services that have no setting of their own. Existing environments keep their own default.
             created_at:
               type: string
               format: date-time
@@ -1790,13 +2105,22 @@ components:
               items:
                 type: string
                 enum:
+                  - BUCKET_FORKS
+                  - INBOUND_HOOKS
+                  - LEGACY_CONFIG_AS_CODE
+                  - OTEL_METRICS
                   - PLACEHOLDER
                   - RBS_VOLUMES
+                  - TRACING_AUTO_INSTRUMENTATION
+                  - VERIFIERS
+                  - VM_CONFORMANCE_PROJECT
             focused_pr_environments:
               type: boolean
             id:
               type: string
             is_public:
+              type: boolean
+            is_scratchpad:
               type: boolean
             is_temp_project:
               type: boolean
@@ -1816,12 +2140,6 @@ components:
                 - hobby
                 - pro
                 - trial
-            tracing_enabled:
-              type: boolean
-              description: Whether the project's services are traced by default. A service can override it with its own tracingEnabled.
-            tracing_sample_rate:
-              type: number
-              description: Fraction of client-facing requests the edge traces, 0..1. Null uses Railway's default.
             updated_at:
               type: string
               format: date-time
@@ -1851,6 +2169,23 @@ components:
           properties:
             can_access:
               type: boolean
+            clearance_caching_turned_off:
+              type: array
+              items:
+                type: string
+              description: Services whose edge caching was turned off when the Railway Authentication default last turned on.
+            clearance_default:
+              type: boolean
+              description: Whether Railway Authentication protects this environment's services that have no setting of their own.
+            clearance_default_updated_at:
+              type: string
+              format: date-time
+            clearance_propagated_at:
+              type: string
+              format: date-time
+              description: When the current Railway Authentication default last finished reaching every service that inherits it.
+            clearance_propagation_error:
+              type: string
             config_etag:
               type: string
               description: Opaque snapshot token of the environment's IaC-relevant config. Echo it back as baseConfigEtag on environmentApplyChangeSet for optimistic concurrency.
@@ -1868,6 +2203,9 @@ components:
               type: string
             project_id:
               type: string
+            source_environment_name:
+              type: string
+              description: Name of the environment this one was copied from. A project token can read this on its own environment. It does not grant access to the source environment.
             unmerged_changes_count:
               type: integer
             updated_at:
@@ -1878,6 +2216,30 @@ components:
           type: string
         bot_pr_environments:
           type: boolean
+        clearance_default_for_new_environments:
+          type: boolean
+          description: Whether environments created from now on start with Railway Authentication protecting services that have no setting of their own. Existing environments keep their own default.
+        clearance_tokens:
+          type: array
+          items:
+            type: object
+            properties:
+              created_at:
+                type: string
+                format: date-time
+              environment_id:
+                type: string
+                description: Null means every environment of the project.
+              environment_name:
+                type: string
+              expires_at:
+                type: string
+                format: date-time
+              id:
+                type: string
+              name:
+                type: string
+          description: The project's Railway Authentication tokens that still work (not revoked, not expired), newest first.
         created_at:
           type: string
           format: date-time
@@ -1894,13 +2256,22 @@ components:
           items:
             type: string
             enum:
+              - BUCKET_FORKS
+              - INBOUND_HOOKS
+              - LEGACY_CONFIG_AS_CODE
+              - OTEL_METRICS
               - PLACEHOLDER
               - RBS_VOLUMES
+              - TRACING_AUTO_INSTRUMENTATION
+              - VERIFIERS
+              - VM_CONFORMANCE_PROJECT
         focused_pr_environments:
           type: boolean
         id:
           type: string
         is_public:
+          type: boolean
+        is_scratchpad:
           type: boolean
         is_temp_project:
           type: boolean
@@ -1920,12 +2291,6 @@ components:
             - hobby
             - pro
             - trial
-        tracing_enabled:
-          type: boolean
-          description: Whether the project's services are traced by default. A service can override it with its own tracingEnabled.
-        tracing_sample_rate:
-          type: number
-          description: Fraction of client-facing requests the edge traces, 0..1. Null uses Railway's default.
         updated_at:
           type: string
           format: date-time
@@ -1938,6 +2303,12 @@ components:
           description: Highest project-scoped role the current user holds on this project, through a direct project permission or an access group. Does not include the workspace role.
         workspace_id:
           type: string
+    ProjectClearanceDefaultUpdateResult:
+      type: object
+      properties:
+        result:
+          type: boolean
+          description: Value returned by the projectClearanceDefaultUpdate mutation (Boolean!)
     ProjectComplianceInfo:
       type: object
       properties:
@@ -2066,12 +2437,6 @@ components:
         result:
           type: boolean
           description: Value returned by the projectInvitationDelete mutation (Boolean!)
-    ProjectInviteUserResult:
-      type: object
-      properties:
-        result:
-          type: boolean
-          description: Value returned by the projectInviteUser mutation (Boolean!)
     ProjectLeaveResult:
       type: object
       properties:
@@ -2174,6 +2539,23 @@ components:
           properties:
             can_access:
               type: boolean
+            clearance_caching_turned_off:
+              type: array
+              items:
+                type: string
+              description: Services whose edge caching was turned off when the Railway Authentication default last turned on.
+            clearance_default:
+              type: boolean
+              description: Whether Railway Authentication protects this environment's services that have no setting of their own.
+            clearance_default_updated_at:
+              type: string
+              format: date-time
+            clearance_propagated_at:
+              type: string
+              format: date-time
+              description: When the current Railway Authentication default last finished reaching every service that inherits it.
+            clearance_propagation_error:
+              type: string
             config_etag:
               type: string
               description: Opaque snapshot token of the environment's IaC-relevant config. Echo it back as baseConfigEtag on environmentApplyChangeSet for optimistic concurrency.
@@ -2191,6 +2573,9 @@ components:
               type: string
             project_id:
               type: string
+            source_environment_name:
+              type: string
+              description: Name of the environment this one was copied from. A project token can read this on its own environment. It does not grant access to the source environment.
             unmerged_changes_count:
               type: integer
             updated_at:
@@ -2210,6 +2595,9 @@ components:
               type: string
             bot_pr_environments:
               type: boolean
+            clearance_default_for_new_environments:
+              type: boolean
+              description: Whether environments created from now on start with Railway Authentication protecting services that have no setting of their own. Existing environments keep their own default.
             created_at:
               type: string
               format: date-time
@@ -2226,13 +2614,22 @@ components:
               items:
                 type: string
                 enum:
+                  - BUCKET_FORKS
+                  - INBOUND_HOOKS
+                  - LEGACY_CONFIG_AS_CODE
+                  - OTEL_METRICS
                   - PLACEHOLDER
                   - RBS_VOLUMES
+                  - TRACING_AUTO_INSTRUMENTATION
+                  - VERIFIERS
+                  - VM_CONFORMANCE_PROJECT
             focused_pr_environments:
               type: boolean
             id:
               type: string
             is_public:
+              type: boolean
+            is_scratchpad:
               type: boolean
             is_temp_project:
               type: boolean
@@ -2252,12 +2649,6 @@ components:
                 - hobby
                 - pro
                 - trial
-            tracing_enabled:
-              type: boolean
-              description: Whether the project's services are traced by default. A service can override it with its own tracingEnabled.
-            tracing_sample_rate:
-              type: number
-              description: Fraction of client-facing requests the edge traces, 0..1. Null uses Railway's default.
             updated_at:
               type: string
               format: date-time
@@ -2335,7 +2726,116 @@ components:
             disallowed:
               type: string
           description: AccessRule object
+    XAgentClaimInfo:
+      type: object
+      properties:
+        build_id:
+          type: string
+        claimable_workspaces:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+          description: List of XAgentClaimWorkspace objects
+        connected_x_username:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        intent:
+          type: string
+        matches_owner:
+          type: boolean
+        owner_username:
+          type: string
+        preview_url:
+          type: string
+        status:
+          type: string
+          enum:
+            - CLAIMABLE
+            - CLAIMED
+            - UNAVAILABLE
+            - UNDER_REVIEW
+    XAgentClaimResult:
+      type: object
+      properties:
+        project_id:
+          type: string
+        project_url:
+          type: string
+        workspace_id:
+          type: string
   x-stackQL-resources:
+    clearance_tokens:
+      id: railway.projects.clearance_tokens
+      name: clearance_tokens
+      title: Clearance Tokens
+      methods:
+        create:
+          config:
+            requestTranslate:
+              algorithm: drop_double_underscore_params
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1graphql~1v2?__resource=clearance_tokens&__method=create/post'
+          request:
+            mediaType: application/json
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{"query":"mutation($environment_id: String, $expires_in_days: Int, $name: String!, $project_id: String!) { clearanceTokenCreate(input: { environmentId: $environment_id, expiresInDays: $expires_in_days, name: $name, projectId: $project_id }) { clearance_token: clearanceToken { created_at: createdAt environment_id: environmentId environment_name: environmentName expires_at: expiresAt id name } token } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "environment_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"environment_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "expires_in_days" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"expires_in_days":{{ if eq (kindOf $v) "string" }}{{ toInt $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "project_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"project_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            overrideMediaType: application/json
+            objectKey: $.data.clearanceTokenCreate
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{{- if index . "errors" -}}{{- $m := "" -}}{{- range $i, $e := index . "errors" -}}{{- if $i -}}{{- $m = printf "%s; %v" $m (index $e "message") -}}{{- else -}}{{- $m = printf "%v" (index $e "message") -}}{{- end -}}{{- end -}}{{ getRegexpFirstMatch (printf "graphql error: %s" $m) "^(no_graphql_errors)$" }}{{- else -}}{{ toJson . }}{{- end -}}'
+          x-stackql-protocol: graphql
+        list:
+          operation:
+            $ref: '#/paths/~1graphql~1v2?__resource=clearance_tokens&__method=list/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.data.project.clearanceTokens
+          x-stackql-protocol: graphql
+        revoke:
+          config:
+            requestTranslate:
+              algorithm: drop_double_underscore_params
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1graphql~1v2?__resource=clearance_tokens&__method=revoke/post'
+          request:
+            mediaType: application/json
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{"query":"mutation($id: String!) { clearanceTokenRevoke(id: $id) }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            overrideMediaType: application/json
+            objectKey: $.data.clearanceTokenRevoke
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{{- if index . "errors" -}}{{- $m := "" -}}{{- range $i, $e := index . "errors" -}}{{- if $i -}}{{- $m = printf "%s; %v" $m (index $e "message") -}}{{- else -}}{{- $m = printf "%v" (index $e "message") -}}{{- end -}}{{- end -}}{{ getRegexpFirstMatch (printf "graphql error: %s" $m) "^(no_graphql_errors)$" }}{{- else -}}{"data":{"clearanceTokenRevoke":{"result":{{ toJson (index (index . "data") "clearanceTokenRevoke") }}}}}{{- end -}}'
+          x-stackql-protocol: graphql
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/clearance_tokens/methods/list'
+        insert:
+          - $ref: '#/components/x-stackQL-resources/clearance_tokens/methods/create'
+        update: []
+        delete: []
+        replace: []
     invite_codes:
       id: railway.projects.invite_codes
       name: invite_codes
@@ -2361,7 +2861,7 @@ components:
             mediaType: application/json
             transform:
               type: golang_template_json_v0.3.0
-              body: '{"query":"mutation($code: String!) { inviteCodeUse(code: $code) { base_environment: baseEnvironment { can_access: canAccess config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "code" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"code":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+              body: '{"query":"mutation($code: String!) { inviteCodeUse(code: $code) { base_environment: baseEnvironment { can_access: canAccess clearance_caching_turned_off: clearanceCachingTurnedOff clearance_default: clearanceDefault clearance_default_updated_at: clearanceDefaultUpdatedAt clearance_propagated_at: clearancePropagatedAt clearance_propagation_error: clearancePropagationError config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId source_environment_name: sourceEnvironmentName unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments clearance_tokens: clearanceTokens { created_at: createdAt environment_id: environmentId environment_name: environmentName expires_at: expiresAt id name } created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "code" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"code":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2581,6 +3081,28 @@ components:
       name: project_invite_codes
       title: Project Invite Codes
       methods:
+        create:
+          config:
+            requestTranslate:
+              algorithm: drop_double_underscore_params
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1graphql~1v2?__resource=project_invite_codes&__method=create/post'
+          request:
+            mediaType: application/json
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{"query":"mutation($project_id: String!, $role: ProjectRole!) { projectInviteCodeCreate(projectId: $project_id, role: $role) { code created_at: createdAt expires_at: expiresAt id is_expired: isExpired project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId role } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "project_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"project_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "role" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"role":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            overrideMediaType: application/json
+            objectKey: $.data.projectInviteCodeCreate
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{{- if index . "errors" -}}{{- $m := "" -}}{{- range $i, $e := index . "errors" -}}{{- if $i -}}{{- $m = printf "%s; %v" $m (index $e "message") -}}{{- else -}}{{- $m = printf "%v" (index $e "message") -}}{{- end -}}{{- end -}}{{ getRegexpFirstMatch (printf "graphql error: %s" $m) "^(no_graphql_errors)$" }}{{- else -}}{{ toJson . }}{{- end -}}'
+          x-stackql-protocol: graphql
         get:
           operation:
             $ref: '#/paths/~1graphql~1v2?__resource=project_invite_codes&__method=get/post'
@@ -2592,7 +3114,8 @@ components:
       sqlVerbs:
         select:
           - $ref: '#/components/x-stackQL-resources/project_invite_codes/methods/get'
-        insert: []
+        insert:
+          - $ref: '#/components/x-stackQL-resources/project_invite_codes/methods/create'
         update: []
         delete: []
         replace: []
@@ -2856,7 +3379,7 @@ components:
             mediaType: application/json
             transform:
               type: golang_template_json_v0.3.0
-              body: '{"query":"mutation($id: String!, $workspace_id: String!) { projectClaim(id: $id, workspaceId: $workspace_id) { base_environment: baseEnvironment { can_access: canAccess config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "workspace_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"workspace_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+              body: '{"query":"mutation($id: String!, $workspace_id: String!) { projectClaim(id: $id, workspaceId: $workspace_id) { base_environment: baseEnvironment { can_access: canAccess clearance_caching_turned_off: clearanceCachingTurnedOff clearance_default: clearanceDefault clearance_default_updated_at: clearanceDefaultUpdatedAt clearance_propagated_at: clearancePropagatedAt clearance_propagation_error: clearancePropagationError config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId source_environment_name: sourceEnvironmentName unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments clearance_tokens: clearanceTokens { created_at: createdAt environment_id: environmentId environment_name: environmentName expires_at: expiresAt id name } created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "workspace_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"workspace_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2878,7 +3401,7 @@ components:
             mediaType: application/json
             transform:
               type: golang_template_json_v0.3.0
-              body: '{"query":"mutation($default_environment_name: String, $description: String, $is_monorepo: Boolean, $is_public: Boolean, $name: String, $pr_deploys: Boolean, $repo: ProjectCreateRepo, $runtime: PublicRuntime, $workspace_id: String) { projectCreate(input: { defaultEnvironmentName: $default_environment_name, description: $description, isMonorepo: $is_monorepo, isPublic: $is_public, name: $name, prDeploys: $pr_deploys, repo: $repo, runtime: $runtime, workspaceId: $workspace_id }) { base_environment: baseEnvironment { can_access: canAccess config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "default_environment_name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"default_environment_name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "description" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"description":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "is_monorepo" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"is_monorepo":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "is_public" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"is_public":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "pr_deploys" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"pr_deploys":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "repo" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"repo":{{ if eq (kindOf $v) "string" }}{{ $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "runtime" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"runtime":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "workspace_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"workspace_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+              body: '{"query":"mutation($default_environment_name: String, $description: String, $is_monorepo: Boolean, $is_public: Boolean, $name: String, $pr_deploys: Boolean, $repo: ProjectCreateRepo, $runtime: PublicRuntime, $workspace_id: String) { projectCreate(input: { defaultEnvironmentName: $default_environment_name, description: $description, isMonorepo: $is_monorepo, isPublic: $is_public, name: $name, prDeploys: $pr_deploys, repo: $repo, runtime: $runtime, workspaceId: $workspace_id }) { base_environment: baseEnvironment { can_access: canAccess clearance_caching_turned_off: clearanceCachingTurnedOff clearance_default: clearanceDefault clearance_default_updated_at: clearanceDefaultUpdatedAt clearance_propagated_at: clearancePropagatedAt clearance_propagation_error: clearancePropagationError config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId source_environment_name: sourceEnvironmentName unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments clearance_tokens: clearanceTokens { created_at: createdAt environment_id: environmentId environment_name: environmentName expires_at: expiresAt id name } created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "default_environment_name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"default_environment_name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "description" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"description":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "is_monorepo" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"is_monorepo":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "is_public" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"is_public":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "pr_deploys" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"pr_deploys":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "repo" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"repo":{{ if eq (kindOf $v) "string" }}{{ $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "runtime" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"runtime":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "workspace_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"workspace_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2917,28 +3440,6 @@ components:
             mediaType: application/json
             openAPIDocKey: '200'
             objectKey: $.data.project
-          x-stackql-protocol: graphql
-        invite_user:
-          config:
-            requestTranslate:
-              algorithm: drop_double_underscore_params
-            requestBodyTranslate:
-              algorithm: naive
-          operation:
-            $ref: '#/paths/~1graphql~1v2?__resource=projects&__method=invite_user/post'
-          request:
-            mediaType: application/json
-            transform:
-              type: golang_template_json_v0.3.0
-              body: '{"query":"mutation($id: String!, $email: String!, $link: String!) { projectInviteUser(id: $id, input: { email: $email, link: $link }) }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "email" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"email":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "link" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"link":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
-          response:
-            mediaType: application/json
-            openAPIDocKey: '200'
-            overrideMediaType: application/json
-            objectKey: $.data.projectInviteUser
-            transform:
-              type: golang_template_json_v0.3.0
-              body: '{{- if index . "errors" -}}{{- $m := "" -}}{{- range $i, $e := index . "errors" -}}{{- if $i -}}{{- $m = printf "%s; %v" $m (index $e "message") -}}{{- else -}}{{- $m = printf "%v" (index $e "message") -}}{{- end -}}{{- end -}}{{ getRegexpFirstMatch (printf "graphql error: %s" $m) "^(no_graphql_errors)$" }}{{- else -}}{"data":{"projectInviteUser":{"result":{{ toJson (index (index . "data") "projectInviteUser") }}}}}{{- end -}}'
           x-stackql-protocol: graphql
         leave:
           config:
@@ -3169,7 +3670,7 @@ components:
             mediaType: application/json
             transform:
               type: golang_template_json_v0.3.0
-              body: '{"query":"mutation($id: String!, $base_environment_id: String, $bot_pr_environments: Boolean, $description: String, $focused_pr_environments: Boolean, $is_public: Boolean, $name: String, $pr_deploys: Boolean, $tracing_enabled: Boolean, $tracing_sample_rate: Float) { projectUpdate(id: $id, input: { baseEnvironmentId: $base_environment_id, botPrEnvironments: $bot_pr_environments, description: $description, focusedPrEnvironments: $focused_pr_environments, isPublic: $is_public, name: $name, prDeploys: $pr_deploys, tracingEnabled: $tracing_enabled, tracingSampleRate: $tracing_sample_rate }) { base_environment: baseEnvironment { can_access: canAccess config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "base_environment_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"base_environment_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "bot_pr_environments" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"bot_pr_environments":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "description" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"description":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "focused_pr_environments" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"focused_pr_environments":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "is_public" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"is_public":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "pr_deploys" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"pr_deploys":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "tracing_enabled" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"tracing_enabled":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "tracing_sample_rate" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"tracing_sample_rate":{{ if eq (kindOf $v) "string" }}{{ $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- "" }} }}'
+              body: '{"query":"mutation($id: String!, $base_environment_id: String, $bot_pr_environments: Boolean, $description: String, $focused_pr_environments: Boolean, $is_public: Boolean, $name: String, $pr_deploys: Boolean) { projectUpdate(id: $id, input: { baseEnvironmentId: $base_environment_id, botPrEnvironments: $bot_pr_environments, description: $description, focusedPrEnvironments: $focused_pr_environments, isPublic: $is_public, name: $name, prDeploys: $pr_deploys }) { base_environment: baseEnvironment { can_access: canAccess clearance_caching_turned_off: clearanceCachingTurnedOff clearance_default: clearanceDefault clearance_default_updated_at: clearanceDefaultUpdatedAt clearance_propagated_at: clearancePropagatedAt clearance_propagation_error: clearancePropagationError config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId source_environment_name: sourceEnvironmentName unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments clearance_tokens: clearanceTokens { created_at: createdAt environment_id: environmentId environment_name: environmentName expires_at: expiresAt id name } created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "base_environment_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"base_environment_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "bot_pr_environments" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"bot_pr_environments":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "description" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"description":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "focused_pr_environments" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"focused_pr_environments":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "is_public" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"is_public":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "pr_deploys" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"pr_deploys":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- "" }} }}'
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -3178,6 +3679,28 @@ components:
             transform:
               type: golang_template_json_v0.3.0
               body: '{{- if index . "errors" -}}{{- $m := "" -}}{{- range $i, $e := index . "errors" -}}{{- if $i -}}{{- $m = printf "%s; %v" $m (index $e "message") -}}{{- else -}}{{- $m = printf "%v" (index $e "message") -}}{{- end -}}{{- end -}}{{ getRegexpFirstMatch (printf "graphql error: %s" $m) "^(no_graphql_errors)$" }}{{- else -}}{{ toJson . }}{{- end -}}'
+          x-stackql-protocol: graphql
+        update_clearance_default:
+          config:
+            requestTranslate:
+              algorithm: drop_double_underscore_params
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1graphql~1v2?__resource=projects&__method=update_clearance_default/post'
+          request:
+            mediaType: application/json
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{"query":"mutation($enabled: Boolean!, $project_id: String!) { projectClearanceDefaultUpdate(input: { enabled: $enabled, projectId: $project_id }) }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "enabled" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"enabled":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "project_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"project_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            overrideMediaType: application/json
+            objectKey: $.data.projectClearanceDefaultUpdate
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{{- if index . "errors" -}}{{- $m := "" -}}{{- range $i, $e := index . "errors" -}}{{- if $i -}}{{- $m = printf "%s; %v" $m (index $e "message") -}}{{- else -}}{{- $m = printf "%v" (index $e "message") -}}{{- end -}}{{- end -}}{{ getRegexpFirstMatch (printf "graphql error: %s" $m) "^(no_graphql_errors)$" }}{{- else -}}{"data":{"projectClearanceDefaultUpdate":{"result":{{ toJson (index (index . "data") "projectClearanceDefaultUpdate") }}}}}{{- end -}}'
           x-stackql-protocol: graphql
       sqlVerbs:
         select:
@@ -3207,6 +3730,48 @@ components:
       sqlVerbs:
         select:
           - $ref: '#/components/x-stackQL-resources/resource_access/methods/get'
+        insert: []
+        update: []
+        delete: []
+        replace: []
+    x_agent_builds:
+      id: railway.projects.x_agent_builds
+      name: x_agent_builds
+      title: X Agent Builds
+      methods:
+        claim:
+          config:
+            requestTranslate:
+              algorithm: drop_double_underscore_params
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1graphql~1v2?__resource=x_agent_builds&__method=claim/post'
+          request:
+            mediaType: application/json
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{"query":"mutation($build_id: String!, $workspace_id: String!) { xAgentProjectClaim(buildId: $build_id, workspaceId: $workspace_id) { project_id: projectId project_url: projectUrl workspace_id: workspaceId } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "build_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"build_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "workspace_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"workspace_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            overrideMediaType: application/json
+            objectKey: $.data.xAgentProjectClaim
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{{- if index . "errors" -}}{{- $m := "" -}}{{- range $i, $e := index . "errors" -}}{{- if $i -}}{{- $m = printf "%s; %v" $m (index $e "message") -}}{{- else -}}{{- $m = printf "%v" (index $e "message") -}}{{- end -}}{{- end -}}{{ getRegexpFirstMatch (printf "graphql error: %s" $m) "^(no_graphql_errors)$" }}{{- else -}}{{ toJson . }}{{- end -}}'
+          x-stackql-protocol: graphql
+        get:
+          operation:
+            $ref: '#/paths/~1graphql~1v2?__resource=x_agent_builds&__method=get/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.data.xAgentClaimInfo
+          x-stackql-protocol: graphql
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/x_agent_builds/methods/get'
         insert: []
         update: []
         delete: []

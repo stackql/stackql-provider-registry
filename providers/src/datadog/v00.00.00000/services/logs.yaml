@@ -13,9 +13,15 @@ paths:
         - Maximum size for a single log: 1MB
         - Maximum array size if sending multiple logs in an array: 1000 entries
 
-        Any log exceeding 1MB is accepted and truncated by Datadog:
-        - For a single log request, the API truncates the log at 1MB and returns a 2xx.
-        - For a multi-logs request, the API processes all logs, truncates only logs larger than 1MB, and returns a 2xx.
+        The API accepts a log larger than 1MB and returns a 2xx status code, but Datadog can truncate or drop the log:
+        - Datadog truncates the log at 1MB.
+        - If the log is still too large after processing, Datadog drops it. Datadog doesn't keep any part of a dropped log.
+
+        A 2xx response means that Datadog accepted the request for processing. It doesn't mean that Datadog stored all the logs in the request.
+        For a multi-logs request, Datadog processes each log separately and truncates or drops only the logs that are too large.
+
+        For optimal performance, Datadog recommends that an individual log be no greater than 25KB.
+        See [Custom log forwarding](https://docs.datadoghq.com/logs/log_collection/?tab=http#custom-log-forwarding).
 
         Datadog recommends sending your logs compressed.
         Add the `Content-Encoding: gzip` header to the request when sending compressed logs.
@@ -224,7 +230,7 @@ paths:
                     indexes:
                       - main
                       - web
-                    query: service:web* AND @http.status_code:[200 TO 299]
+                    query: service:web-api AND @http.status_code:[200 TO 299]
                     storage_tier: indexes
                     to: now
                   group_by:
@@ -281,6 +287,379 @@ paths:
         operator: OR
         permissions:
           - logs_read_data
+  /api/v2/logs/archive_searches:
+    get:
+      description: |-
+        List the organization's Archive Searches that haven't expired, up to 5,000. When more
+        exist, `meta.truncated` is `true`.
+      operationId: ListArchiveSearches
+      responses:
+        '200':
+          content:
+            application/json:
+              examples:
+                default:
+                  value:
+                    data:
+                      - attributes:
+                          archive_id: mhmyYmyLTOaFYKvhNadu1w
+                          bytes_scanned: 0
+                          created_at: '2026-01-02T12:00:00Z'
+                          description: Investigating the checkout latency spike.
+                          events_scanned: 0
+                          expected_duration: 120
+                          from: '2026-01-01T00:00:00Z'
+                          name: checkout-latency-investigation
+                          query: service:checkout status:error
+                          status: RUNNING
+                          to: '2026-01-02T00:00:00Z'
+                        id: nv2eu4srgyzdkulggjzg2zkmmzifa2rum5iq
+                        type: archive_search
+                    meta:
+                      truncated: false
+              schema:
+                $ref: '#/components/schemas/ArchiveSearchListResponse'
+          description: OK
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Forbidden
+        '429':
+          $ref: '#/components/responses/TooManyRequestsResponse'
+      security:
+        - apiKeyAuth: []
+          appKeyAuth: []
+        - AuthZ: []
+      summary: List Archive Searches
+      tags:
+        - Logs Archive Searches
+      x-permission:
+        operator: OR
+        permissions:
+          - logs_read_data
+      x-unstable: |-
+        **Note**: This endpoint is in preview and is subject to change.
+        If you have any feedback, contact [Datadog support](https://docs.datadoghq.com/help/).
+    post:
+      description: |-
+        Start a search over the logs stored in an archive.
+
+        Without a `rehydration` object, the search only scans the archive and reports how much data
+        matched. With one, the matched logs are also indexed into a retained historical view, which
+        requires the `logs_write_historical_view` permission.
+
+        The public API does not provide a scan-size estimate before creating an Archive Search.
+        After the search completes, use the [Get an Archive Search][1]
+        endpoint to retrieve the final `bytes_scanned` and `events_scanned` totals, which report the actual data scanned.
+
+        [1]: https://docs.datadoghq.com/api/latest/logs-archive-searches/get-an-archive-search/
+      operationId: CreateArchiveSearch
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArchiveSearchCreateRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              examples:
+                default:
+                  value:
+                    data:
+                      attributes:
+                        archive_id: mhmyYmyLTOaFYKvhNadu1w
+                        bytes_scanned: 0
+                        created_at: '2026-01-02T12:00:00Z'
+                        description: Investigating the checkout latency spike.
+                        events_scanned: 0
+                        expected_duration: 120
+                        from: '2026-01-01T00:00:00Z'
+                        name: checkout-latency-investigation
+                        query: service:checkout status:error
+                        status: RUNNING
+                        to: '2026-01-02T00:00:00Z'
+                      id: nv2eu4srgyzdkulggjzg2zkmmzifa2rum5iq
+                      type: archive_search
+              schema:
+                $ref: '#/components/schemas/ArchiveSearchResponse'
+          description: OK
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Bad Request
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Not Found
+        '429':
+          $ref: '#/components/responses/TooManyRequestsResponse'
+      security:
+        - apiKeyAuth: []
+          appKeyAuth: []
+        - AuthZ: []
+      summary: Create an Archive Search
+      tags:
+        - Logs Archive Searches
+      x-permission:
+        operator: OR
+        permissions:
+          - logs_write_historical_view
+          - logs_write_archive_search
+      x-unstable: |-
+        **Note**: This endpoint is in preview and is subject to change.
+        If you have any feedback, contact [Datadog support](https://docs.datadoghq.com/help/).
+  /api/v2/logs/archive_searches/{archive_search_id}:
+    get:
+      description: Get a single Archive Search, including its status and the amount of archive data scanned when the search finishes.
+      operationId: GetArchiveSearch
+      parameters:
+        - description: Unique identifier of the Archive Search.
+          example: nv2eu4srgyzdkulggjzg2zkmmzifa2rum5iq
+          in: path
+          name: archive_search_id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              examples:
+                default:
+                  value:
+                    data:
+                      attributes:
+                        archive_id: mhmyYmyLTOaFYKvhNadu1w
+                        bytes_scanned: 402764439
+                        completed_at: '2026-01-02T12:30:00Z'
+                        created_at: '2026-01-02T12:00:00Z'
+                        description: Investigating the checkout latency spike.
+                        events_scanned: 1500
+                        from: '2026-01-01T00:00:00Z'
+                        name: checkout-latency-investigation
+                        query: service:checkout status:error
+                        rehydration:
+                          max_rehydrated_events: 1000000
+                          retention_days: 15
+                          tier: standard
+                        results_url: https://app.datadoghq.com/logs?index=checkout-latency-investigation&from_ts=1767225600000&to_ts=1767312000000&live=false
+                        status: COMPLETED
+                        to: '2026-01-02T00:00:00Z'
+                      id: nv2eu4srgyzdkulggjzg2zkmmzifa2rum5iq
+                      type: archive_search
+              schema:
+                $ref: '#/components/schemas/ArchiveSearchResponse'
+          description: OK
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Bad Request
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Not Found
+        '429':
+          $ref: '#/components/responses/TooManyRequestsResponse'
+      security:
+        - apiKeyAuth: []
+          appKeyAuth: []
+        - AuthZ: []
+      summary: Get an Archive Search
+      tags:
+        - Logs Archive Searches
+      x-permission:
+        operator: OR
+        permissions:
+          - logs_read_data
+      x-unstable: |-
+        **Note**: This endpoint is in preview and is subject to change.
+        If you have any feedback, contact [Datadog support](https://docs.datadoghq.com/help/).
+    patch:
+      description: |-
+        Turn a plain Archive Search into a Search & Rehydration by indexing the matched logs into a
+        retained historical view. Rehydration is the only thing this endpoint can change, and it only
+        applies to a search that has already finished scanning.
+      operationId: RehydrateArchiveSearch
+      parameters:
+        - description: Unique identifier of the Archive Search.
+          example: nv2eu4srgyzdkulggjzg2zkmmzifa2rum5iq
+          in: path
+          name: archive_search_id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArchiveSearchRehydrateRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              examples:
+                default:
+                  value:
+                    data:
+                      attributes:
+                        archive_id: mhmyYmyLTOaFYKvhNadu1w
+                        bytes_scanned: 402764439
+                        created_at: '2026-01-02T12:00:00Z'
+                        description: Investigating the checkout latency spike.
+                        events_scanned: 1500
+                        from: '2026-01-01T00:00:00Z'
+                        name: checkout-latency-investigation
+                        query: service:checkout status:error
+                        rehydration:
+                          max_rehydrated_events: 100000
+                          retention_days: 15
+                          tier: standard
+                        status: RUNNING
+                        to: '2026-01-02T00:00:00Z'
+                      id: nv2eu4srgyzdkulggjzg2zkmmzifa2rum5iq
+                      type: archive_search
+              schema:
+                $ref: '#/components/schemas/ArchiveSearchResponse'
+          description: OK
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Bad Request
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Not Found
+        '412':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Precondition Failed
+        '429':
+          $ref: '#/components/responses/TooManyRequestsResponse'
+      security:
+        - apiKeyAuth: []
+          appKeyAuth: []
+        - AuthZ: []
+      summary: Rehydrate an Archive Search
+      tags:
+        - Logs Archive Searches
+      x-permission:
+        operator: OR
+        permissions:
+          - logs_write_historical_view
+      x-unstable: |-
+        **Note**: This endpoint is in preview and is subject to change.
+        If you have any feedback, contact [Datadog support](https://docs.datadoghq.com/help/).
+  /api/v2/logs/archive_searches/{archive_search_id}/cancel:
+    post:
+      description: |-
+        Cancel a running Archive Search. Cancelling an Archive Search that has already finished is a
+        no-op: it returns the resource unchanged instead of returning an error.
+      operationId: CancelArchiveSearch
+      parameters:
+        - description: Unique identifier of the Archive Search.
+          example: nv2eu4srgyzdkulggjzg2zkmmzifa2rum5iq
+          in: path
+          name: archive_search_id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              examples:
+                default:
+                  value:
+                    data:
+                      attributes:
+                        archive_id: mhmyYmyLTOaFYKvhNadu1w
+                        bytes_scanned: 102400
+                        completed_at: '2026-01-02T12:05:00Z'
+                        created_at: '2026-01-02T12:00:00Z'
+                        description: Investigating the checkout latency spike.
+                        events_scanned: 500
+                        from: '2026-01-01T00:00:00Z'
+                        name: checkout-latency-investigation
+                        query: service:checkout status:error
+                        status: CANCELLED
+                        to: '2026-01-02T00:00:00Z'
+                      id: nv2eu4srgyzdkulggjzg2zkmmzifa2rum5iq
+                      type: archive_search
+              schema:
+                $ref: '#/components/schemas/ArchiveSearchResponse'
+          description: OK
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Bad Request
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Not Found
+        '429':
+          $ref: '#/components/responses/TooManyRequestsResponse'
+      security:
+        - apiKeyAuth: []
+          appKeyAuth: []
+        - AuthZ: []
+      summary: Cancel an Archive Search
+      tags:
+        - Logs Archive Searches
+      x-permission:
+        operator: OR
+        permissions:
+          - logs_write_historical_view
+          - logs_write_archive_search
+      x-unstable: |-
+        **Note**: This endpoint is in preview and is subject to change.
+        If you have any feedback, contact [Datadog support](https://docs.datadoghq.com/help/).
   /api/v2/logs/config/archive-order:
     get:
       description: |-
@@ -443,7 +822,7 @@ paths:
                 value:
                   data:
                     attributes:
-                      compression_method: GZIP
+                      compression_method: ZSTD
                       destination:
                         container: container-name
                         storage_account: account-name
@@ -642,7 +1021,7 @@ paths:
                 value:
                   data:
                     attributes:
-                      compression_method: GZIP
+                      compression_method: ZSTD
                       destination:
                         container: container-name
                         storage_account: account-name
@@ -1165,7 +1544,7 @@ paths:
                             include_percentiles: true
                             path: '@duration'
                           filter:
-                            query: service:web* AND @http.status_code:[200 TO 299]
+                            query: service:web-api AND @http.status_code:[200 TO 299]
                           group_by:
                             - path: '@http.status_code'
                               tag_name: status_code
@@ -1203,7 +1582,7 @@ paths:
                         include_percentiles: true
                         path: '@duration'
                       filter:
-                        query: service:web* AND @http.status_code:[200 TO 299]
+                        query: service:web-api AND @http.status_code:[200 TO 299]
                       group_by:
                         - path: '@http.status_code'
                           tag_name: status_code
@@ -1227,7 +1606,7 @@ paths:
                           include_percentiles: true
                           path: '@duration'
                         filter:
-                          query: service:web* AND @http.status_code:[200 TO 299]
+                          query: service:web-api AND @http.status_code:[200 TO 299]
                         group_by:
                           - path: '@http.status_code'
                             tag_name: status_code
@@ -1293,7 +1672,7 @@ paths:
                           include_percentiles: true
                           path: '@duration'
                         filter:
-                          query: service:web* AND @http.status_code:[200 TO 299]
+                          query: service:web-api AND @http.status_code:[200 TO 299]
                         group_by:
                           - path: '@http.status_code'
                             tag_name: status_code
@@ -1333,7 +1712,7 @@ paths:
                       compute:
                         include_percentiles: true
                       filter:
-                        query: service:web* AND @http.status_code:[200 TO 299]
+                        query: service:web-api AND @http.status_code:[200 TO 299]
                       group_by:
                         - path: '@http.status_code'
                           tag_name: status_code
@@ -1356,7 +1735,7 @@ paths:
                           include_percentiles: true
                           path: '@duration'
                         filter:
-                          query: service:web* AND @http.status_code:[200 TO 299]
+                          query: service:web-api AND @http.status_code:[200 TO 299]
                         group_by:
                           - path: '@http.status_code'
                             tag_name: status_code
@@ -2047,7 +2426,7 @@ paths:
           schema:
             default: 10
             format: int32
-            maximum: 1000
+            maximum: 5000
             type: integer
       responses:
         '200':
@@ -2115,7 +2494,7 @@ paths:
                     indexes:
                       - main
                       - web
-                    query: service:web* AND @http.status_code:[200 TO 299]
+                    query: service:web-api AND @http.status_code:[200 TO 299]
                     storage_tier: indexes
                     to: now
                   options:
@@ -2283,7 +2662,11 @@ paths:
                 $ref: '#/components/schemas/ObservabilityPipeline'
           description: OK
         '400':
-          $ref: '#/components/responses/BadRequestResponse'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Bad Request
         '403':
           $ref: '#/components/responses/NotAuthorizedResponse'
         '409':
@@ -2355,7 +2738,11 @@ paths:
                 $ref: '#/components/schemas/ValidationResponse'
           description: OK
         '400':
-          $ref: '#/components/responses/BadRequestResponse'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JSONAPIErrorResponse'
+          description: Bad Request
         '403':
           $ref: '#/components/responses/NotAuthorizedResponse'
         '429':
@@ -2572,7 +2959,7 @@ paths:
                 value:
                   index: retention-3,retention-15
                   limit: 25
-                  query: service:web* AND @http.status_code:[200 TO 299]
+                  query: service:web-api AND @http.status_code:[200 TO 299]
                   sort: desc
                   time:
                     from: '2020-02-02T02:02:02.202Z'
@@ -2598,6 +2985,7 @@ paths:
                             - team:A
                           timestamp: '2020-05-26T13:36:14Z'
                         id: AAAAAWgN8Xwgr1vKDQAAAABBV2dOOFh3ZzZobm1mWXJFYTR0OA
+                    requestId: example-request-id
                     status: done
               schema:
                 $ref: '#/components/schemas/LogsListResponseV1'
@@ -3065,6 +3453,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIErrorResponseV1'
           description: Forbidden
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogsAPIErrorResponse'
+          description: Conflict
         '422':
           content:
             application/json:
@@ -3168,6 +3562,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIErrorResponseV1'
           description: Forbidden
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogsAPIErrorResponse'
+          description: Conflict
         '429':
           $ref: '#/components/responses/TooManyRequestsResponse'
       summary: Create a pipeline
@@ -3206,6 +3606,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIErrorResponseV1'
           description: Forbidden
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogsAPIErrorResponse'
+          description: Conflict
         '429':
           $ref: '#/components/responses/TooManyRequestsResponse'
       summary: Delete a pipeline
@@ -3273,7 +3679,7 @@ paths:
         your current configuration with the new one sent to your Datadog organization.
       operationId: UpdateLogsPipeline
       parameters:
-        - description: ID of the pipeline to delete.
+        - description: ID of the pipeline to update.
           in: path
           name: pipeline_id
           required: true
@@ -3323,6 +3729,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIErrorResponseV1'
           description: Forbidden
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogsAPIErrorResponse'
+          description: Conflict
         '429':
           $ref: '#/components/responses/TooManyRequestsResponse'
       summary: Update a pipeline
@@ -3343,9 +3755,15 @@ paths:
         - Maximum size for a single log: 1MB
         - Maximum array size if sending multiple logs in an array: 1000 entries
 
-        Any log exceeding 1MB is accepted and truncated by Datadog:
-        - For a single log request, the API truncates the log at 1MB and returns a 2xx.
-        - For a multi-logs request, the API processes all logs, truncates only logs larger than 1MB, and returns a 2xx.
+        The API accepts a log larger than 1MB and returns a 2xx status code, but Datadog can truncate or drop the log:
+        - Datadog truncates the log at 1MB.
+        - If the log is still too large after processing, Datadog drops it. Datadog doesn't keep any part of a dropped log.
+
+        A 2xx response means that Datadog accepted the request for processing. It doesn't mean that Datadog stored all the logs in the request.
+        For a multi-logs request, Datadog processes each log separately and truncates or drops only the logs that are too large.
+
+        For optimal performance, Datadog recommends that an individual log be no greater than 25KB.
+        See [Custom log forwarding](https://docs.datadoghq.com/logs/log_collection/?tab=http#custom-log-forwarding).
 
         Datadog recommends sending your logs compressed.
         Add the `Content-Encoding: gzip` header to the request when sending compressed logs.
@@ -3533,6 +3951,54 @@ components:
           $ref: '#/components/schemas/LogsAggregateResponseData'
         meta:
           $ref: '#/components/schemas/LogsResponseMetadata'
+      type: object
+    ArchiveSearchListResponse:
+      description: Response containing multiple Archive Searches.
+      properties:
+        data:
+          description: Array of Archive Searches.
+          items:
+            $ref: '#/components/schemas/ArchiveSearchResponseData'
+          type: array
+        meta:
+          $ref: '#/components/schemas/ArchiveSearchListResponseMeta'
+      required:
+        - data
+      type: object
+    JSONAPIErrorResponse:
+      description: API error response.
+      properties:
+        errors:
+          description: A list of errors.
+          items:
+            $ref: '#/components/schemas/JSONAPIErrorItem'
+          type: array
+      required:
+        - errors
+      type: object
+    ArchiveSearchCreateRequest:
+      description: Request to create an Archive Search.
+      properties:
+        data:
+          $ref: '#/components/schemas/ArchiveSearchCreateRequestData'
+      required:
+        - data
+      type: object
+    ArchiveSearchResponse:
+      description: Response containing a single Archive Search.
+      properties:
+        data:
+          $ref: '#/components/schemas/ArchiveSearchResponseData'
+      required:
+        - data
+      type: object
+    ArchiveSearchRehydrateRequest:
+      description: Request to rehydrate an Archive Search.
+      properties:
+        data:
+          $ref: '#/components/schemas/ArchiveSearchRehydrateRequestData'
+      required:
+        - data
       type: object
     LogsArchiveOrder:
       description: A ordered list of archive IDs.
@@ -3806,7 +4272,7 @@ components:
           type: integer
         query:
           description: The search query - following the log search syntax.
-          example: service:web* AND @http.status_code:[200 TO 299]
+          example: service:web-api AND @http.status_code:[200 TO 299]
           type: string
         sort:
           $ref: '#/components/schemas/LogsSortV1'
@@ -3836,6 +4302,10 @@ components:
             Hash identifier of the next log to return in the list.
             This parameter is used for the pagination feature.
           nullable: true
+          type: string
+        requestId:
+          description: Unique identifier of the request.
+          example: example-request-id
           type: string
         status:
           description: Status of the response.
@@ -4258,7 +4728,7 @@ components:
         query:
           default: '*'
           description: The search query - following the log search syntax.
-          example: service:web* AND @http.status_code:[200 TO 299]
+          example: service:web-api AND @http.status_code:[200 TO 299]
           type: string
         storage_tier:
           $ref: '#/components/schemas/LogsStorageTier'
@@ -4349,6 +4819,78 @@ components:
           items:
             $ref: '#/components/schemas/LogsWarning'
           type: array
+      type: object
+    ArchiveSearchResponseData:
+      description: Archive Search object.
+      properties:
+        attributes:
+          $ref: '#/components/schemas/ArchiveSearchResponseAttributes'
+        id:
+          description: Unique identifier of the Archive Search.
+          example: nv2eu4srgyzdkulggjzg2zkmmzifa2rum5iq
+          type: string
+        type:
+          $ref: '#/components/schemas/ArchiveSearchType'
+      required:
+        - id
+        - type
+        - attributes
+      type: object
+    ArchiveSearchListResponseMeta:
+      description: Metadata of the Archive Searches response.
+      properties:
+        truncated:
+          description: Whether more Archive Searches exist beyond the ones returned.
+          example: false
+          type: boolean
+      type: object
+    JSONAPIErrorItem:
+      description: API error response body
+      properties:
+        code:
+          description: An application-specific error code.
+          example: invalid_request
+          type: string
+        detail:
+          description: A human-readable explanation specific to this occurrence of the error.
+          example: Missing required attribute in body
+          type: string
+        meta:
+          additionalProperties: {}
+          description: Non-standard meta-information about the error
+          type: object
+        source:
+          $ref: '#/components/schemas/JSONAPIErrorItemSource'
+        status:
+          description: Status code of the response.
+          example: '400'
+          type: string
+        title:
+          description: Short human-readable summary of the error.
+          example: Bad Request
+          type: string
+      type: object
+    ArchiveSearchCreateRequestData:
+      description: Archive Search object to create.
+      properties:
+        attributes:
+          $ref: '#/components/schemas/ArchiveSearchCreateRequestAttributes'
+        type:
+          $ref: '#/components/schemas/ArchiveSearchType'
+      required:
+        - type
+        - attributes
+      type: object
+    ArchiveSearchRehydrateRequestData:
+      description: Archive Search object to rehydrate.
+      properties:
+        attributes:
+          $ref: '#/components/schemas/ArchiveSearchRehydrateRequestAttributes'
+        type:
+          $ref: '#/components/schemas/ArchiveSearchType'
+      required:
+        - type
+        - attributes
       type: object
     LogsArchiveOrderDefinition:
       description: The definition of an archive order.
@@ -4607,10 +5149,10 @@ components:
           type: string
         limit:
           default: 10
-          description: Maximum number of logs in the response.
+          description: Requested maximum number of logs in the response.
           example: 25
           format: int32
-          maximum: 1000
+          maximum: 5000
           type: integer
       type: object
     ObservabilityPipelineData:
@@ -5072,6 +5614,156 @@ components:
           description: A short human-readable summary of the warning
           example: One or several indexes are missing or invalid, results hold data from the other indexes
           type: string
+      type: object
+    ArchiveSearchResponseAttributes:
+      description: Attributes of an Archive Search.
+      properties:
+        archive_id:
+          description: ID of the archive being searched.
+          example: mhmyYmyLTOaFYKvhNadu1w
+          type: string
+        bytes_scanned:
+          description: Number of bytes read from the archive at the end of the search.
+          example: 402764439
+          format: int64
+          type: integer
+        completed_at:
+          description: |-
+            Time the Archive Search finished, as an ISO 8601 timestamp.
+            Absent while the search is still running.
+          example: '2026-01-02T12:30:00Z'
+          format: date-time
+          type: string
+        created_at:
+          description: Time the Archive Search was created, as an ISO 8601 timestamp.
+          example: '2026-01-02T12:00:00Z'
+          format: date-time
+          type: string
+        description:
+          description: Free-text description of the Archive Search.
+          example: Investigating the checkout latency spike.
+          type: string
+        events_scanned:
+          description: Number of events read from the archive at the end of the search.
+          example: 1500
+          format: int64
+          type: integer
+        expected_duration:
+          description: Estimated time left before the Archive Search completes, in seconds.
+          example: 120
+          format: int64
+          type: integer
+        from:
+          description: Start of the searched time range, as an ISO 8601 timestamp.
+          example: '2026-01-01T00:00:00Z'
+          format: date-time
+          type: string
+        name:
+          description: Name of the Archive Search.
+          example: checkout-latency-investigation
+          type: string
+        query:
+          description: Log search query used to filter the archived logs.
+          example: service:checkout status:error
+          type: string
+        rehydration:
+          $ref: '#/components/schemas/ArchiveSearchRehydration'
+        results_url:
+          description: |-
+            Link to the results of the Archive Search in Datadog. Only returned when the search is
+            retrieved or listed, and only when `status` is `COMPLETED`, `QUOTA_REACHED` or
+            `CANCELLED`. It points to the Log Explorer for a search with `rehydration`, and to the
+            Archive Search results page otherwise.
+          example: https://app.datadoghq.com/logs?index=checkout-latency-investigation&from_ts=1767225600000&to_ts=1767312000000&live=false
+          type: string
+        status:
+          $ref: '#/components/schemas/ArchiveSearchStatus'
+        to:
+          description: End of the searched time range, as an ISO 8601 timestamp.
+          example: '2026-01-02T00:00:00Z'
+          format: date-time
+          type: string
+      required:
+        - archive_id
+        - name
+        - query
+        - from
+        - to
+        - status
+        - created_at
+        - events_scanned
+        - bytes_scanned
+      type: object
+    ArchiveSearchType:
+      default: archive_search
+      description: Archive Search resource type.
+      enum:
+        - archive_search
+      example: archive_search
+      type: string
+      x-enum-varnames:
+        - ARCHIVE_SEARCH
+    JSONAPIErrorItemSource:
+      description: References to the source of the error.
+      properties:
+        header:
+          description: A string indicating the name of a single request header which caused the error.
+          example: Authorization
+          type: string
+        parameter:
+          description: A string indicating which URI query parameter caused the error.
+          example: limit
+          type: string
+        pointer:
+          description: A JSON pointer to the value in the request document that caused the error.
+          example: /data/attributes/title
+          type: string
+      type: object
+    ArchiveSearchCreateRequestAttributes:
+      description: Attributes accepted when creating an Archive Search.
+      properties:
+        archive_id:
+          description: ID of the archive to search. Use the Logs Archives API to list the archives of the organization.
+          example: mhmyYmyLTOaFYKvhNadu1w
+          type: string
+        description:
+          description: Free-text description of the Archive Search.
+          example: Investigating the checkout latency spike.
+          type: string
+        from:
+          description: Start of the time range to search, as an ISO 8601 timestamp.
+          example: '2026-01-01T00:00:00Z'
+          format: date-time
+          type: string
+        name:
+          description: Name of the Archive Search.
+          example: checkout-latency-investigation
+          type: string
+        query:
+          description: Log search query used to filter the archived logs.
+          example: service:checkout status:error
+          type: string
+        rehydration:
+          $ref: '#/components/schemas/ArchiveSearchCreateRehydration'
+        to:
+          description: End of the time range to search, as an ISO 8601 timestamp. Must be after `from`.
+          example: '2026-01-02T00:00:00Z'
+          format: date-time
+          type: string
+      required:
+        - archive_id
+        - name
+        - query
+        - from
+        - to
+      type: object
+    ArchiveSearchRehydrateRequestAttributes:
+      description: Attributes accepted when rehydrating an Archive Search.
+      properties:
+        rehydration:
+          $ref: '#/components/schemas/ArchiveSearchRehydrateRequestRehydration'
+      required:
+        - rehydration
       type: object
     LogsArchiveOrderAttributes:
       description: The attributes associated with the archive order.
@@ -6576,13 +7268,92 @@ components:
       items:
         $ref: '#/components/schemas/LogsAggregateBucketValueTimeseriesPoint'
       x-generate-alias-as-model: true
+    ArchiveSearchRehydration:
+      description: |-
+        Rehydration settings of the Archive Search. Absent when the search only scans the archive
+        without indexing the results.
+      properties:
+        max_rehydrated_events:
+          description: Maximum number of events to rehydrate.
+          example: 1000000
+          format: int64
+          type: integer
+        retention_days:
+          description: Number of days the rehydrated logs are retained for.
+          example: 15
+          format: int64
+          type: integer
+        tier:
+          $ref: '#/components/schemas/ArchiveSearchRehydrationTier'
+      required:
+        - retention_days
+        - tier
+        - max_rehydrated_events
+      type: object
+    ArchiveSearchStatus:
+      description: Current state of an Archive Search.
+      enum:
+        - RUNNING
+        - COMPLETED
+        - FAILED
+        - CANCELLED
+        - QUOTA_REACHED
+        - EXPIRED
+      example: RUNNING
+      type: string
+      x-enum-varnames:
+        - RUNNING
+        - COMPLETED
+        - FAILED
+        - CANCELLED
+        - QUOTA_REACHED
+        - EXPIRED
+    ArchiveSearchCreateRehydration:
+      description: |-
+        Rehydration settings. Include this object to index the matched logs into a retained historical view.
+        Omit it to run an Archive Search that only scans the archive.
+      properties:
+        max_rehydrated_events:
+          description: |-
+            Maximum number of events to rehydrate. The organization's reindexing limit is configured
+            in millions, so this value is at least 1,000,000.
+          example: 1000000
+          format: int64
+          minimum: 1000000
+          type: integer
+        retention_days:
+          description: Number of days the rehydrated logs are retained for.
+          example: 15
+          format: int64
+          type: integer
+        tier:
+          $ref: '#/components/schemas/ArchiveSearchRehydrationTier'
+      required:
+        - retention_days
+        - tier
+        - max_rehydrated_events
+      type: object
+    ArchiveSearchRehydrateRequestRehydration:
+      description: Rehydration settings to apply.
+      properties:
+        retention_days:
+          description: Number of days the rehydrated logs are retained for.
+          example: 15
+          format: int64
+          type: integer
+        tier:
+          $ref: '#/components/schemas/ArchiveSearchRehydrationTier'
+      required:
+        - retention_days
+        - tier
+      type: object
     LogsArchiveAttributesCompressionMethod:
-      default: GZIP
+      default: ZSTD
       description: The type of compression for the archive.
       enum:
         - GZIP
         - ZSTD
-      example: GZIP
+      example: ZSTD
       type: string
       x-enum-varnames:
         - GZIP
@@ -6870,7 +7641,7 @@ components:
       properties:
         query:
           description: The search query - following the log search syntax.
-          example: service:web* AND @http.status_code:[200 TO 299]
+          example: service:web-api AND @http.status_code:[200 TO 299]
           type: string
       type: object
     LogsMetricResponseGroupBy:
@@ -6905,7 +7676,7 @@ components:
         query:
           default: '*'
           description: The search query - following the log search syntax.
-          example: service:web* AND @http.status_code:[200 TO 299]
+          example: service:web-api AND @http.status_code:[200 TO 299]
           type: string
       type: object
     LogsMetricGroupBy:
@@ -6940,6 +7711,8 @@ components:
     ObservabilityPipelineConfig:
       description: Specifies the pipeline's configuration, including its sources, processors, and destinations.
       properties:
+        anomaly_detection:
+          $ref: '#/components/schemas/ObservabilityPipelineAnomalyDetection'
         destinations:
           description: A list of destination components where processed logs are sent.
           example:
@@ -6950,6 +7723,12 @@ components:
           items:
             $ref: '#/components/schemas/ObservabilityPipelineConfigDestinationItem'
           type: array
+        end_to_end_acknowledgements:
+          description: |-
+            Set to `true` to enable end-to-end acknowledgments for the pipeline.
+            Requires Observability Pipelines Worker 2.14 or later.
+          example: false
+          type: boolean
         pipeline_type:
           $ref: '#/components/schemas/ObservabilityPipelineConfigPipelineType'
         processor_groups:
@@ -6991,12 +7770,19 @@ components:
           items:
             $ref: '#/components/schemas/ObservabilityPipelineConfigSourceItem'
           type: array
+        ui_metadata:
+          description: |-
+            Optional base64-encoded metadata used for UI rendering. Treat this value as opaque and do not edit it manually.
+            Preserve the exact value returned by the API when updating a pipeline. Omit it to remove the UI rendering hints.
+            The decoded JSON object must not exceed 10,240 bytes. Invalid metadata is discarded without rejecting an otherwise valid pipeline.
+          example: eyJzaGFyZWRQcm9jZXNzb3JHcm91cElkIjoiZ3JvdXAtMSIsInByZXByb2Nlc3Nvckdyb3VwSWRzIjpbXX0=
+          type: string
         use_legacy_search_syntax:
           description: |-
             Set to `true` to continue using the legacy search syntax while migrating filter queries. After migrating all queries to the new syntax, set to `false`.
             The legacy syntax is deprecated and will eventually be removed.
             Requires Observability Pipelines Worker 2.11 or later.
-            Only applies to `logs` pipelines. This field is ignored for `metrics` pipelines.
+            Only applies to `logs` pipelines. This field is ignored for `metrics` and `traces` pipelines.
             See [Upgrade Your Filter Queries to the New Search Syntax](https://docs.datadoghq.com/observability_pipelines/guide/upgrade_your_filter_queries_to_the_new_search_syntax/) for more information.
           type: boolean
       required:
@@ -7463,6 +8249,16 @@ components:
         $ref: '#/components/schemas/LogsAggregateBucketValueTimeseriesPoint'
       type: array
       x-generate-alias-as-model: true
+    ArchiveSearchRehydrationTier:
+      description: Storage tier the matched logs are rehydrated into.
+      enum:
+        - standard
+        - flex
+      example: standard
+      type: string
+      x-enum-varnames:
+        - STANDARD
+        - FLEX
     LogsArchiveDestinationAzure:
       description: The Azure archive destination.
       properties:
@@ -7803,6 +8599,18 @@ components:
       x-enum-varnames:
         - COUNT
         - DISTRIBUTION
+    ObservabilityPipelineAnomalyDetection:
+      description: |-
+        Anomaly detection settings for the pipeline.
+        Only applies to `logs` pipelines. Requires Observability Pipelines Worker 2.25 or later.
+      properties:
+        enabled:
+          description: Whether anomaly detection is enabled for the pipeline.
+          example: true
+          type: boolean
+      required:
+        - enabled
+      type: object
     ObservabilityPipelineConfigDestinationItem:
       description: A destination for the pipeline.
       properties:
@@ -7915,13 +8723,36 @@ components:
           example: my-log-container
           type: string
         batch:
-          $ref: '#/components/schemas/ObservabilityPipelineClickhouseDestinationBatch'
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationBatch'
+        database:
+          description: The name of the Azure Data Explorer database to ingest into. Supports template syntax.
+          example: logs_db
+          type: string
+        ingestion_endpoint_key:
+          description: |-
+            Name of the environment variable or secret that holds the Azure Data Explorer ingestion endpoint URL.
+            Defaults to `DESTINATION_AZURE_DATA_EXPLORER_INGESTION_ENDPOINT` (prefixed with `DD_OP_` at runtime).
+          example: AZURE_DATA_EXPLORER_INGESTION_ENDPOINT
+          type: string
+        ingestion_mode:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationIngestionMode'
+        mapping_reference:
+          description: The name of a pre-created ingestion mapping on the table used to map incoming events to columns. Supports template syntax.
+          example: application_logs_mapping
+          nullable: true
+          type: string
+        table:
+          description: The name of the Azure Data Explorer table to ingest into. Supports template syntax.
+          example: application_logs
+          type: string
+        token_scope:
+          description: |-
+            The OAuth scope requested when acquiring an access token for Azure Data Explorer.
+            Defaults to `https://kusto.kusto.windows.net/.default`.
+          example: https://kusto.kusto.windows.net/.default
+          type: string
         batch_encoding:
           $ref: '#/components/schemas/ObservabilityPipelineClickhouseDestinationBatchEncoding'
-        database:
-          description: Optional ClickHouse database name. If omitted, the user's default database on the ClickHouse server is used.
-          example: my_database
-          type: string
         date_time_best_effort:
           description: When `true`, enables flexible DateTime parsing on the ClickHouse server side.
           example: false
@@ -7935,15 +8766,12 @@ components:
           example: true
           nullable: true
           type: boolean
-        table:
-          description: Target ClickHouse table name. Events are inserted into this table.
-          example: application_logs
-          type: string
         routes:
           description: A list of routing rules that forward matching logs to Datadog using dedicated API keys.
           example:
             - api_key_key: API_KEY_IDENTIFIER
               include: service:api
+              name: Production logs
               route_id: datadog-logs-route-us1
               site: us1
           items:
@@ -8063,8 +8891,11 @@ components:
           description: |-
             If `true`, Splunk tries to extract timestamps from incoming log events.
             If `false`, Splunk assigns the time the event was received.
+            Only applies when `endpoint_target` is `event`; cannot be `true` when `endpoint_target` is `raw`.
           example: true
           type: boolean
+        endpoint_target:
+          $ref: '#/components/schemas/ObservabilityPipelineSplunkHecDestinationEndpointTarget'
         index:
           description: Optional name of the Splunk index where logs are written.
           example: main
@@ -8101,10 +8932,6 @@ components:
           description: Optional override for the source name header.
           example: source-name
           type: string
-        ingestion_endpoint_key:
-          description: Name of the environment variable or the secret identifier that references the Databricks Zerobus ingestion endpoint, which is used to stream data directly into your Databricks Lakehouse.
-          example: DD_OP_DESTINATION_DATABRICKS_ZEROBUS_INGESTION_ENDPOINT
-          type: string
         table_name:
           description: The fully qualified name of your target Databricks table. Make sure this table already exists in your Databricks workspace before deploying.
           example: catalog.schema.table
@@ -8113,27 +8940,45 @@ components:
           description: Name of the environment variable or the secret identifier that references your Databricks workspace URL, which is used to communicate with the Unity Catalog API.
           example: DD_OP_DESTINATION_DATABRICKS_ZEROBUS_UNITY_CATALOG_ENDPOINT
           type: string
+        default_source_identifier:
+          description: |-
+            XSIAM source identifier used when the event field set in `source_identifier_field` is absent.
+            Use it when the incoming logs belong to one known source type.
+          example: af01292940d7426594d3d3e55ae17ee0
+          type: string
+        source_identifier_field:
+          description: |-
+            The name of the event field that holds the XSIAM source identifier.
+            Its value is sent in the `Source-Identifier` HTTP header of each request.
+          example: __sourceIdentifier
+          type: string
         default_namespace:
-          description: Optional default namespace for metrics sent to Splunk HEC.
-          example: custom_namespace
+          description: The default namespace to add as a prefix to metric names that do not already have one.
+          example: datadog
           type: string
         source:
           description: The Splunk source field value for metric events.
           example: observability_pipelines
+          type: string
+        http_client_uri_key:
+          default: DESTINATION_OTEL_HTTP_CLIENT_URI
+          description: Environment variable name containing the URI of the OTLP HTTP endpoint to send metrics or traces to.
+          example: DESTINATION_OTEL_HTTP_CLIENT_URI
           type: string
       required:
         - id
         - type
         - inputs
         - encoding
-        - auth
         - bucket
         - region
         - storage_class
         - compression
         - custom_source_name
         - container_name
+        - database
         - table
+        - auth
         - customer_id
         - project
         - topic
@@ -8143,6 +8988,7 @@ components:
         - framing
         - mode
         - table_name
+        - source_identifier_field
       type: object
       x-pipeline-types:
         - logs
@@ -8153,11 +8999,13 @@ components:
       enum:
         - logs
         - metrics
+        - traces
       example: logs
       type: string
       x-enum-varnames:
         - LOGS
         - METRICS
+        - TRACES
     ObservabilityPipelineConfigProcessorGroup:
       description: A group of processors.
       example:
@@ -8202,7 +9050,7 @@ components:
             type: string
           type: array
         processors:
-          description: Processors applied sequentially within this group. Events flow through each processor in order.
+          description: Processors applied sequentially within this group. Events flow through each processor in order. Omit or use an empty array for a group without processors.
           example:
             - enabled: true
               fields:
@@ -8222,7 +9070,6 @@ components:
         - id
         - include
         - inputs
-        - processors
         - enabled
       type: object
     ObservabilityPipelineConfigSourceItem:
@@ -8240,6 +9087,16 @@ components:
           $ref: '#/components/schemas/ObservabilityPipelineTls'
         type:
           $ref: '#/components/schemas/ObservabilityPipelineDatadogAgentSourceType'
+        grpc_address_key:
+          description: Environment variable name containing the gRPC server address for receiving OTLP data. Must be a valid environment variable name (alphanumeric characters and underscores only).
+          example: OTEL_GRPC_ADDRESS
+          type: string
+        http:
+          $ref: '#/components/schemas/ObservabilityPipelineOpentelemetrySourceHttp'
+        http_address_key:
+          description: Environment variable name containing the HTTP server address for receiving OTLP data. Must be a valid environment variable name (alphanumeric characters and underscores only).
+          example: OTEL_HTTP_ADDRESS
+          type: string
         auth:
           $ref: '#/components/schemas/ObservabilityPipelineAwsAuth'
         compression:
@@ -8252,6 +9109,51 @@ components:
           description: Name of the environment variable or secret that holds the S3 bucket URL.
           example: S3_BUCKET_URL
           type: string
+        access_key_id_key:
+          description: Name of the environment variable or secret that holds the AWS access key ID that CrowdStrike generated for the FDR feed.
+          example: CROWDSTRIKE_FDR_AWS_ACCESS_KEY_ID
+          type: string
+        client_concurrency:
+          description: Number of concurrent tasks polling the SQS queue. Defaults to the number of Worker threads.
+          example: 4
+          format: int64
+          maximum: 9007199254740991
+          minimum: 1
+          type: integer
+        max_number_of_messages:
+          description: Maximum number of SQS messages to receive per poll. Each message can reference multiple files. Defaults to 1.
+          example: 1
+          format: int64
+          maximum: 10
+          minimum: 1
+          type: integer
+        secret_access_key_key:
+          description: Name of the environment variable or secret that holds the AWS secret access key that CrowdStrike generated for the FDR feed.
+          example: CROWDSTRIKE_FDR_AWS_SECRET_ACCESS_KEY
+          type: string
+        visibility_timeout_secs:
+          description: Number of seconds a received SQS message is hidden from other consumers. Set it higher than the time needed to download and process the largest FDR file. `0` makes a message visible to other consumers right away, which can cause duplicate logs. Defaults to `600` (10 minutes) for Worker version 2.27.0 and later, and `300` (5 minutes) for earlier supported versions.
+          example: 600
+          format: int64
+          maximum: 43200
+          minimum: 0
+          type: integer
+        engine:
+          $ref: '#/components/schemas/ObservabilityPipelineDatabaseSourceEngine'
+        max_connections:
+          description: Size of the connection pool shared by all queries. Defaults to the number of queries, up to 50. Requires Worker version 2.27 or later.
+          example: 4
+          format: int64
+          maximum: 50
+          minimum: 1
+          type: integer
+        queries:
+          description: The queries to run. Query names must be unique within the source. More than one query requires Worker version 2.27 or later.
+          items:
+            $ref: '#/components/schemas/ObservabilityPipelineDatabaseSourceQuery'
+          maxItems: 1000
+          minItems: 1
+          type: array
         decoding:
           $ref: '#/components/schemas/ObservabilityPipelineDecoding'
         project:
@@ -8294,6 +9196,11 @@ components:
           description: Name of the environment variable or secret that holds the username (used when `auth_strategy` is `basic`).
           example: HTTP_AUTH_USERNAME
           type: string
+        headers:
+          $ref: '#/components/schemas/ObservabilityPipelineRequestHeaders'
+          description: |-
+            Request headers whose values are copied onto each log event, as top-level fields named after
+            the header. Requires Observability Pipelines Worker 2.27.0 or later.
         valid_tokens:
           description: |-
             A list of tokens that are accepted for authenticating incoming HTTP requests. When set,
@@ -8338,22 +9245,27 @@ components:
             This allows downstream components to forward the token to other Splunk HEC destinations.
           example: true
           type: boolean
+        max_connection_duration_secs:
+          description: Maximum duration, in seconds, that a connection can remain open before it is closed. When unset, connections can remain open indefinitely. With `tls.client_identity` set, it defaults to 300 seconds instead and must be between 30 and 86400 seconds.
+          example: 3600
+          format: int64
+          maximum: 9007199254740991
+          minimum: 1
+          type: integer
         uri_key:
           description: Name of the environment variable or secret that holds the WebSocket server URI (`ws://` or `wss://`).
           example: WS_URI
           type: string
-        grpc_address_key:
-          description: Environment variable name containing the gRPC server address for receiving OTLP data. Must be a valid environment variable name (alphanumeric characters and underscores only).
-          example: OTEL_GRPC_ADDRESS
-          type: string
-        http_address_key:
-          description: Environment variable name containing the HTTP server address for receiving OTLP data. Must be a valid environment variable name (alphanumeric characters and underscores only).
-          example: OTEL_HTTP_ADDRESS
+        path:
+          description: The HTTP path on which the source listens for incoming Prometheus Remote Write requests.
+          example: /api/v1/write
           type: string
       required:
         - id
         - type
         - region
+        - engine
+        - queries
         - decoding
         - project
         - subscription
@@ -8362,10 +9274,12 @@ components:
         - topics
         - mode
         - framing
+        - path
       type: object
       x-pipeline-types:
         - logs
         - metrics
+        - traces
     LogsArrayProcessorOperationAppend:
       description: Operation that appends a value to a target array attribute.
       properties:
@@ -9064,6 +9978,12 @@ components:
           description: The index to write logs to.
           example: logs-index
           type: string
+        data_stream:
+          $ref: '#/components/schemas/ObservabilityPipelineOpenSearchDestinationDataStream'
+        endpoint_url_key:
+          description: Name of the environment variable or secret that holds the Amazon OpenSearch endpoint URL.
+          example: AMAZON_OPENSEARCH_ENDPOINT_URL
+          type: string
         id:
           description: The unique identifier for this component.
           example: elasticsearch-destination
@@ -9082,7 +10002,6 @@ components:
         - id
         - type
         - inputs
-        - auth
       type: object
       x-pipeline-types:
         - logs
@@ -9100,6 +10019,8 @@ components:
           type: string
         buffer:
           $ref: '#/components/schemas/ObservabilityPipelineBufferOptions'
+        compression:
+          $ref: '#/components/schemas/ObservabilityPipelineAmazonS3DestinationCompression'
         id:
           description: Unique identifier for the destination component.
           example: amazon-s3-destination
@@ -9266,6 +10187,8 @@ components:
           type: string
         buffer:
           $ref: '#/components/schemas/ObservabilityPipelineBufferOptions'
+        compression:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureStorageDestinationCompression'
         connection_string_key:
           description: Name of the environment variable or secret that holds the Azure Storage connection string.
           example: AZURE_STORAGE_CONNECTION_STRING
@@ -9293,6 +10216,71 @@ components:
         - type
         - inputs
         - container_name
+      type: object
+      x-pipeline-types:
+        - logs
+    ObservabilityPipelineAzureDataExplorerDestination:
+      description: |-
+        The `azure_data_explorer` destination sends log events to an Azure Data Explorer table.
+
+        **Supported pipeline types:** logs
+      properties:
+        auth:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationAuth'
+        batch:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationBatch'
+        buffer:
+          $ref: '#/components/schemas/ObservabilityPipelineBufferOptions'
+        compression:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureStorageDestinationCompressionGzip'
+        database:
+          description: The name of the Azure Data Explorer database to ingest into. Supports template syntax.
+          example: logs_db
+          type: string
+        id:
+          description: The unique identifier for this component.
+          example: azure-data-explorer-destination
+          type: string
+        ingestion_endpoint_key:
+          description: |-
+            Name of the environment variable or secret that holds the Azure Data Explorer ingestion endpoint URL.
+            Defaults to `DESTINATION_AZURE_DATA_EXPLORER_INGESTION_ENDPOINT` (prefixed with `DD_OP_` at runtime).
+          example: AZURE_DATA_EXPLORER_INGESTION_ENDPOINT
+          type: string
+        ingestion_mode:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationIngestionMode'
+        inputs:
+          description: A list of component IDs whose output is used as the `input` for this component.
+          example:
+            - filter-processor
+          items:
+            description: The ID of a component whose output is used as input for this destination.
+            type: string
+          type: array
+        mapping_reference:
+          description: The name of a pre-created ingestion mapping on the table used to map incoming events to columns. Supports template syntax.
+          example: application_logs_mapping
+          nullable: true
+          type: string
+        table:
+          description: The name of the Azure Data Explorer table to ingest into. Supports template syntax.
+          example: application_logs
+          type: string
+        token_scope:
+          description: |-
+            The OAuth scope requested when acquiring an access token for Azure Data Explorer.
+            Defaults to `https://kusto.kusto.windows.net/.default`.
+          example: https://kusto.kusto.windows.net/.default
+          type: string
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationType'
+      required:
+        - id
+        - type
+        - inputs
+        - database
+        - table
+        - auth
       type: object
       x-pipeline-types:
         - logs
@@ -9468,6 +10456,7 @@ components:
           example:
             - api_key_key: API_KEY_IDENTIFIER
               include: service:api
+              name: Production logs
               route_id: datadog-logs-route-us1
               site: us1
           items:
@@ -9546,6 +10535,8 @@ components:
           type: string
         buffer:
           $ref: '#/components/schemas/ObservabilityPipelineBufferOptions'
+        compression:
+          $ref: '#/components/schemas/ObservabilityPipelineGoogleCloudStorageDestinationCompression'
         id:
           description: Unique identifier for the destination component.
           example: gcs-destination
@@ -9984,12 +10975,15 @@ components:
           description: |-
             If `true`, Splunk tries to extract timestamps from incoming log events.
             If `false`, Splunk assigns the time the event was received.
+            Only applies when `endpoint_target` is `event`; cannot be `true` when `endpoint_target` is `raw`.
           example: true
           type: boolean
         buffer:
           $ref: '#/components/schemas/ObservabilityPipelineBufferOptions'
         encoding:
           $ref: '#/components/schemas/ObservabilityPipelineSplunkHecDestinationEncoding'
+        endpoint_target:
+          $ref: '#/components/schemas/ObservabilityPipelineSplunkHecDestinationEndpointTarget'
         endpoint_url_key:
           description: Name of the environment variable or secret that holds the Splunk HEC endpoint URL.
           example: SPLUNK_HEC_ENDPOINT_URL
@@ -10177,12 +11171,71 @@ components:
       x-pipeline-types:
         - logs
         - rehydration
+    ObservabilityPipelineXsiamDestination:
+      description: |-
+        The `xsiam` destination sends logs to Palo Alto Cortex XSIAM through its HTTP collector.
+
+        **Supported pipeline types:** logs
+      properties:
+        buffer:
+          $ref: '#/components/schemas/ObservabilityPipelineBufferOptions'
+        compression:
+          $ref: '#/components/schemas/ObservabilityPipelineXsiamDestinationCompression'
+        default_source_identifier:
+          description: |-
+            XSIAM source identifier used when the event field set in `source_identifier_field` is absent.
+            Use it when the incoming logs belong to one known source type.
+          example: af01292940d7426594d3d3e55ae17ee0
+          type: string
+        encoding:
+          $ref: '#/components/schemas/ObservabilityPipelineXsiamDestinationEncoding'
+        endpoint_url_key:
+          description: Name of the environment variable or secret that holds the XSIAM HTTP collector endpoint URL.
+          example: XSIAM_ENDPOINT_URL
+          type: string
+        id:
+          description: The unique identifier for this component.
+          example: xsiam-destination
+          type: string
+        inputs:
+          description: A list of component IDs whose output is used as the `input` for this component.
+          example:
+            - filter-processor
+          items:
+            description: The ID of a component whose output is used as input for this destination.
+            type: string
+          type: array
+        source_identifier_field:
+          description: |-
+            The name of the event field that holds the XSIAM source identifier.
+            Its value is sent in the `Source-Identifier` HTTP header of each request.
+          example: __sourceIdentifier
+          type: string
+        tls:
+          $ref: '#/components/schemas/ObservabilityPipelineTls'
+        token_key:
+          description: Name of the environment variable or secret that holds the XSIAM authentication token.
+          example: XSIAM_TOKEN
+          type: string
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineXsiamDestinationType'
+      required:
+        - id
+        - type
+        - inputs
+        - encoding
+        - source_identifier_field
+      type: object
+      x-pipeline-types:
+        - logs
     ObservabilityPipelineDatadogMetricsDestination:
       description: |-
         The `datadog_metrics` destination forwards metrics to Datadog.
 
         **Supported pipeline types:** metrics
       properties:
+        buffer:
+          $ref: '#/components/schemas/ObservabilityPipelineBufferOptions'
         id:
           description: The unique identifier for this component.
           example: datadog-metrics-destination
@@ -10197,6 +11250,65 @@ components:
           type: array
         type:
           $ref: '#/components/schemas/ObservabilityPipelineDatadogMetricsDestinationType'
+      required:
+        - id
+        - type
+        - inputs
+      type: object
+      x-pipeline-types:
+        - metrics
+    ObservabilityPipelinePrometheusRemoteWriteDestination:
+      description: |-
+        The `prometheus_remote_write` destination forwards metrics to an endpoint that supports the Prometheus Remote Write protocol.
+
+        **Supported pipeline types:** metrics
+      properties:
+        auth_strategy:
+          $ref: '#/components/schemas/ObservabilityPipelinePrometheusRemoteWriteDestinationAuthStrategy'
+        buffer:
+          $ref: '#/components/schemas/ObservabilityPipelineBufferOptions'
+        default_namespace:
+          description: The default namespace to add as a prefix to metric names that do not already have one.
+          example: datadog
+          type: string
+        endpoint_url_key:
+          description: |-
+            Name of the environment variable or secret that holds the Prometheus Remote Write endpoint URL.
+            Defaults to `DESTINATION_PROMETHEUS_REMOTE_WRITE_ENDPOINT_URL` (prefixed with `DD_OP_` at runtime).
+          example: PROMETHEUS_REMOTE_WRITE_ENDPOINT_URL
+          type: string
+        id:
+          description: The unique identifier for this component. Used in other parts of the pipeline to reference this component (for example, as the `input` to downstream components).
+          example: prometheus-remote-write-destination
+          type: string
+        inputs:
+          description: A list of component IDs whose output is used as the `input` for this component.
+          example:
+            - metrics-filter-processor
+          items:
+            description: The ID of a component whose output is used as input for this destination.
+            type: string
+          type: array
+        password_key:
+          description: Name of the environment variable or secret that holds the password (used when `auth_strategy` is `basic`).
+          example: PROMETHEUS_REMOTE_WRITE_PASSWORD
+          type: string
+        tenant_id:
+          description: The tenant ID to include with outgoing requests. Used by multi-tenant Prometheus Remote Write receivers.
+          example: my-tenant
+          type: string
+        tls:
+          $ref: '#/components/schemas/ObservabilityPipelineClientTls'
+        token_key:
+          description: Name of the environment variable or secret that holds the bearer token (used when `auth_strategy` is `bearer`).
+          example: PROMETHEUS_REMOTE_WRITE_TOKEN
+          type: string
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelinePrometheusRemoteWriteDestinationType'
+        username_key:
+          description: Name of the environment variable or secret that holds the username (used when `auth_strategy` is `basic`).
+          example: PROMETHEUS_REMOTE_WRITE_USERNAME
+          type: string
       required:
         - id
         - type
@@ -10261,6 +11373,72 @@ components:
       type: object
       x-pipeline-types:
         - metrics
+    ObservabilityPipelineOpentelemetryDestination:
+      description: |-
+        The `opentelemetry` destination forwards metrics or traces using the OpenTelemetry Protocol (OTLP) over HTTP.
+
+        **Supported pipeline types:** metrics, traces
+      properties:
+        buffer:
+          $ref: '#/components/schemas/ObservabilityPipelineBufferOptions'
+        http_client_uri_key:
+          default: DESTINATION_OTEL_HTTP_CLIENT_URI
+          description: Environment variable name containing the URI of the OTLP HTTP endpoint to send metrics or traces to.
+          example: DESTINATION_OTEL_HTTP_CLIENT_URI
+          type: string
+        id:
+          description: The unique identifier for this component. Used in other parts of the pipeline to reference this component (for example, as the `input` to downstream components).
+          example: opentelemetry-destination
+          type: string
+        inputs:
+          description: A list of component IDs whose output is used as the `input` for this component.
+          example:
+            - metrics-filter-processor
+          items:
+            description: The ID of a component whose output is used as input for this destination.
+            type: string
+          type: array
+        tls:
+          $ref: '#/components/schemas/ObservabilityPipelineTls'
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineOpentelemetryDestinationType'
+      required:
+        - id
+        - type
+        - inputs
+      type: object
+      x-pipeline-types:
+        - metrics
+        - traces
+    ObservabilityPipelineDatadogTracesDestination:
+      description: |-
+        The `datadog_traces` destination forwards traces to Datadog.
+
+        **Supported pipeline types:** traces
+      properties:
+        buffer:
+          $ref: '#/components/schemas/ObservabilityPipelineBufferOptions'
+        id:
+          description: The unique identifier for this component.
+          example: datadog-traces-destination
+          type: string
+        inputs:
+          description: A list of component IDs whose output is used as the input for this component.
+          example:
+            - trace-processor-group
+          items:
+            description: The ID of a component whose output is used as input for this destination.
+            type: string
+          type: array
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineDatadogTracesDestinationType'
+      required:
+        - id
+        - type
+        - inputs
+      type: object
+      x-pipeline-types:
+        - traces
     ObservabilityPipelineComponentDisplayName:
       description: The display name for a component.
       example: my component
@@ -10279,7 +11457,7 @@ components:
           example: filter-processor
           type: string
         include:
-          description: A Datadog search query used to determine which logs/metrics should pass through the filter. Logs/metrics that match this query continue to downstream components; others are dropped.
+          description: A Datadog search query used to determine which events should pass through the filter. Events that match this query continue to downstream components; others are dropped.
           example: service:my-service
           type: string
         type:
@@ -10293,12 +11471,6 @@ components:
           description: A list of static fields (key-value pairs) that is added to each log event processed by this component.
           items:
             $ref: '#/components/schemas/ObservabilityPipelineFieldValue'
-          type: array
-        remaps:
-          description: Array of VRL remap rules.
-          items:
-            $ref: '#/components/schemas/ObservabilityPipelineCustomProcessorRemap'
-          minItems: 1
           type: array
         action:
           $ref: '#/components/schemas/ObservabilityPipelineDatadogTagsProcessorAction'
@@ -10351,7 +11523,7 @@ components:
           example: message
           type: string
         rules:
-          description: The list of Grok parsing rules selected by either source field or include query.
+          description: The list of custom Grok parsing rules selected by either source field or include query. Omit to use only the Datadog library rules.
           items:
             $ref: '#/components/schemas/ObservabilityPipelineParseGrokProcessorRuleItem'
           type: array
@@ -10419,9 +11591,23 @@ components:
           items:
             $ref: '#/components/schemas/ObservabilityPipelineReduceProcessorMergeStrategy'
           type: array
-        percentage:
-          description: The percentage of logs to sample.
-          example: 10
+        action_when_missing_partitions:
+          $ref: '#/components/schemas/ObservabilityPipelineSpikeProtectionProcessorActionWhenMissingPartitions'
+        minimal_threshold:
+          description: The minimum volume, in bytes, that must be observed within 24 hours before spike protection can activate. Defaults to 100 GiB.
+          example: 107374182400
+          format: int64
+          type: integer
+        minimal_threshold_overrides:
+          description: A list of per-partition overrides for the minimal threshold, identified by matching field values. Requires `partition_fields` to be set.
+          items:
+            $ref: '#/components/schemas/ObservabilityPipelineSpikeProtectionProcessorThresholdOverride'
+          type: array
+        spike_action:
+          $ref: '#/components/schemas/ObservabilityPipelineSpikeProtectionProcessorSpikeAction'
+        spike_threshold:
+          description: The number of standard deviations above the learned mean volume that must be exceeded before a spike is detected. Defaults to `5`.
+          example: 5
           format: double
           type: number
         arrays:
@@ -10441,12 +11627,29 @@ components:
           example: 60
           format: double
           type: number
+        remaps:
+          description: Array of VRL remap rules.
+          items:
+            $ref: '#/components/schemas/ObservabilityPipelineCustomProcessorRemap'
+          minItems: 1
+          type: array
+        enabled_metric_aggregation:
+          description: '[Recommended] Indicates whether generated metrics are automatically aggregated and enriched with the `worker_uuid` tag before being sent to the metric destination.'
+          example: true
+          type: boolean
+        percentage:
+          description: The percentage of events to sample.
+          example: 10
+          format: double
+          type: number
         tags:
           description: A list of static tags (key-value pairs) added to each metric processed by this component.
           items:
             $ref: '#/components/schemas/ObservabilityPipelineFieldValue'
           maxItems: 15
           type: array
+        aggregation_timing:
+          $ref: '#/components/schemas/ObservabilityPipelineAggregateProcessorAggregationTiming'
         interval_secs:
           description: The interval, in seconds, over which metrics are aggregated.
           example: 10
@@ -10478,24 +11681,27 @@ components:
         - enabled
         - variables
         - fields
-        - remaps
         - mode
         - action
         - keys
         - target
         - mappings
-        - rules
         - field
         - name
         - limit
         - group_by
         - merge_strategies
-        - percentage
+        - spike_action
         - arrays
         - threshold
         - window
+        - remaps
+        - percentage
+        - rules
         - tags
         - interval_secs
+        - file
+        - reference_table
         - limit_exceeded_action
         - tracking_mode
         - value_limit
@@ -10503,15 +11709,17 @@ components:
       x-pipeline-types:
         - logs
         - metrics
+        - traces
+      deprecated: true
       example:
         id: parse-grok-processor
         include: service:my-service
         type: parse_grok
     ObservabilityPipelineDatadogAgentSource:
       description: |-
-        The `datadog_agent` source collects logs/metrics from the Datadog Agent.
+        The `datadog_agent` source collects logs, metrics, or traces from the Datadog Agent.
 
-        **Supported pipeline types:** logs, metrics
+        **Supported pipeline types:** logs, metrics, traces
       properties:
         address_key:
           description: Name of the environment variable or secret that holds the listen address for the Datadog Agent source.
@@ -10532,6 +11740,39 @@ components:
       x-pipeline-types:
         - logs
         - metrics
+        - traces
+    ObservabilityPipelineOpentelemetrySource:
+      description: |-
+        The `opentelemetry` source receives telemetry data using the OpenTelemetry Protocol (OTLP) over gRPC and HTTP.
+
+        **Supported pipeline types:** logs, metrics, traces
+      properties:
+        grpc_address_key:
+          description: Environment variable name containing the gRPC server address for receiving OTLP data. Must be a valid environment variable name (alphanumeric characters and underscores only).
+          example: OTEL_GRPC_ADDRESS
+          type: string
+        http:
+          $ref: '#/components/schemas/ObservabilityPipelineOpentelemetrySourceHttp'
+        http_address_key:
+          description: Environment variable name containing the HTTP server address for receiving OTLP data. Must be a valid environment variable name (alphanumeric characters and underscores only).
+          example: OTEL_HTTP_ADDRESS
+          type: string
+        id:
+          description: The unique identifier for this component. Used in other parts of the pipeline to reference this component (for example, as the `input` to downstream components).
+          example: opentelemetry-source
+          type: string
+        tls:
+          $ref: '#/components/schemas/ObservabilityPipelineMtlsServerTlsWithClientIdentity'
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineOpentelemetrySourceType'
+      required:
+        - id
+        - type
+      type: object
+      x-pipeline-types:
+        - logs
+        - metrics
+        - traces
     ObservabilityPipelineAmazonDataFirehoseSource:
       description: |-
         The `amazon_data_firehose` source ingests logs from AWS Data Firehose.
@@ -10589,6 +11830,102 @@ components:
         - id
         - type
         - region
+      type: object
+      x-pipeline-types:
+        - logs
+    ObservabilityPipelineCrowdStrikeFdrSource:
+      description: |-
+        The `crowdstrike_fdr` source ingests CrowdStrike Falcon Data Replicator (FDR) data.
+        It reads file notifications from the CrowdStrike-managed SQS queue for your FDR feed and downloads the referenced objects from the CrowdStrike-managed S3 bucket.
+
+        **Supported pipeline types:** logs
+      properties:
+        access_key_id_key:
+          description: Name of the environment variable or secret that holds the AWS access key ID that CrowdStrike generated for the FDR feed.
+          example: CROWDSTRIKE_FDR_AWS_ACCESS_KEY_ID
+          type: string
+        client_concurrency:
+          description: Number of concurrent tasks polling the SQS queue. Defaults to the number of Worker threads.
+          example: 4
+          format: int64
+          maximum: 9007199254740991
+          minimum: 1
+          type: integer
+        id:
+          description: The unique identifier for this component. Used in other parts of the pipeline to reference this component (for example, as the `input` to downstream components).
+          example: crowdstrike-fdr-source
+          type: string
+        max_number_of_messages:
+          description: Maximum number of SQS messages to receive per poll. Each message can reference multiple files. Defaults to 1.
+          example: 1
+          format: int64
+          maximum: 10
+          minimum: 1
+          type: integer
+        region:
+          description: AWS region of the FDR feed's SQS queue and S3 bucket.
+          example: us-west-1
+          type: string
+        secret_access_key_key:
+          description: Name of the environment variable or secret that holds the AWS secret access key that CrowdStrike generated for the FDR feed.
+          example: CROWDSTRIKE_FDR_AWS_SECRET_ACCESS_KEY
+          type: string
+        tls:
+          $ref: '#/components/schemas/ObservabilityPipelineTls'
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineCrowdStrikeFdrSourceType'
+        url_key:
+          description: Name of the environment variable or secret that holds the URL of the FDR feed's SQS queue.
+          example: CROWDSTRIKE_FDR_SQS_URL
+          type: string
+        visibility_timeout_secs:
+          description: Number of seconds a received SQS message is hidden from other consumers. Set it higher than the time needed to download and process the largest FDR file. `0` makes a message visible to other consumers right away, which can cause duplicate logs. Defaults to `600` (10 minutes) for Worker version 2.27.0 and later, and `300` (5 minutes) for earlier supported versions.
+          example: 600
+          format: int64
+          maximum: 43200
+          minimum: 0
+          type: integer
+      required:
+        - id
+        - type
+        - region
+      type: object
+      x-pipeline-types:
+        - logs
+    ObservabilityPipelineDatabaseSource:
+      description: |-
+        The `database` source runs SQL queries against a MySQL or Microsoft SQL Server database on a schedule and emits each result row as a log event.
+        Queries run in parallel over a connection pool shared by the whole source.
+
+        **Supported pipeline types:** logs
+      properties:
+        engine:
+          $ref: '#/components/schemas/ObservabilityPipelineDatabaseSourceEngine'
+        id:
+          description: The unique identifier for this component. Used in other parts of the pipeline to reference this component (for example, as the `input` to downstream components).
+          example: database-source
+          type: string
+        max_connections:
+          description: Size of the connection pool shared by all queries. Defaults to the number of queries, up to 50. Requires Worker version 2.27 or later.
+          example: 4
+          format: int64
+          maximum: 50
+          minimum: 1
+          type: integer
+        queries:
+          description: The queries to run. Query names must be unique within the source. More than one query requires Worker version 2.27 or later.
+          items:
+            $ref: '#/components/schemas/ObservabilityPipelineDatabaseSourceQuery'
+          maxItems: 1000
+          minItems: 1
+          type: array
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineDatabaseSourceType'
+      required:
+        - id
+        - type
+        - engine
+        - queries
       type: object
       x-pipeline-types:
         - logs
@@ -10748,6 +12085,11 @@ components:
           type: string
         decoding:
           $ref: '#/components/schemas/ObservabilityPipelineDecoding'
+        headers:
+          $ref: '#/components/schemas/ObservabilityPipelineRequestHeaders'
+          description: |-
+            Request headers whose values are copied onto each log event, as top-level fields named after
+            the header. Requires Observability Pipelines Worker 2.27.0 or later.
         id:
           description: Unique ID for the HTTP server source.
           example: http-server-source
@@ -10757,7 +12099,7 @@ components:
           example: HTTP_AUTH_PASSWORD
           type: string
         tls:
-          $ref: '#/components/schemas/ObservabilityPipelineMtlsServerTls'
+          $ref: '#/components/schemas/ObservabilityPipelineMtlsServerTlsWithClientIdentity'
         type:
           $ref: '#/components/schemas/ObservabilityPipelineHttpServerSourceType'
         username_key:
@@ -10931,7 +12273,7 @@ components:
           example: true
           type: boolean
         tls:
-          $ref: '#/components/schemas/ObservabilityPipelineMtlsServerTls'
+          $ref: '#/components/schemas/ObservabilityPipelineMtlsServerTlsWithClientIdentity'
         type:
           $ref: '#/components/schemas/ObservabilityPipelineSplunkHecSourceType'
         valid_tokens:
@@ -10964,8 +12306,15 @@ components:
           description: The unique identifier for this component. Used in other parts of the pipeline to reference this component (for example, as the `input` to downstream components).
           example: splunk-tcp-source
           type: string
+        max_connection_duration_secs:
+          description: Maximum duration, in seconds, that a connection can remain open before it is closed. When unset, connections can remain open indefinitely. With `tls.client_identity` set, it defaults to 300 seconds instead and must be between 30 and 86400 seconds.
+          example: 3600
+          format: int64
+          maximum: 9007199254740991
+          minimum: 1
+          type: integer
         tls:
-          $ref: '#/components/schemas/ObservabilityPipelineMtlsServerTls'
+          $ref: '#/components/schemas/ObservabilityPipelineMtlsServerTlsWithClientIdentity'
         type:
           $ref: '#/components/schemas/ObservabilityPipelineSplunkTcpSourceType'
       required:
@@ -11069,34 +12418,52 @@ components:
       type: object
       x-pipeline-types:
         - logs
-    ObservabilityPipelineOpentelemetrySource:
+    ObservabilityPipelinePrometheusRemoteWriteSource:
       description: |-
-        The `opentelemetry` source receives telemetry data using the OpenTelemetry Protocol (OTLP) over gRPC and HTTP.
+        The `prometheus_remote_write` source ingests metrics pushed over the Prometheus Remote Write protocol.
 
-        **Supported pipeline types:** logs, metrics
+        **Supported pipeline types:** metrics
       properties:
-        grpc_address_key:
-          description: Environment variable name containing the gRPC server address for receiving OTLP data. Must be a valid environment variable name (alphanumeric characters and underscores only).
-          example: OTEL_GRPC_ADDRESS
+        address_key:
+          description: Name of the environment variable or secret that holds the listen address for the Prometheus Remote Write endpoint.
+          example: PROMETHEUS_REMOTE_WRITE_ADDRESS
           type: string
-        http_address_key:
-          description: Environment variable name containing the HTTP server address for receiving OTLP data. Must be a valid environment variable name (alphanumeric characters and underscores only).
-          example: OTEL_HTTP_ADDRESS
-          type: string
+        auth_strategy:
+          $ref: '#/components/schemas/ObservabilityPipelinePrometheusRemoteWriteSourceAuthStrategy'
         id:
           description: The unique identifier for this component. Used in other parts of the pipeline to reference this component (for example, as the `input` to downstream components).
-          example: opentelemetry-source
+          example: prometheus-remote-write-source
+          type: string
+        password_key:
+          description: Name of the environment variable or secret that holds the password (used when `auth_strategy` is `plain`).
+          example: PROMETHEUS_REMOTE_WRITE_PASSWORD
+          type: string
+        path:
+          description: The HTTP path on which the source listens for incoming Prometheus Remote Write requests.
+          example: /api/v1/write
           type: string
         tls:
           $ref: '#/components/schemas/ObservabilityPipelineMtlsServerTls'
         type:
-          $ref: '#/components/schemas/ObservabilityPipelineOpentelemetrySourceType'
+          $ref: '#/components/schemas/ObservabilityPipelinePrometheusRemoteWriteSourceType'
+        username_key:
+          description: Name of the environment variable or secret that holds the username (used when `auth_strategy` is `plain`).
+          example: PROMETHEUS_REMOTE_WRITE_USERNAME
+          type: string
+        valid_tokens:
+          description: |-
+            A list of tokens that are accepted for authenticating incoming requests. When set,
+            the source rejects any request whose token does not match an enabled entry in this list.
+          items:
+            $ref: '#/components/schemas/ObservabilityPipelinePrometheusRemoteWriteSourceValidToken'
+          type: array
       required:
         - id
         - type
+        - auth_strategy
+        - path
       type: object
       x-pipeline-types:
-        - logs
         - metrics
     LogsArrayProcessorOperationAppendType:
       description: Operation type.
@@ -11413,12 +12780,14 @@ components:
         - none
         - basic
         - bearer
+        - custom
       example: basic
       type: string
       x-enum-varnames:
         - NONE
         - BASIC
         - BEARER
+        - CUSTOM
     ObservabilityPipelineHttpClientDestinationCompression:
       description: Compression configuration for HTTP requests.
       properties:
@@ -11474,6 +12843,7 @@ components:
       description: |-
         Authentication settings for the Amazon OpenSearch destination.
         The `strategy` field determines whether basic or AWS-based authentication is used.
+        When `strategy` is `basic`, use `username_key` and `password_key` to reference credentials stored in environment variables or secrets.
       properties:
         assume_role:
           description: The ARN of the role to assume (used with `aws` strategy).
@@ -11484,13 +12854,34 @@ components:
         external_id:
           description: External ID for the assumed role (used with `aws` strategy).
           type: string
+        password_key:
+          description: Name of the environment variable or secret that holds the Amazon OpenSearch password (used when `strategy` is `basic`).
+          example: AMAZON_OPENSEARCH_PASSWORD
+          type: string
         session_name:
           description: Session name for the assumed role (used with `aws` strategy).
           type: string
         strategy:
           $ref: '#/components/schemas/ObservabilityPipelineAmazonOpenSearchDestinationAuthStrategy'
+        username_key:
+          description: Name of the environment variable or secret that holds the Amazon OpenSearch username (used when `strategy` is `basic`).
+          example: AMAZON_OPENSEARCH_USERNAME
+          type: string
       required:
         - strategy
+      type: object
+    ObservabilityPipelineOpenSearchDestinationDataStream:
+      description: Configuration options for writing to OpenSearch Data Streams instead of a fixed index.
+      properties:
+        dataset:
+          description: The data stream dataset for your logs. This groups logs by their source or application.
+          type: string
+        dtype:
+          description: The data stream type for your logs. This determines how logs are categorized within the data stream.
+          type: string
+        namespace:
+          description: The data stream namespace for your logs. This separates logs into different environments or domains.
+          type: string
       type: object
     ObservabilityPipelineAmazonOpenSearchDestinationType:
       default: amazon_opensearch
@@ -11515,6 +12906,24 @@ components:
         session_name:
           description: A session identifier used for logging and tracing the assumed role session.
           type: string
+      type: object
+    ObservabilityPipelineAmazonS3DestinationCompression:
+      description: |-
+        Compression configuration for archived logs. When omitted, logs are compressed with gzip
+        for backward compatibility.
+      properties:
+        algorithm:
+          $ref: '#/components/schemas/ObservabilityPipelineAmazonS3DestinationCompressionZstdType'
+        level:
+          description: Zstd compression level. Valid values range from `1` to` 21`.
+          example: 3
+          format: int64
+          maximum: 21
+          minimum: 1
+          type: integer
+      required:
+        - algorithm
+        - level
       type: object
     ObservabilityPipelineAmazonS3DestinationServerSideEncryption:
       description: Server-side encryption type for Amazon S3.
@@ -11613,6 +13022,24 @@ components:
       type: string
       x-enum-varnames:
         - AMAZON_SECURITY_LAKE
+    ObservabilityPipelineAzureStorageDestinationCompression:
+      description: |-
+        Compression configuration for archived logs. When omitted, logs are compressed with gzip
+        for backward compatibility.
+      properties:
+        algorithm:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureStorageDestinationCompressionZstdType'
+        level:
+          description: Zstd compression level. Valid values range from `1` to `21`.
+          example: 3
+          format: int64
+          maximum: 21
+          minimum: 1
+          type: integer
+      required:
+        - algorithm
+        - level
+      type: object
     AzureStorageDestinationType:
       default: azure_storage
       description: The destination type. The value should always be `azure_storage`.
@@ -11622,6 +13049,132 @@ components:
       type: string
       x-enum-varnames:
         - AZURE_STORAGE
+    ObservabilityPipelineAzureDataExplorerDestinationAuth:
+      description: Authentication configuration for Azure Data Explorer. The `azure_credential_kind` field selects the credential type.
+      properties:
+        azure_credential_kind:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationAuthAzureCliKind'
+        azure_client_id:
+          description: The Microsoft Entra application (client) ID.
+          example: 22222222-2222-2222-2222-222222222222
+          type: string
+        azure_client_secret_key:
+          description: Name of the environment variable or secret that holds the Microsoft Entra application client secret.
+          example: AZURE_CLIENT_SECRET
+          type: string
+        azure_tenant_id:
+          description: The Microsoft Entra tenant ID.
+          example: 11111111-1111-1111-1111-111111111111
+          type: string
+        certificate_password_key:
+          description: Name of the environment variable or secret that holds the password for the client certificate.
+          example: AZURE_CERTIFICATE_PASSWORD
+          nullable: true
+          type: string
+        certificate_path:
+          description: Path to the `.pfx` client certificate file on the Worker.
+          example: /etc/certs/client.pfx
+          type: string
+        user_assigned_managed_identity_id:
+          description: The ID of the user-assigned managed identity. If omitted, the system-assigned managed identity is used.
+          example: 00000000-0000-0000-0000-000000000000
+          nullable: true
+          type: string
+        user_assigned_managed_identity_id_type:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationManagedIdentityIdType'
+        client_assertion_client_id:
+          description: The client ID of the Microsoft Entra application that trusts the managed identity.
+          example: 22222222-2222-2222-2222-222222222222
+          type: string
+        client_assertion_tenant_id:
+          description: The tenant ID of the Microsoft Entra application that trusts the managed identity.
+          example: 11111111-1111-1111-1111-111111111111
+          type: string
+        client_id:
+          description: The client ID of the Microsoft Entra application. If omitted, it is read from the environment.
+          example: 22222222-2222-2222-2222-222222222222
+          nullable: true
+          type: string
+        tenant_id:
+          description: The Microsoft Entra tenant ID. If omitted, it is read from the environment.
+          example: 11111111-1111-1111-1111-111111111111
+          nullable: true
+          type: string
+        token_file_path:
+          description: Path to the federated token file. If omitted, it is read from the environment.
+          example: /var/run/secrets/azure/tokens/azure-identity-token
+          nullable: true
+          type: string
+      required:
+        - azure_credential_kind
+        - azure_tenant_id
+        - azure_client_id
+        - azure_client_secret_key
+        - certificate_path
+        - client_assertion_client_id
+        - client_assertion_tenant_id
+      type: object
+    ObservabilityPipelineAzureDataExplorerDestinationBatch:
+      description: Event batching settings for Azure Data Explorer ingestion.
+      properties:
+        max_bytes:
+          description: Maximum batch size in bytes.
+          example: 2000000
+          format: int64
+          type: integer
+        max_events:
+          description: Maximum number of events per batch before it is flushed.
+          example: 1000
+          format: int64
+          type: integer
+        timeout_secs:
+          description: Maximum number of seconds to wait before flushing a partial batch.
+          example: 1
+          format: int64
+          type: integer
+      type: object
+    ObservabilityPipelineAzureStorageDestinationCompressionGzip:
+      description: Gzip compression.
+      properties:
+        algorithm:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureStorageDestinationCompressionGzipType'
+        level:
+          description: Gzip compression level. Valid values range from `1` to `9`.
+          example: 6
+          format: int64
+          maximum: 9
+          minimum: 1
+          type: integer
+      required:
+        - algorithm
+        - level
+      type: object
+    ObservabilityPipelineAzureDataExplorerDestinationIngestionMode:
+      default: streaming
+      description: |-
+        The ingestion method used to send data to Azure Data Explorer.
+
+        - `streaming`: Sends events directly to the table using streaming ingestion.
+        - `queue`: Sends events through queued (batched) ingestion.
+
+        Defaults to `streaming`.
+      enum:
+        - streaming
+        - queue
+      example: queue
+      type: string
+      x-enum-varnames:
+        - STREAMING
+        - QUEUE
+    ObservabilityPipelineAzureDataExplorerDestinationType:
+      default: azure_data_explorer
+      description: The destination type. The value should always be `azure_data_explorer`.
+      enum:
+        - azure_data_explorer
+      example: azure_data_explorer
+      type: string
+      x-enum-varnames:
+        - AZURE_DATA_EXPLORER
     ObservabilityPipelineClickhouseDestinationAuth:
       description: |-
         HTTP Basic Authentication credentials for the ClickHouse destination.
@@ -11778,6 +13331,10 @@ components:
           description: A Datadog search query that determines which logs are forwarded using this route.
           example: service:api
           type: string
+        name:
+          description: A human-readable name for this route.
+          example: Production logs
+          type: string
         route_id:
           description: Unique identifier for this route within the destination.
           example: datadog-logs-route-us
@@ -11843,6 +13400,24 @@ components:
         - AUTHENTICATEDNOT_READ
         - BUCKETNOT_OWNERNOT_READ
         - BUCKETNOT_OWNERNOT_FULLNOT_CONTROL
+    ObservabilityPipelineGoogleCloudStorageDestinationCompression:
+      description: |-
+        Compression configuration for archived logs. When omitted, logs are compressed with gzip
+        for backward compatibility.
+      properties:
+        algorithm:
+          $ref: '#/components/schemas/ObservabilityPipelineGoogleCloudStorageDestinationCompressionZstdType'
+        level:
+          description: Zstd compression level. Valid values range from `1` to `21`.
+          example: 3
+          format: int64
+          maximum: 21
+          minimum: 1
+          type: integer
+      required:
+        - algorithm
+        - level
+      type: object
     ObservabilityPipelineMetadataEntry:
       description: A custom metadata entry.
       properties:
@@ -11992,19 +13567,6 @@ components:
       type: string
       x-enum-varnames:
         - NEW_RELIC
-    ObservabilityPipelineOpenSearchDestinationDataStream:
-      description: Configuration options for writing to OpenSearch Data Streams instead of a fixed index.
-      properties:
-        dataset:
-          description: The data stream dataset for your logs. This groups logs by their source or application.
-          type: string
-        dtype:
-          description: The data stream type for your logs. This determines how logs are categorized within the data stream.
-          type: string
-        namespace:
-          description: The data stream namespace for your logs. This separates logs into different environments or domains.
-          type: string
-      type: object
     ObservabilityPipelineOpenSearchDestinationType:
       default: opensearch
       description: The destination type. The value should always be `opensearch`.
@@ -12100,6 +13662,16 @@ components:
       x-enum-varnames:
         - JSON
         - RAW_MESSAGE
+    ObservabilityPipelineSplunkHecDestinationEndpointTarget:
+      description: The Splunk HEC endpoint to send events to. Use `event` to send structured events to the `/event` endpoint, or `raw` to send the raw message to the `/raw` endpoint.
+      enum:
+        - event
+        - raw
+      example: event
+      type: string
+      x-enum-varnames:
+        - EVENT
+        - RAW
     ObservabilityPipelineSplunkHecDestinationTokenStrategy:
       description: Controls how the Splunk HEC token is supplied. Use `custom` to provide a token with `token_key`, or `from_source` to forward the token received from an upstream Splunk HEC source.
       enum:
@@ -12187,6 +13759,40 @@ components:
       type: string
       x-enum-varnames:
         - DATABRICKS_ZEROBUS
+    ObservabilityPipelineXsiamDestinationCompression:
+      description: Compression configuration for log events. Supports `gzip` and `zlib`.
+      properties:
+        algorithm:
+          $ref: '#/components/schemas/ObservabilityPipelineXsiamDestinationCompressionAlgorithm'
+        level:
+          description: Compression level (1-9).
+          example: 6
+          format: int64
+          maximum: 9
+          minimum: 1
+          type: integer
+      required:
+        - algorithm
+      type: object
+    ObservabilityPipelineXsiamDestinationEncoding:
+      description: Encoding format for log events.
+      enum:
+        - json
+        - raw_message
+      example: json
+      type: string
+      x-enum-varnames:
+        - JSON
+        - RAW_MESSAGE
+    ObservabilityPipelineXsiamDestinationType:
+      default: xsiam
+      description: The destination type. The value should always be `xsiam`.
+      enum:
+        - xsiam
+      example: xsiam
+      type: string
+      x-enum-varnames:
+        - XSIAM
     ObservabilityPipelineDatadogMetricsDestinationType:
       default: datadog_metrics
       description: The destination type. The value should always be `datadog_metrics`.
@@ -12196,6 +13802,27 @@ components:
       type: string
       x-enum-varnames:
         - DATADOG_METRICS
+    ObservabilityPipelinePrometheusRemoteWriteDestinationAuthStrategy:
+      description: The authentication strategy to use for outgoing Prometheus Remote Write requests.
+      enum:
+        - none
+        - basic
+        - bearer
+      example: basic
+      type: string
+      x-enum-varnames:
+        - NONE
+        - BASIC
+        - BEARER
+    ObservabilityPipelinePrometheusRemoteWriteDestinationType:
+      default: prometheus_remote_write
+      description: The destination type. The value should always be `prometheus_remote_write`.
+      enum:
+        - prometheus_remote_write
+      example: prometheus_remote_write
+      type: string
+      x-enum-varnames:
+        - PROMETHEUS_REMOTE_WRITE
     ObservabilityPipelineSplunkHecMetricsDestinationCompression:
       default: none
       description: Compression algorithm applied when sending metrics to Splunk HEC.
@@ -12216,11 +13843,29 @@ components:
       type: string
       x-enum-varnames:
         - SPLUNK_HEC_METRICS
+    ObservabilityPipelineOpentelemetryDestinationType:
+      default: opentelemetry
+      description: The destination type. Always `opentelemetry`.
+      enum:
+        - opentelemetry
+      example: opentelemetry
+      type: string
+      x-enum-varnames:
+        - OPENTELEMETRY
+    ObservabilityPipelineDatadogTracesDestinationType:
+      default: datadog_traces
+      description: The destination type. The value should always be `datadog_traces`.
+      enum:
+        - datadog_traces
+      example: datadog_traces
+      type: string
+      x-enum-varnames:
+        - DATADOG_TRACES
     ObservabilityPipelineFilterProcessor:
       description: |-
-        The `filter` processor allows conditional processing of logs/metrics based on a Datadog search query. Logs/metrics that match the `include` query are passed through; others are discarded.
+        The `filter` processor allows conditional processing of logs, metrics, or traces based on a Datadog search query. Events that match the `include` query are passed through; others are discarded.
 
-        **Supported pipeline types:** logs, metrics
+        **Supported pipeline types:** logs, metrics, traces
       properties:
         display_name:
           $ref: '#/components/schemas/ObservabilityPipelineComponentDisplayName'
@@ -12233,7 +13878,7 @@ components:
           example: filter-processor
           type: string
         include:
-          description: A Datadog search query used to determine which logs/metrics should pass through the filter. Logs/metrics that match this query continue to downstream components; others are dropped.
+          description: A Datadog search query used to determine which events should pass through the filter. Events that match this query continue to downstream components; others are dropped.
           example: service:my-service
           type: string
         type:
@@ -12247,6 +13892,7 @@ components:
       x-pipeline-types:
         - logs
         - metrics
+        - traces
     ObservabilityPipelineAddEnvVarsProcessor:
       description: |-
         The `add_env_vars` processor adds environment variable values to log events.
@@ -12345,44 +13991,6 @@ components:
         - id
         - type
         - include
-        - enabled
-      type: object
-      x-pipeline-types:
-        - logs
-    ObservabilityPipelineCustomProcessor:
-      description: |-
-        The `custom_processor` processor transforms events using [Vector Remap Language (VRL)](https://vector.dev/docs/reference/vrl/) scripts with advanced filtering capabilities.
-
-        **Supported pipeline types:** logs
-      properties:
-        display_name:
-          $ref: '#/components/schemas/ObservabilityPipelineComponentDisplayName'
-        enabled:
-          description: Indicates whether the processor is enabled.
-          example: true
-          type: boolean
-        id:
-          description: The unique identifier for this processor.
-          example: remap-vrl-processor
-          type: string
-        include:
-          default: '*'
-          description: A Datadog search query used to determine which logs this processor targets. This field should always be set to `*` for the custom_processor processor.
-          example: '*'
-          type: string
-        remaps:
-          description: Array of VRL remap rules.
-          items:
-            $ref: '#/components/schemas/ObservabilityPipelineCustomProcessorRemap'
-          minItems: 1
-          type: array
-        type:
-          $ref: '#/components/schemas/ObservabilityPipelineCustomProcessorType'
-      required:
-        - id
-        - type
-        - include
-        - remaps
         - enabled
       type: object
       x-pipeline-types:
@@ -12521,11 +14129,14 @@ components:
       x-pipeline-types:
         - logs
     ObservabilityPipelineGenerateMetricsProcessor:
+      deprecated: true
       description: |-
         The `generate_datadog_metrics` processor creates custom metrics from logs and sends them to Datadog.
         Metrics can be counters, gauges, or distributions and optionally grouped by log fields.
 
         **Supported pipeline types:** logs
+
+        **Deprecated:** This processor is deprecated. Use the `generate_metrics` processor instead.
       properties:
         display_name:
           $ref: '#/components/schemas/ObservabilityPipelineComponentDisplayName'
@@ -12548,42 +14159,6 @@ components:
           type: array
         type:
           $ref: '#/components/schemas/ObservabilityPipelineGenerateMetricsProcessorType'
-      required:
-        - id
-        - type
-        - enabled
-      type: object
-      x-pipeline-types:
-        - logs
-    ObservabilityPipelineGenerateMetricsV2Processor:
-      description: |-
-        The `generate_metrics` processor creates custom metrics from logs.
-        Metrics can be counters, gauges, or distributions and optionally grouped by log fields.
-        The generated metrics must be routed to a metrics destination using the input `<processor-id>.metrics`.
-
-        **Supported pipeline types:** logs
-      properties:
-        display_name:
-          $ref: '#/components/schemas/ObservabilityPipelineComponentDisplayName'
-        enabled:
-          description: Indicates whether the processor is enabled.
-          example: true
-          type: boolean
-        id:
-          description: The unique identifier for this component. Used to reference this component in other parts of the pipeline.
-          example: generate-metrics-processor
-          type: string
-        include:
-          description: A Datadog search query used to determine which logs this processor targets.
-          example: service:my-service
-          type: string
-        metrics:
-          description: Configuration for generating individual metrics.
-          items:
-            $ref: '#/components/schemas/ObservabilityPipelineGeneratedMetric'
-          type: array
-        type:
-          $ref: '#/components/schemas/ObservabilityPipelineGenerateMetricsV2ProcessorType'
       required:
         - id
         - type
@@ -12666,7 +14241,7 @@ components:
           example: service:my-service
           type: string
         rules:
-          description: The list of Grok parsing rules selected by either source field or include query.
+          description: The list of custom Grok parsing rules selected by either source field or include query. Omit to use only the Datadog library rules.
           items:
             $ref: '#/components/schemas/ObservabilityPipelineParseGrokProcessorRuleItem'
           type: array
@@ -12676,7 +14251,6 @@ components:
         - id
         - type
         - include
-        - rules
         - enabled
       type: object
       x-pipeline-types:
@@ -12955,84 +14529,66 @@ components:
       type: object
       x-pipeline-types:
         - logs
-    ObservabilityPipelineSampleProcessor:
+    ObservabilityPipelineSpikeProtectionProcessor:
       description: |-
-        The `sample` processor allows probabilistic sampling of logs at a fixed rate.
+        The `spike_protection` processor learns the normal ingestion volume for the logs that match a specified filter and takes action when the volume spikes unexpectedly.
 
         **Supported pipeline types:** logs
       properties:
+        action_when_missing_partitions:
+          $ref: '#/components/schemas/ObservabilityPipelineSpikeProtectionProcessorActionWhenMissingPartitions'
         display_name:
           $ref: '#/components/schemas/ObservabilityPipelineComponentDisplayName'
         enabled:
           description: Indicates whether the processor is enabled.
           example: true
           type: boolean
-        group_by:
-          description: Optional list of fields to group events by. Each group is sampled independently.
-          example:
-            - service
-            - host
-          items:
-            description: A log field name used to group events for independent sampling.
-            type: string
-          minItems: 1
-          type: array
         id:
           description: The unique identifier for this component. Used in other parts of the pipeline to reference this component (for example, as the `input` to downstream components).
-          example: sample-processor
+          example: spike-protection-processor
           type: string
         include:
           description: A Datadog search query used to determine which logs this processor targets.
           example: service:my-service
           type: string
-        percentage:
-          description: The percentage of logs to sample.
-          example: 10
+        minimal_threshold:
+          description: The minimum volume, in bytes, that must be observed within 24 hours before spike protection can activate. Defaults to 100 GiB.
+          example: 107374182400
+          format: int64
+          type: integer
+        minimal_threshold_overrides:
+          description: A list of per-partition overrides for the minimal threshold, identified by matching field values. Requires `partition_fields` to be set.
+          items:
+            $ref: '#/components/schemas/ObservabilityPipelineSpikeProtectionProcessorThresholdOverride'
+          type: array
+        name:
+          description: Name of the spike protection rule.
+          example: MySpikeProtection
+          type: string
+        partition_fields:
+          description: A list of fields used to segment log traffic. Volume is learned and evaluated independently for each unique combination of these field values. A maximum of five fields is supported.
+          items:
+            description: The name of a log field used to partition spike detection.
+            maxLength: 128
+            type: string
+          maxItems: 5
+          type: array
+          uniqueItems: true
+        spike_action:
+          $ref: '#/components/schemas/ObservabilityPipelineSpikeProtectionProcessorSpikeAction'
+        spike_threshold:
+          description: The number of standard deviations above the learned mean volume that must be exceeded before a spike is detected. Defaults to `5`.
+          example: 5
           format: double
           type: number
         type:
-          $ref: '#/components/schemas/ObservabilityPipelineSampleProcessorType'
+          $ref: '#/components/schemas/ObservabilityPipelineSpikeProtectionProcessorType'
       required:
         - id
         - type
         - include
-        - percentage
-        - enabled
-      type: object
-      x-pipeline-types:
-        - logs
-    ObservabilityPipelineSensitiveDataScannerProcessor:
-      description: |-
-        The `sensitive_data_scanner` processor detects and optionally redacts sensitive data in log events.
-
-        **Supported pipeline types:** logs
-      properties:
-        display_name:
-          $ref: '#/components/schemas/ObservabilityPipelineComponentDisplayName'
-        enabled:
-          description: Indicates whether the processor is enabled.
-          example: true
-          type: boolean
-        id:
-          description: The unique identifier for this component. Used in other parts of the pipeline to reference this component (for example, as the `input` to downstream components).
-          example: sensitive-scanner
-          type: string
-        include:
-          description: A Datadog search query used to determine which logs this processor targets.
-          example: source:prod
-          type: string
-        rules:
-          description: A list of rules for identifying and acting on sensitive data patterns.
-          items:
-            $ref: '#/components/schemas/ObservabilityPipelineSensitiveDataScannerProcessorRule'
-          type: array
-        type:
-          $ref: '#/components/schemas/ObservabilityPipelineSensitiveDataScannerProcessorType'
-      required:
-        - id
-        - type
-        - include
-        - rules
+        - name
+        - spike_action
         - enabled
       type: object
       x-pipeline-types:
@@ -13125,6 +14681,171 @@ components:
       type: object
       x-pipeline-types:
         - logs
+    ObservabilityPipelineCustomProcessor:
+      description: |-
+        The `custom_processor` processor transforms events using [Vector Remap Language (VRL)](https://vector.dev/docs/reference/vrl/) scripts with advanced filtering capabilities.
+
+        **Supported pipeline types:** logs, traces
+      properties:
+        display_name:
+          $ref: '#/components/schemas/ObservabilityPipelineComponentDisplayName'
+        enabled:
+          description: Indicates whether the processor is enabled.
+          example: true
+          type: boolean
+        id:
+          description: The unique identifier for this processor.
+          example: remap-vrl-processor
+          type: string
+        include:
+          default: '*'
+          description: A Datadog search query used to determine which events this processor targets. This field should always be set to `*` for the custom_processor processor.
+          example: '*'
+          type: string
+        remaps:
+          description: Array of VRL remap rules.
+          items:
+            $ref: '#/components/schemas/ObservabilityPipelineCustomProcessorRemap'
+          minItems: 1
+          type: array
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineCustomProcessorType'
+      required:
+        - id
+        - type
+        - include
+        - remaps
+        - enabled
+      type: object
+      x-pipeline-types:
+        - logs
+        - traces
+    ObservabilityPipelineGenerateMetricsV2Processor:
+      description: |-
+        The `generate_metrics` processor creates custom metrics from logs or traces.
+        Metrics can be counters, gauges, or distributions and optionally grouped by event fields.
+
+        There must be a destination whose `inputs` reference this processor with the `<processor-id>.metrics` suffix to route the generated metrics. All destination types normally supported for `metrics` pipelines are also supported as metrics destinations in `logs` and `traces` pipelines.
+
+        **Supported pipeline types:** logs, traces
+      properties:
+        display_name:
+          $ref: '#/components/schemas/ObservabilityPipelineComponentDisplayName'
+        enabled:
+          description: Indicates whether the processor is enabled.
+          example: true
+          type: boolean
+        enabled_metric_aggregation:
+          description: '[Recommended] Indicates whether generated metrics are automatically aggregated and enriched with the `worker_uuid` tag before being sent to the metric destination.'
+          example: true
+          type: boolean
+        id:
+          description: The unique identifier for this component. Used to reference this component in other parts of the pipeline.
+          example: generate-metrics-processor
+          type: string
+        include:
+          description: A Datadog search query used to determine which events this processor targets.
+          example: service:my-service
+          type: string
+        metrics:
+          description: Configuration for generating individual metrics.
+          items:
+            $ref: '#/components/schemas/ObservabilityPipelineGeneratedMetric'
+          type: array
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineGenerateMetricsV2ProcessorType'
+      required:
+        - id
+        - type
+        - enabled
+      type: object
+      x-pipeline-types:
+        - logs
+        - traces
+    ObservabilityPipelineSampleProcessor:
+      description: |-
+        The `sample` processor allows probabilistic sampling of logs or traces at a fixed rate.
+
+        **Supported pipeline types:** logs, traces
+      properties:
+        display_name:
+          $ref: '#/components/schemas/ObservabilityPipelineComponentDisplayName'
+        enabled:
+          description: Indicates whether the processor is enabled.
+          example: true
+          type: boolean
+        group_by:
+          description: Optional list of fields to group events by. Each group is sampled independently.
+          example:
+            - service
+            - host
+          items:
+            description: A field name used to group events for independent sampling.
+            type: string
+          minItems: 1
+          type: array
+        id:
+          description: The unique identifier for this component. Used in other parts of the pipeline to reference this component (for example, as the `input` to downstream components).
+          example: sample-processor
+          type: string
+        include:
+          description: A Datadog search query used to determine which events this processor targets.
+          example: service:my-service
+          type: string
+        percentage:
+          description: The percentage of events to sample.
+          example: 10
+          format: double
+          type: number
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineSampleProcessorType'
+      required:
+        - id
+        - type
+        - include
+        - percentage
+        - enabled
+      type: object
+      x-pipeline-types:
+        - logs
+        - traces
+    ObservabilityPipelineSensitiveDataScannerProcessor:
+      description: |-
+        The `sensitive_data_scanner` processor detects and optionally redacts sensitive data in log or trace events.
+
+        **Supported pipeline types:** logs, traces
+      properties:
+        display_name:
+          $ref: '#/components/schemas/ObservabilityPipelineComponentDisplayName'
+        enabled:
+          description: Indicates whether the processor is enabled.
+          example: true
+          type: boolean
+        id:
+          description: The unique identifier for this component. Used in other parts of the pipeline to reference this component (for example, as the `input` to downstream components).
+          example: sensitive-scanner
+          type: string
+        include:
+          description: A Datadog search query used to determine which events this processor targets.
+          example: source:prod
+          type: string
+        rules:
+          description: A list of rules for identifying and acting on sensitive data patterns.
+          items:
+            $ref: '#/components/schemas/ObservabilityPipelineSensitiveDataScannerProcessorRule'
+          type: array
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineSensitiveDataScannerProcessorType'
+      required:
+        - id
+        - type
+        - include
+        - rules
+        - enabled
+      type: object
+      x-pipeline-types:
+        - logs
+        - traces
     ObservabilityPipelineAddMetricTagsProcessor:
       description: |-
         The `add_metric_tags` processor adds static tags to metrics.
@@ -13168,6 +14889,8 @@ components:
 
         **Supported pipeline types:** metrics
       properties:
+        aggregation_timing:
+          $ref: '#/components/schemas/ObservabilityPipelineAggregateProcessorAggregationTiming'
         display_name:
           $ref: '#/components/schemas/ObservabilityPipelineComponentDisplayName'
         enabled:
@@ -13203,6 +14926,47 @@ components:
       type: object
       x-pipeline-types:
         - metrics
+    ObservabilityPipelineMetricEnrichmentTableProcessor:
+      description: |-
+        The `enrichment_table` processor enriches metrics with tags from a static CSV file or a Datadog reference table.
+        It looks up a row using the metric name or a metric tag value. It then adds each column of the matching row as a
+        metric tag, overwriting any existing tag with the same key. Exactly one of `file` or `reference_table` must be
+        configured.
+
+        **Supported pipeline types:** metrics
+      x-pipeline-types:
+        - metrics
+      properties:
+        display_name:
+          $ref: '#/components/schemas/ObservabilityPipelineComponentDisplayName'
+        enabled:
+          description: Indicates whether the processor is enabled.
+          example: true
+          type: boolean
+        file:
+          $ref: '#/components/schemas/ObservabilityPipelineMetricEnrichmentTableFile'
+        id:
+          description: |-
+            The unique identifier for this component. Used in other parts of the pipeline to reference this component
+            (for example, as the `input` to downstream components).
+          example: enrichment-table-processor
+          type: string
+        include:
+          description: A Datadog search query used to determine which metrics this processor targets.
+          example: '*'
+          type: string
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineEnrichmentTableProcessorType'
+        reference_table:
+          $ref: '#/components/schemas/ObservabilityPipelineMetricEnrichmentTableReferenceTable'
+      required:
+        - id
+        - type
+        - include
+        - file
+        - enabled
+        - reference_table
+      type: object
     ObservabilityPipelineMetricTagsProcessor:
       description: |-
         The `metric_tags` processor filters metrics based on their tags using Datadog tag key patterns.
@@ -13337,6 +15101,48 @@ components:
       type: string
       x-enum-varnames:
         - DATADOG_AGENT
+    ObservabilityPipelineOpentelemetrySourceHttp:
+      description: |-
+        Settings for the HTTP listener of the `opentelemetry` source. Only supported in logs pipelines;
+        does not apply to OTLP over gRPC. Requires Observability Pipelines Worker 2.27.0 or later.
+      properties:
+        headers:
+          $ref: '#/components/schemas/ObservabilityPipelineRequestHeaders'
+      type: object
+    ObservabilityPipelineMtlsServerTlsWithClientIdentity:
+      description: Configuration for enabling TLS encryption between the pipeline component and external connecting clients, or mutual TLS when `verify_certificate` is `true`. Mutual TLS also enables an optional allowlist of client certificate identities.
+      properties:
+        ca_file:
+          description: Path to the Certificate Authority (CA) file used to validate connecting clients' TLS certificates.
+          type: string
+        client_identity:
+          $ref: '#/components/schemas/ObservabilityPipelineClientIdentity'
+        crt_file:
+          description: Path to the TLS server certificate file used to identify the pipeline component to connecting clients.
+          example: /path/to/cert.crt
+          type: string
+        key_file:
+          description: Path to the private key file associated with the TLS server certificate.
+          type: string
+        key_pass_key:
+          description: Name of the environment variable or secret that holds the passphrase for the private key file.
+          example: TLS_KEY_PASSPHRASE
+          type: string
+        verify_certificate:
+          description: When `true`, requires client connections to present a valid certificate, enabling mutual TLS authentication.
+          type: boolean
+      required:
+        - crt_file
+      type: object
+    ObservabilityPipelineOpentelemetrySourceType:
+      default: opentelemetry
+      description: The source type. The value should always be `opentelemetry`.
+      enum:
+        - opentelemetry
+      example: opentelemetry
+      type: string
+      x-enum-varnames:
+        - OPENTELEMETRY
     ObservabilityPipelineAmazonDataFirehoseSourceType:
       default: amazon_data_firehose
       description: The source type. The value should always be `amazon_data_firehose`.
@@ -13369,6 +15175,67 @@ components:
       type: string
       x-enum-varnames:
         - AMAZON_S3
+    ObservabilityPipelineCrowdStrikeFdrSourceType:
+      default: crowdstrike_fdr
+      description: The source type. Always `crowdstrike_fdr`.
+      enum:
+        - crowdstrike_fdr
+      example: crowdstrike_fdr
+      type: string
+      x-enum-varnames:
+        - CROWDSTRIKE_FDR
+    ObservabilityPipelineDatabaseSourceEngine:
+      description: The database to connect to.
+      properties:
+        auth:
+          $ref: '#/components/schemas/ObservabilityPipelineDatabaseSourceEngineAuth'
+        connection_string_key:
+          description: Name of the environment variable or secret that holds the database connection string. For `mssql`, use an ADO.NET connection string. Defaults to `SOURCE_DATABASE_CONNECTION_STRING`.
+          example: SOURCE_DATABASE_CONNECTION_STRING
+          pattern: ^[A-Za-z0-9_]+$
+          type: string
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineDatabaseSourceEngineType'
+      required:
+        - type
+      type: object
+    ObservabilityPipelineDatabaseSourceQuery:
+      description: A SQL query that the source runs on a schedule.
+      properties:
+        execution:
+          $ref: '#/components/schemas/ObservabilityPipelineDatabaseSourceQueryExecution'
+        file_path:
+          description: Relative path to the `.sql` file that holds the query, resolved under the Worker's configuration directory.
+          example: queries/recent_orders.sql
+          maxLength: 4095
+          pattern: \.sql$
+          type: string
+        name:
+          description: The name of the query. Only alphanumeric characters, underscores, and hyphens are allowed.
+          example: recent-orders
+          maxLength: 64
+          pattern: ^[A-Za-z0-9_-]+$
+          type: string
+        schedule:
+          description: A 5-field cron expression (minute hour day month weekday), in UTC, for when to run the query.
+          example: '*/30 * * * *'
+          pattern: ^((\d+,)+\d+|((\*|\d+)(\/|-)\d+)|\d+|\*)(\s+((\d+,)+\d+|((\*|\d+)(\/|-)\d+)|\d+|\*)){4}$
+          type: string
+      required:
+        - name
+        - file_path
+        - execution
+        - schedule
+      type: object
+    ObservabilityPipelineDatabaseSourceType:
+      default: database
+      description: The source type. Always `database`.
+      enum:
+        - database
+      example: database
+      type: string
+      x-enum-varnames:
+        - DATABASE
     ObservabilityPipelineMtlsServerTls:
       description: Configuration for enabling TLS encryption between the pipeline component and external connecting clients.
       properties:
@@ -13376,7 +15243,7 @@ components:
           description: Path to the Certificate Authority (CA) file used to validate connecting clients' TLS certificates.
           type: string
         crt_file:
-          description: Path to the TLS server certificate file used to used to identify the pipeline component to connecting clients.
+          description: Path to the TLS server certificate file used to identify the pipeline component to connecting clients.
           example: /path/to/cert.crt
           type: string
         key_file:
@@ -13466,6 +15333,19 @@ components:
       x-enum-varnames:
         - NONE
         - PLAIN
+    ObservabilityPipelineRequestHeaders:
+      description: |-
+        Exact HTTP request header names whose values are copied onto each log event, as top-level fields
+        named after the header. Names are matched case-insensitively. A field that already exists on the
+        event is kept, and a header missing from the request sets its field to `null`.
+
+        Header values become event data: they are sent to downstream destinations and appear in Live
+        Capture samples. Credential headers, such as `Authorization` and the source's own token headers,
+        are rejected.
+      items:
+        $ref: '#/components/schemas/ObservabilityPipelineRequestHeaderName'
+      maxItems: 10
+      type: array
     ObservabilityPipelineHttpServerSourceType:
       default: http_server
       description: The source type. The value should always be `http_server`.
@@ -13672,15 +15552,45 @@ components:
       type: string
       x-enum-varnames:
         - WEBSOCKET
-    ObservabilityPipelineOpentelemetrySourceType:
-      default: opentelemetry
-      description: The source type. The value should always be `opentelemetry`.
+    ObservabilityPipelinePrometheusRemoteWriteSourceAuthStrategy:
+      description: HTTP authentication method.
       enum:
-        - opentelemetry
-      example: opentelemetry
+        - none
+        - plain
+      example: plain
       type: string
       x-enum-varnames:
-        - OPENTELEMETRY
+        - NONE
+        - PLAIN
+    ObservabilityPipelinePrometheusRemoteWriteSourceType:
+      default: prometheus_remote_write
+      description: The source type. The value should always be `prometheus_remote_write`.
+      enum:
+        - prometheus_remote_write
+      example: prometheus_remote_write
+      type: string
+      x-enum-varnames:
+        - PROMETHEUS_REMOTE_WRITE
+    ObservabilityPipelinePrometheusRemoteWriteSourceValidToken:
+      description: An accepted token used to authenticate incoming Prometheus Remote Write requests.
+      properties:
+        enabled:
+          default: true
+          description: |-
+            Indicates whether this token is currently accepted. Disabled tokens are rejected without
+            being removed from the configuration.
+          example: true
+          type: boolean
+        path_to_token:
+          $ref: '#/components/schemas/ObservabilityPipelineHttpServerSourceValidTokenPathToToken'
+        token_key:
+          description: Name of the environment variable or secret that holds the expected token value.
+          example: PROMETHEUS_REMOTE_WRITE_TOKEN
+          pattern: ^[A-Za-z0-9_]+$
+          type: string
+      required:
+        - token_key
+      type: object
     CustomDestinationResponseHttpDestinationAuthBasicType:
       default: basic
       description: Type of the basic access authentication.
@@ -13796,6 +15706,38 @@ components:
       type: string
       x-enum-varnames:
         - GZIP
+    ObservabilityPipelineAmazonS3DestinationCompressionZstd:
+      description: Zstd compression.
+      properties:
+        algorithm:
+          $ref: '#/components/schemas/ObservabilityPipelineAmazonS3DestinationCompressionZstdType'
+        level:
+          description: Zstd compression level. Valid values range from `1` to` 21`.
+          example: 3
+          format: int64
+          maximum: 21
+          minimum: 1
+          type: integer
+      required:
+        - algorithm
+        - level
+      type: object
+    ObservabilityPipelineAmazonS3DestinationCompressionGzip:
+      description: Gzip compression.
+      properties:
+        algorithm:
+          $ref: '#/components/schemas/ObservabilityPipelineAmazonS3DestinationCompressionGzipType'
+        level:
+          description: Gzip compression level. Valid values range from `1` to `9`.
+          example: 6
+          format: int64
+          maximum: 9
+          minimum: 1
+          type: integer
+      required:
+        - algorithm
+        - level
+      type: object
     ObservabilityPipelineAmazonS3GenericCompressionZstd:
       description: Zstd compression.
       properties:
@@ -13848,6 +15790,153 @@ components:
       required:
         - type
       type: object
+    ObservabilityPipelineAzureStorageDestinationCompressionZstd:
+      description: Zstd compression.
+      properties:
+        algorithm:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureStorageDestinationCompressionZstdType'
+        level:
+          description: Zstd compression level. Valid values range from `1` to `21`.
+          example: 3
+          format: int64
+          maximum: 21
+          minimum: 1
+          type: integer
+      required:
+        - algorithm
+        - level
+      type: object
+    ObservabilityPipelineAzureDataExplorerDestinationAuthAzureCli:
+      description: Authenticate using the Azure CLI credentials available in the environment.
+      properties:
+        azure_credential_kind:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationAuthAzureCliKind'
+      required:
+        - azure_credential_kind
+      type: object
+    ObservabilityPipelineAzureDataExplorerDestinationAuthClientSecret:
+      description: Authenticate using a Microsoft Entra application client secret.
+      properties:
+        azure_client_id:
+          description: The Microsoft Entra application (client) ID.
+          example: 22222222-2222-2222-2222-222222222222
+          type: string
+        azure_client_secret_key:
+          description: Name of the environment variable or secret that holds the Microsoft Entra application client secret.
+          example: AZURE_CLIENT_SECRET
+          type: string
+        azure_credential_kind:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationAuthClientSecretKind'
+        azure_tenant_id:
+          description: The Microsoft Entra tenant ID.
+          example: 11111111-1111-1111-1111-111111111111
+          type: string
+      required:
+        - azure_credential_kind
+        - azure_tenant_id
+        - azure_client_id
+        - azure_client_secret_key
+      type: object
+    ObservabilityPipelineAzureDataExplorerDestinationAuthClientCertificate:
+      description: Authenticate using a Microsoft Entra application client certificate.
+      properties:
+        azure_client_id:
+          description: The Microsoft Entra application (client) ID.
+          example: 22222222-2222-2222-2222-222222222222
+          type: string
+        azure_credential_kind:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationAuthClientCertificateKind'
+        azure_tenant_id:
+          description: The Microsoft Entra tenant ID.
+          example: 11111111-1111-1111-1111-111111111111
+          type: string
+        certificate_password_key:
+          description: Name of the environment variable or secret that holds the password for the client certificate.
+          example: AZURE_CERTIFICATE_PASSWORD
+          nullable: true
+          type: string
+        certificate_path:
+          description: Path to the `.pfx` client certificate file on the Worker.
+          example: /etc/certs/client.pfx
+          type: string
+      required:
+        - azure_credential_kind
+        - azure_tenant_id
+        - azure_client_id
+        - certificate_path
+      type: object
+    ObservabilityPipelineAzureDataExplorerDestinationAuthManagedIdentity:
+      description: Authenticate using an Azure managed identity.
+      properties:
+        azure_credential_kind:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationAuthManagedIdentityKind'
+        user_assigned_managed_identity_id:
+          description: The ID of the user-assigned managed identity. If omitted, the system-assigned managed identity is used.
+          example: 00000000-0000-0000-0000-000000000000
+          nullable: true
+          type: string
+        user_assigned_managed_identity_id_type:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationManagedIdentityIdType'
+      required:
+        - azure_credential_kind
+      type: object
+    ObservabilityPipelineAzureDataExplorerManagedIdentityClientAssertion:
+      description: Authenticate using a managed identity as a client assertion for a Microsoft Entra application.
+      properties:
+        azure_credential_kind:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerManagedIdentityClientAssertionKind'
+        client_assertion_client_id:
+          description: The client ID of the Microsoft Entra application that trusts the managed identity.
+          example: 22222222-2222-2222-2222-222222222222
+          type: string
+        client_assertion_tenant_id:
+          description: The tenant ID of the Microsoft Entra application that trusts the managed identity.
+          example: 11111111-1111-1111-1111-111111111111
+          type: string
+        user_assigned_managed_identity_id:
+          description: The ID of the user-assigned managed identity. If omitted, the system-assigned managed identity is used.
+          example: 00000000-0000-0000-0000-000000000000
+          nullable: true
+          type: string
+        user_assigned_managed_identity_id_type:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationManagedIdentityIdType'
+      required:
+        - azure_credential_kind
+        - client_assertion_client_id
+        - client_assertion_tenant_id
+      type: object
+    ObservabilityPipelineAzureDataExplorerDestinationAuthWorkloadIdentity:
+      description: Authenticate using Azure Workload Identity (for example, on Kubernetes).
+      properties:
+        azure_credential_kind:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationAuthWorkloadIdentityKind'
+        client_id:
+          description: The client ID of the Microsoft Entra application. If omitted, it is read from the environment.
+          example: 22222222-2222-2222-2222-222222222222
+          nullable: true
+          type: string
+        tenant_id:
+          description: The Microsoft Entra tenant ID. If omitted, it is read from the environment.
+          example: 11111111-1111-1111-1111-111111111111
+          nullable: true
+          type: string
+        token_file_path:
+          description: Path to the federated token file. If omitted, it is read from the environment.
+          example: /var/run/secrets/azure/tokens/azure-identity-token
+          nullable: true
+          type: string
+      required:
+        - azure_credential_kind
+      type: object
+    ObservabilityPipelineAzureStorageDestinationCompressionGzipType:
+      default: gzip
+      description: The compression type. Always `gzip`.
+      enum:
+        - gzip
+      example: gzip
+      type: string
+      x-enum-varnames:
+        - GZIP
     ObservabilityPipelineClickhouseDestinationAuthStrategy:
       description: The authentication strategy for ClickHouse HTTP requests. Only `basic` is supported.
       enum:
@@ -13901,6 +15990,38 @@ components:
       x-enum-varnames:
         - GZIP
         - ZLIB
+    ObservabilityPipelineGoogleCloudStorageDestinationCompressionZstd:
+      description: Zstd compression.
+      properties:
+        algorithm:
+          $ref: '#/components/schemas/ObservabilityPipelineGoogleCloudStorageDestinationCompressionZstdType'
+        level:
+          description: Zstd compression level. Valid values range from `1` to `21`.
+          example: 3
+          format: int64
+          maximum: 21
+          minimum: 1
+          type: integer
+      required:
+        - algorithm
+        - level
+      type: object
+    ObservabilityPipelineGoogleCloudStorageDestinationCompressionGzip:
+      description: Gzip compression.
+      properties:
+        algorithm:
+          $ref: '#/components/schemas/ObservabilityPipelineGoogleCloudStorageDestinationCompressionGzipType'
+        level:
+          description: Gzip compression level. Valid values range from `1` to `9`.
+          example: 6
+          format: int64
+          maximum: 9
+          minimum: 1
+          type: integer
+      required:
+        - algorithm
+        - level
+      type: object
     ObservabilityPipelineKafkaSaslMechanism:
       description: SASL mechanism used for Kafka authentication.
       enum:
@@ -13943,6 +16064,16 @@ components:
         - method
         - delimiter
       type: object
+    ObservabilityPipelineXsiamDestinationCompressionAlgorithm:
+      description: The compression algorithm used for the Xsiam destination.
+      enum:
+        - gzip
+        - zlib
+      example: gzip
+      type: string
+      x-enum-varnames:
+        - GZIP
+        - ZLIB
     ObservabilityPipelineFilterProcessorType:
       default: filter
       description: The processor type. The value should always be `filter`.
@@ -14009,44 +16140,6 @@ components:
       type: string
       x-enum-varnames:
         - ADD_HOSTNAME
-    ObservabilityPipelineCustomProcessorRemap:
-      description: Defines a single VRL remap rule with its own filtering and transformation logic.
-      properties:
-        drop_on_error:
-          description: Whether to drop events that caused errors during processing.
-          example: false
-          type: boolean
-        enabled:
-          description: Whether this remap rule is enabled.
-          example: true
-          type: boolean
-        include:
-          description: A Datadog search query used to filter events for this specific remap rule.
-          example: service:web
-          type: string
-        name:
-          description: A descriptive name for this remap rule.
-          example: Parse JSON from message field
-          type: string
-        source:
-          description: The VRL script source code that defines the processing logic.
-          example: . = parse_json!(.message)
-          type: string
-      required:
-        - include
-        - name
-        - source
-        - drop_on_error
-      type: object
-    ObservabilityPipelineCustomProcessorType:
-      default: custom_processor
-      description: The processor type. The value should always be `custom_processor`.
-      enum:
-        - custom_processor
-      example: custom_processor
-      type: string
-      x-enum-varnames:
-        - CUSTOM_PROCESSOR
     ObservabilityPipelineDatadogTagsProcessorAction:
       description: The action to take on tags with matching keys.
       enum:
@@ -14187,7 +16280,7 @@ components:
         - ENRICHMENT_TABLE
     ObservabilityPipelineGeneratedMetric:
       description: |-
-        Defines a log-based custom metric, including its name, type, filter, value computation strategy,
+        Defines a custom metric generated from logs or traces, including its name, type, filter, value computation strategy,
         and optional grouping fields.
       properties:
         group_by:
@@ -14196,11 +16289,11 @@ components:
             - service
             - env
           items:
-            description: A log field name used to group the metric series.
+            description: A field name used to group the metric series.
             type: string
           type: array
         include:
-          description: Datadog filter query to match logs for metric generation.
+          description: Datadog filter query to match events for metric generation.
           example: service:billing
           type: string
         metric_type:
@@ -14226,15 +16319,6 @@ components:
       type: string
       x-enum-varnames:
         - GENERATE_DATADOG_METRICS
-    ObservabilityPipelineGenerateMetricsV2ProcessorType:
-      default: generate_metrics
-      description: The processor type. Always `generate_metrics`.
-      enum:
-        - generate_metrics
-      example: generate_metrics
-      type: string
-      x-enum-varnames:
-        - GENERATE_METRICS
     ObservabilityPipelineOcsfMapperProcessorMapping:
       description: Defines how specific events are transformed to OCSF using a mapping configuration.
       properties:
@@ -14285,6 +16369,14 @@ components:
         include:
           description: A Datadog search query used to determine which logs this Grok rule targets.
           example: service:my-service
+          type: string
+        name:
+          description: |-
+            Optional name identifying this include-based Grok rule in worker diagnostics.
+            Names must be unique within the processor.
+          example: payments
+          maxLength: 128
+          minLength: 1
           type: string
       required:
         - source
@@ -14338,6 +16430,8 @@ components:
         - `drop`: Drop the event.
         - `no_action`: Let the event pass through.
         - `overflow_routing`: Route to an overflow destination.
+
+        When `overflow_routing` is used, there must be a destination whose `inputs` reference this processor with the `<processor-id>.overflow_events` suffix to route the overflowing events. Only the following destination types support overflow inputs: `amazon_s3_generic`, `amazon_s3`, `google_cloud_storage`, and `azure_storage`.
       enum:
         - drop
         - no_action
@@ -14431,6 +16525,145 @@ components:
       type: string
       x-enum-varnames:
         - RENAME_FIELDS
+    ObservabilityPipelineSpikeProtectionProcessorActionWhenMissingPartitions:
+      default: ignore
+      description: |-
+        How to handle logs that are missing one of the `partition_fields`. Options:
+        - `ignore`: Forward the event without applying spike protection.
+        - `default_bucket`: Assign the event to a default partition.
+      enum:
+        - ignore
+        - default_bucket
+      example: ignore
+      type: string
+      x-enum-varnames:
+        - IGNORE
+        - DEFAULT_BUCKET
+    ObservabilityPipelineSpikeProtectionProcessorThresholdOverride:
+      description: Defines a minimal threshold that applies to a specific partition instead of the processor-wide `minimal_threshold`.
+      properties:
+        fields:
+          description: The set of field matchers that identifies the partition this override applies to. Every field name listed must also appear in `partition_fields`.
+          items:
+            $ref: '#/components/schemas/ObservabilityPipelineFieldValue'
+          type: array
+        minimal_threshold:
+          $ref: '#/components/schemas/ObservabilityPipelineSpikeProtectionProcessorMinimalThreshold'
+      required:
+        - fields
+        - minimal_threshold
+      type: object
+    ObservabilityPipelineSpikeProtectionProcessorSpikeAction:
+      description: |-
+        The action to take with matching logs while spike protection is active. Options:
+        - `drop`: Drop the event.
+        - `no_action`: Let the event pass through.
+        - `overflow_routing`: Route to an overflow destination.
+
+        When `overflow_routing` is used, there must be a destination whose `inputs` reference this processor with the `<processor-id>.overflow_events` suffix to route the overflowing events.
+      enum:
+        - drop
+        - no_action
+        - overflow_routing
+      example: drop
+      type: string
+      x-enum-varnames:
+        - DROP
+        - NO_ACTION
+        - OVERFLOW_ROUTING
+    ObservabilityPipelineSpikeProtectionProcessorType:
+      default: spike_protection
+      description: The processor type. The value should always be `spike_protection`.
+      enum:
+        - spike_protection
+      example: spike_protection
+      type: string
+      x-enum-varnames:
+        - SPIKE_PROTECTION
+    ObservabilityPipelineSplitArrayProcessorArrayConfig:
+      description: Configuration for a single array split operation.
+      properties:
+        field:
+          description: The path to the array field to split.
+          example: tags
+          type: string
+        include:
+          description: A Datadog search query used to determine which logs this array split operation targets.
+          example: '*'
+          type: string
+      required:
+        - include
+        - field
+      type: object
+    ObservabilityPipelineSplitArrayProcessorType:
+      default: split_array
+      description: The processor type. The value should always be `split_array`.
+      enum:
+        - split_array
+      example: split_array
+      type: string
+      x-enum-varnames:
+        - SPLIT_ARRAY
+    ObservabilityPipelineThrottleProcessorType:
+      default: throttle
+      description: The processor type. The value should always be `throttle`.
+      enum:
+        - throttle
+      example: throttle
+      type: string
+      x-enum-varnames:
+        - THROTTLE
+    ObservabilityPipelineCustomProcessorRemap:
+      description: Defines a single VRL remap rule with its own filtering and transformation logic.
+      properties:
+        drop_on_error:
+          description: Whether to drop events that caused errors during processing.
+          example: false
+          type: boolean
+        enabled:
+          description: Whether this remap rule is enabled.
+          example: true
+          type: boolean
+        include:
+          description: A Datadog search query used to filter events for this specific remap rule.
+          example: service:web
+          type: string
+        name:
+          description: A descriptive name for this remap rule.
+          example: Parse JSON from message field
+          type: string
+        sample:
+          description: A sample event used to test the VRL script in the pipeline editor.
+          example: '{"message":"{\"service\":\"api\"}"}'
+          type: string
+        source:
+          description: The VRL script source code that defines the processing logic.
+          example: . = parse_json!(.message)
+          type: string
+      required:
+        - include
+        - name
+        - source
+        - drop_on_error
+      type: object
+    ObservabilityPipelineCustomProcessorType:
+      default: custom_processor
+      description: The processor type. The value should always be `custom_processor`.
+      enum:
+        - custom_processor
+      example: custom_processor
+      type: string
+      x-enum-varnames:
+        - CUSTOM_PROCESSOR
+    ObservabilityPipelineGenerateMetricsV2ProcessorType:
+      default: generate_metrics
+      description: The processor type. Always `generate_metrics`.
+      enum:
+        - generate_metrics
+      example: generate_metrics
+      type: string
+      x-enum-varnames:
+        - GENERATE_METRICS
     ObservabilityPipelineSampleProcessorType:
       default: sample
       description: The processor type. The value should always be `sample`.
@@ -14479,39 +16712,6 @@ components:
       type: string
       x-enum-varnames:
         - SENSITIVE_DATA_SCANNER
-    ObservabilityPipelineSplitArrayProcessorArrayConfig:
-      description: Configuration for a single array split operation.
-      properties:
-        field:
-          description: The path to the array field to split.
-          example: tags
-          type: string
-        include:
-          description: A Datadog search query used to determine which logs this array split operation targets.
-          example: '*'
-          type: string
-      required:
-        - include
-        - field
-      type: object
-    ObservabilityPipelineSplitArrayProcessorType:
-      default: split_array
-      description: The processor type. The value should always be `split_array`.
-      enum:
-        - split_array
-      example: split_array
-      type: string
-      x-enum-varnames:
-        - SPLIT_ARRAY
-    ObservabilityPipelineThrottleProcessorType:
-      default: throttle
-      description: The processor type. The value should always be `throttle`.
-      enum:
-        - throttle
-      example: throttle
-      type: string
-      x-enum-varnames:
-        - THROTTLE
     ObservabilityPipelineAddMetricTagsProcessorType:
       default: add_metric_tags
       description: The processor type. The value must be `add_metric_tags`.
@@ -14521,6 +16721,21 @@ components:
       type: string
       x-enum-varnames:
         - ADD_METRIC_TAGS
+    ObservabilityPipelineAggregateProcessorAggregationTiming:
+      description: Configures how metrics are assigned to aggregation windows. When omitted, metrics are grouped using system time.
+      properties:
+        allowed_lateness_secs:
+          description: Grace period, in seconds, for late-arriving metrics when using event time. Defaults to 10 seconds when omitted.
+          example: 10
+          format: int64
+          maximum: 3600
+          minimum: 0
+          type: integer
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineAggregateProcessorAggregationTimingType'
+      required:
+        - type
+      type: object
     ObservabilityPipelineAggregateProcessorMode:
       description: The aggregation mode applied to metrics that share the same name and tags within the interval.
       enum:
@@ -14550,6 +16765,66 @@ components:
       type: string
       x-enum-varnames:
         - AGGREGATE
+    ObservabilityPipelineMetricEnrichmentTableFileProcessor:
+      description: An `enrichment_table` processor that enriches metrics using a static CSV file.
+      properties:
+        display_name:
+          $ref: '#/components/schemas/ObservabilityPipelineComponentDisplayName'
+        enabled:
+          description: Indicates whether the processor is enabled.
+          example: true
+          type: boolean
+        file:
+          $ref: '#/components/schemas/ObservabilityPipelineMetricEnrichmentTableFile'
+        id:
+          description: |-
+            The unique identifier for this component. Used in other parts of the pipeline to reference this component
+            (for example, as the `input` to downstream components).
+          example: enrichment-table-processor
+          type: string
+        include:
+          description: A Datadog search query used to determine which metrics this processor targets.
+          example: '*'
+          type: string
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineEnrichmentTableProcessorType'
+      required:
+        - id
+        - type
+        - include
+        - file
+        - enabled
+      type: object
+    ObservabilityPipelineMetricEnrichmentTableReferenceTableProcessor:
+      description: An `enrichment_table` processor that enriches metrics using a Datadog reference table.
+      properties:
+        display_name:
+          $ref: '#/components/schemas/ObservabilityPipelineComponentDisplayName'
+        enabled:
+          description: Indicates whether the processor is enabled.
+          example: true
+          type: boolean
+        id:
+          description: |-
+            The unique identifier for this component. Used in other parts of the pipeline to reference this component
+            (for example, as the `input` to downstream components).
+          example: enrichment-table-processor
+          type: string
+        include:
+          description: A Datadog search query used to determine which metrics this processor targets.
+          example: '*'
+          type: string
+        reference_table:
+          $ref: '#/components/schemas/ObservabilityPipelineMetricEnrichmentTableReferenceTable'
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineEnrichmentTableProcessorType'
+      required:
+        - id
+        - type
+        - include
+        - reference_table
+        - enabled
+      type: object
     ObservabilityPipelineMetricTagsProcessorRule:
       description: Defines a rule for filtering metric tags based on key patterns.
       properties:
@@ -14665,6 +16940,73 @@ components:
       type: string
       x-enum-varnames:
         - TAG_CARDINALITY_LIMIT
+    ObservabilityPipelineClientIdentity:
+      description: |-
+        Restricts which clients may connect, based on the identities in their TLS certificate. Checks run during the TLS handshake, after the client certificate chain is validated against `ca_file`, and never relax that validation.
+        Requires `verify_certificate: true` and `ca_file`. Set exactly one of `allowlist_file` or `allowlist`.
+        When `client_identity` is set, the Worker closes each connection after 300 seconds by default, so that clients removed from the allowlist are disconnected. On `splunk_tcp` sources, `max_connection_duration_secs` overrides this default.
+        Requires Observability Pipelines Worker 2.27 or later.
+      properties:
+        allowlist_file:
+          description: Path to an allowlist file, relative to the `config` subdirectory of the Worker's data directory. The Worker reloads the file when it changes. Must not contain parent directory (`..`) references.
+          example: client-allowlist.yaml
+          minLength: 1
+          type: string
+        mode:
+          $ref: '#/components/schemas/ObservabilityPipelineClientIdentityMode'
+        allowlist:
+          $ref: '#/components/schemas/ObservabilityPipelineClientIdentityAllowlist'
+      required:
+        - allowlist_file
+        - allowlist
+      type: object
+    ObservabilityPipelineDatabaseSourceEngineAuth:
+      description: How the source authenticates to Microsoft SQL Server. Required when `type` is `mssql`, and not allowed for other engines.
+      properties:
+        credential:
+          $ref: '#/components/schemas/ObservabilityPipelineDatabaseSourceEngineAuthCredential'
+        strategy:
+          $ref: '#/components/schemas/ObservabilityPipelineDatabaseSourceEngineAuthStrategy'
+      required:
+        - strategy
+      type: object
+    ObservabilityPipelineDatabaseSourceEngineType:
+      description: The database engine. `mssql` covers Microsoft SQL Server, Azure SQL Database, and Azure SQL Managed Instance, and requires Worker version 2.27 or later.
+      enum:
+        - mysql
+        - mssql
+      example: mysql
+      type: string
+      x-enum-varnames:
+        - MYSQL
+        - MSSQL
+    ObservabilityPipelineDatabaseSourceQueryExecution:
+      description: How the query runs and where it resumes between executions.
+      properties:
+        column:
+          description: |-
+            Column used to track new rows, such as an auto-incrementing ID or a timestamp. Required when `mode` is `incremental`.
+            Sort rows by this column in the direction of the comparison: `>` or `>=` with `ORDER BY <column>`, `<` or `<=` with `ORDER BY <column> DESC`.
+          example: order_id
+          type: string
+        mode:
+          $ref: '#/components/schemas/ObservabilityPipelineDatabaseSourceQueryExecutionMode'
+        start_value:
+          description: Checkpoint value to start querying from when no checkpoint is stored. Required when `mode` is `incremental`. Changing `start_value` or `column` discards the stored checkpoint.
+          example: '0'
+          type: string
+      required:
+        - mode
+      type: object
+    ObservabilityPipelineRequestHeaderName:
+      description: |-
+        An exact HTTP request header name, using RFC 9110 token characters. Wildcards (`*`) are not
+        supported.
+      example: X-Tenant-Id
+      maxLength: 256
+      minLength: 1
+      pattern: ^[!#$%&'+\-.^_`|~0-9A-Za-z]+$
+      type: string
     ObservabilityPipelineSourceValidTokenFieldToAdd:
       description: |-
         An optional metadata field that is attached to every event authenticated by the
@@ -14811,6 +17153,24 @@ components:
       type: string
       x-enum-varnames:
         - MEMORY
+    ObservabilityPipelineAmazonS3DestinationCompressionZstdType:
+      default: zstd
+      description: The compression type. Always `zstd`.
+      enum:
+        - zstd
+      example: zstd
+      type: string
+      x-enum-varnames:
+        - ZSTD
+    ObservabilityPipelineAmazonS3DestinationCompressionGzipType:
+      default: gzip
+      description: The compression type. Always `gzip`.
+      enum:
+        - gzip
+      example: gzip
+      type: string
+      x-enum-varnames:
+        - GZIP
     ObservabilityPipelineAmazonS3GenericCompressionZstdType:
       default: zstd
       description: The compression type. Always `zstd`.
@@ -14856,6 +17216,99 @@ components:
       type: string
       x-enum-varnames:
         - PARQUET
+    ObservabilityPipelineAzureStorageDestinationCompressionZstdType:
+      default: zstd
+      description: The compression type. Always `zstd`.
+      enum:
+        - zstd
+      example: zstd
+      type: string
+      x-enum-varnames:
+        - ZSTD
+    ObservabilityPipelineAzureDataExplorerDestinationAuthAzureCliKind:
+      default: azure_cli
+      description: The Azure credential kind. The value should always be `azure_cli`.
+      enum:
+        - azure_cli
+      example: azure_cli
+      type: string
+      x-enum-varnames:
+        - AZURE_CLI
+    ObservabilityPipelineAzureDataExplorerDestinationAuthClientSecretKind:
+      default: client_secret_credential
+      description: The Azure credential kind. The value should always be `client_secret_credential`.
+      enum:
+        - client_secret_credential
+      example: client_secret_credential
+      type: string
+      x-enum-varnames:
+        - CLIENT_SECRET_CREDENTIAL
+    ObservabilityPipelineAzureDataExplorerDestinationAuthClientCertificateKind:
+      default: client_certificate_credential
+      description: The Azure credential kind. The value should always be `client_certificate_credential`.
+      enum:
+        - client_certificate_credential
+      example: client_certificate_credential
+      type: string
+      x-enum-varnames:
+        - CLIENT_CERTIFICATE_CREDENTIAL
+    ObservabilityPipelineAzureDataExplorerDestinationAuthManagedIdentityKind:
+      default: managed_identity
+      description: The Azure credential kind. The value should always be `managed_identity`.
+      enum:
+        - managed_identity
+      example: managed_identity
+      type: string
+      x-enum-varnames:
+        - MANAGED_IDENTITY
+    ObservabilityPipelineAzureDataExplorerDestinationManagedIdentityIdType:
+      description: The type of the user-assigned managed identity ID.
+      enum:
+        - client_id
+        - object_id
+        - resource_id
+      example: client_id
+      type: string
+      x-enum-varnames:
+        - CLIENT_ID
+        - OBJECT_ID
+        - RESOURCE_ID
+    ObservabilityPipelineAzureDataExplorerManagedIdentityClientAssertionKind:
+      default: managed_identity_client_assertion
+      description: The Azure credential kind. The value should always be `managed_identity_client_assertion`.
+      enum:
+        - managed_identity_client_assertion
+      example: managed_identity_client_assertion
+      type: string
+      x-enum-varnames:
+        - MANAGED_IDENTITY_CLIENT_ASSERTION
+    ObservabilityPipelineAzureDataExplorerDestinationAuthWorkloadIdentityKind:
+      default: workload_identity
+      description: The Azure credential kind. The value should always be `workload_identity`.
+      enum:
+        - workload_identity
+      example: workload_identity
+      type: string
+      x-enum-varnames:
+        - WORKLOAD_IDENTITY
+    ObservabilityPipelineGoogleCloudStorageDestinationCompressionZstdType:
+      default: zstd
+      description: The compression type. Always `zstd`.
+      enum:
+        - zstd
+      example: zstd
+      type: string
+      x-enum-varnames:
+        - ZSTD
+    ObservabilityPipelineGoogleCloudStorageDestinationCompressionGzipType:
+      default: gzip
+      description: The compression type. Always `gzip`.
+      enum:
+        - gzip
+      example: gzip
+      type: string
+      x-enum-varnames:
+        - GZIP
     ObservabilityPipelineSocketDestinationFramingNewlineDelimitedMethod:
       description: The definition of `ObservabilityPipelineSocketDestinationFramingNewlineDelimitedMethod` object.
       enum:
@@ -14945,7 +17398,7 @@ components:
         strategy:
           $ref: '#/components/schemas/ObservabilityPipelineGeneratedMetricIncrementByOneStrategy'
         field:
-          description: Name of the log field containing the numeric value to increment the metric by.
+          description: Name of the field containing the numeric value to increment the metric by.
           example: errors
           type: string
       required:
@@ -15047,6 +17500,14 @@ components:
           items:
             $ref: '#/components/schemas/ObservabilityPipelineParseGrokProcessorRuleMatchRule'
           type: array
+        name:
+          description: |-
+            Optional name identifying this include-based Grok rule in worker diagnostics.
+            Names must be unique within the processor.
+          example: payments
+          maxLength: 128
+          minLength: 1
+          type: string
         support_rules:
           description: A list of Grok helper rules that can be referenced by the parsing rules.
           example:
@@ -15099,6 +17560,20 @@ components:
         - SHORTEST_ARRAY
         - LONGEST_ARRAY
         - FLAT_UNIQUE
+    ObservabilityPipelineSpikeProtectionProcessorMinimalThreshold:
+      description: The minimal threshold to apply to the matching partition.
+      properties:
+        bytes:
+          description: The minimal threshold, in bytes, for the matching partition.
+          example: 107374182400
+          format: int64
+          type: integer
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineSpikeProtectionProcessorMinimalThresholdBytesType'
+      required:
+        - type
+        - bytes
+      type: object
     ObservabilityPipelineSensitiveDataScannerProcessorKeywordOptions:
       description: Configuration for keywords used to reinforce sensitive data pattern detection.
       properties:
@@ -15153,6 +17628,58 @@ components:
       required:
         - target
         - options
+      type: object
+    ObservabilityPipelineAggregateProcessorAggregationTimingType:
+      description: Determines whether metrics are assigned to aggregation windows based on when they are processed or their timestamps.
+      enum:
+        - system_time
+        - event_time
+      example: event_time
+      type: string
+      x-enum-varnames:
+        - SYSTEM_TIME
+        - EVENT_TIME
+    ObservabilityPipelineMetricEnrichmentTableFile:
+      description: Defines a static enrichment table loaded from a CSV file for metric enrichment.
+      properties:
+        encoding:
+          $ref: '#/components/schemas/ObservabilityPipelineEnrichmentTableFileEncoding'
+        key:
+          $ref: '#/components/schemas/ObservabilityPipelineMetricEnrichmentTableFileKey'
+        path:
+          description: Path to the CSV file.
+          example: /etc/enrichment/lookup.csv
+          type: string
+      required:
+        - encoding
+        - key
+        - path
+      type: object
+    ObservabilityPipelineMetricEnrichmentTableReferenceTable:
+      description: Uses a Datadog reference table to enrich metrics.
+      properties:
+        app_key_key:
+          description: |-
+            The name of the environment variable or secret that holds the Datadog application key used to access the
+            reference table.
+          example: DD_APP_KEY
+          type: string
+        columns:
+          description: A list of column names to include from the reference table. If not provided, all columns are included.
+          items:
+            description: The name of a column to include from the reference table.
+            type: string
+          maxItems: 50
+          type: array
+        key:
+          $ref: '#/components/schemas/ObservabilityPipelineMetricEnrichmentTableReferenceKey'
+        table_id:
+          description: The unique identifier of the reference table.
+          example: 550e8400-e29b-41d4-a716-446655440000
+          type: string
+      required:
+        - key
+        - table_id
       type: object
     ObservabilityPipelineMetricTagsProcessorRuleAction:
       description: The action to take on tags with matching keys.
@@ -15212,6 +17739,120 @@ components:
       x-enum-varnames:
         - EXACT_FINGERPRINT
         - PROBABILISTIC
+    ObservabilityPipelineClientIdentityWithAllowlistFile:
+      description: Client identity checks against an allowlist file.
+      properties:
+        allowlist_file:
+          description: Path to an allowlist file, relative to the `config` subdirectory of the Worker's data directory. The Worker reloads the file when it changes. Must not contain parent directory (`..`) references.
+          example: client-allowlist.yaml
+          minLength: 1
+          type: string
+        mode:
+          $ref: '#/components/schemas/ObservabilityPipelineClientIdentityMode'
+      required:
+        - allowlist_file
+      type: object
+    ObservabilityPipelineClientIdentityWithInlineAllowlist:
+      description: Client identity checks against an allowlist defined in the pipeline.
+      properties:
+        allowlist:
+          $ref: '#/components/schemas/ObservabilityPipelineClientIdentityAllowlist'
+        mode:
+          $ref: '#/components/schemas/ObservabilityPipelineClientIdentityMode'
+      required:
+        - allowlist
+      type: object
+    ObservabilityPipelineDatabaseSourceEngineAuthCredential:
+      description: Azure credential used to get Microsoft Entra ID tokens. Required when `strategy` is `entra_id`, and not allowed when `strategy` is `sql`. The `azure_credential_kind` field selects the credential type.
+      properties:
+        azure_credential_kind:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationAuthAzureCliKind'
+        azure_client_id:
+          description: The Microsoft Entra application (client) ID.
+          example: 22222222-2222-2222-2222-222222222222
+          type: string
+        azure_client_secret_key:
+          description: Name of the environment variable or secret that holds the Microsoft Entra application client secret.
+          example: AZURE_CLIENT_SECRET
+          type: string
+        azure_tenant_id:
+          description: The Microsoft Entra tenant ID.
+          example: 11111111-1111-1111-1111-111111111111
+          type: string
+        certificate_password_key:
+          description: Name of the environment variable or secret that holds the password for the client certificate.
+          example: AZURE_CERTIFICATE_PASSWORD
+          nullable: true
+          type: string
+        certificate_path:
+          description: Path to the `.pfx` client certificate file on the Worker.
+          example: /etc/certs/client.pfx
+          type: string
+        user_assigned_managed_identity_id:
+          description: The ID of the user-assigned managed identity. If omitted, the system-assigned managed identity is used.
+          example: 00000000-0000-0000-0000-000000000000
+          nullable: true
+          type: string
+        user_assigned_managed_identity_id_type:
+          $ref: '#/components/schemas/ObservabilityPipelineAzureDataExplorerDestinationManagedIdentityIdType'
+        client_assertion_client_id:
+          description: The client ID of the Microsoft Entra application that trusts the managed identity.
+          example: 22222222-2222-2222-2222-222222222222
+          type: string
+        client_assertion_tenant_id:
+          description: The tenant ID of the Microsoft Entra application that trusts the managed identity.
+          example: 11111111-1111-1111-1111-111111111111
+          type: string
+        client_id:
+          description: The client ID of the Microsoft Entra application. If omitted, it is read from the environment.
+          example: 22222222-2222-2222-2222-222222222222
+          nullable: true
+          type: string
+        tenant_id:
+          description: The Microsoft Entra tenant ID. If omitted, it is read from the environment.
+          example: 11111111-1111-1111-1111-111111111111
+          nullable: true
+          type: string
+        token_file_path:
+          description: Path to the federated token file. If omitted, it is read from the environment.
+          example: /var/run/secrets/azure/tokens/azure-identity-token
+          nullable: true
+          type: string
+      required:
+        - azure_credential_kind
+        - azure_tenant_id
+        - azure_client_id
+        - azure_client_secret_key
+        - certificate_path
+        - client_assertion_client_id
+        - client_assertion_tenant_id
+      type: object
+    ObservabilityPipelineDatabaseSourceEngineAuthStrategy:
+      description: |-
+        The authentication strategy.
+        - `sql`: SQL Server authentication, with `User ID` and `Password` in the connection string.
+        - `entra_id`: Microsoft Entra ID authentication with `credential`. The connection string must not contain `User ID` or `Password`.
+      enum:
+        - sql
+        - entra_id
+      example: sql
+      type: string
+      x-enum-varnames:
+        - SQL
+        - ENTRA_ID
+    ObservabilityPipelineDatabaseSourceQueryExecutionMode:
+      description: |-
+        The execution mode.
+        - `batch`: Runs the same query on each execution and returns all results. Ignores end-to-end acknowledgments.
+        - `incremental`: Runs a parameterized query that returns only rows past a stored checkpoint. The query must include a placeholder for the checkpoint value (`?` for MySQL, `@P1` for Microsoft SQL Server) and an `ORDER BY` clause on `column`.
+      enum:
+        - batch
+        - incremental
+      example: incremental
+      type: string
+      x-enum-varnames:
+        - BATCH
+        - INCREMENTAL
     ObservabilityPipelineHttpServerSourceValidTokenPathToTokenLocation:
       description: Built-in token location on the incoming HTTP request.
       enum:
@@ -15354,10 +17995,10 @@ components:
         - strategy
       type: object
     ObservabilityPipelineGeneratedMetricIncrementByField:
-      description: Strategy that increments a generated metric based on the value of a log field.
+      description: Strategy that increments a generated metric based on the value of an event field.
       properties:
         field:
-          description: Name of the log field containing the numeric value to increment the metric by.
+          description: Name of the field containing the numeric value to increment the metric by.
           example: errors
           type: string
         strategy:
@@ -15446,6 +18087,28 @@ components:
         - name
         - rule
       type: object
+    ObservabilityPipelineSpikeProtectionProcessorMinimalThresholdBytes:
+      description: Sets a specific byte threshold for the matching partition.
+      properties:
+        bytes:
+          description: The minimal threshold, in bytes, for the matching partition.
+          example: 107374182400
+          format: int64
+          type: integer
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineSpikeProtectionProcessorMinimalThresholdBytesType'
+      required:
+        - type
+        - bytes
+      type: object
+    ObservabilityPipelineSpikeProtectionProcessorMinimalThresholdAlwaysKeep:
+      description: Never activates spike protection for the matching partition, regardless of volume.
+      properties:
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineSpikeProtectionProcessorMinimalThresholdAlwaysKeepType'
+      required:
+        - type
+      type: object
     ObservabilityPipelineSensitiveDataScannerProcessorActionRedact:
       description: Configuration for completely redacting matched sensitive data.
       properties:
@@ -15533,6 +18196,58 @@ components:
           $ref: '#/components/schemas/ObservabilityPipelineSensitiveDataScannerProcessorScopeAllTarget'
       required:
         - target
+      type: object
+    ObservabilityPipelineMetricEnrichmentTableFileKey:
+      description: Defines how to map a metric lookup value to a CSV column during enrichment table lookups.
+      properties:
+        column:
+          description: The CSV column name or index to match against the lookup value.
+          example: service
+          type: string
+        source:
+          $ref: '#/components/schemas/ObservabilityPipelineMetricEnrichmentTableLookupSource'
+      required:
+        - column
+        - source
+      type: object
+    ObservabilityPipelineMetricEnrichmentTableReferenceKey:
+      description: Defines the metric lookup value used as the reference-table row ID.
+      properties:
+        source:
+          $ref: '#/components/schemas/ObservabilityPipelineMetricEnrichmentTableLookupSource'
+      required:
+        - source
+      type: object
+    ObservabilityPipelineClientIdentityMode:
+      default: enforce
+      description: What happens to a client that no rule allows. `enforce` rejects the TLS handshake. `audit` accepts the client and reports that it would have been rejected.
+      enum:
+        - enforce
+        - audit
+      example: enforce
+      type: string
+      x-enum-varnames:
+        - ENFORCE
+        - AUDIT
+    ObservabilityPipelineClientIdentityAllowlist:
+      description: An allowlist of client identities. A client is allowed when any rule matches.
+      properties:
+        rules:
+          description: Rules, evaluated in order. The first matching rule is the one reported in metrics.
+          example:
+            - dns_sans:
+                - '*.collectors.example.com'
+              name: collectors
+            - name: prod-workloads
+              uri_sans:
+                - spiffe://example.com/ns/prod/**
+          items:
+            $ref: '#/components/schemas/ObservabilityPipelineClientIdentityRule'
+          maxItems: 1000
+          minItems: 1
+          type: array
+      required:
+        - rules
       type: object
     ObservabilityPipelineEnrichmentTableFieldStringPath:
       description: A plain field path in the log event, used as the lookup key.
@@ -15633,6 +18348,24 @@ components:
         - class
         - version
       type: object
+    ObservabilityPipelineSpikeProtectionProcessorMinimalThresholdBytesType:
+      default: threshold
+      description: The minimal threshold type. The value should always be `threshold`.
+      enum:
+        - threshold
+      example: threshold
+      type: string
+      x-enum-varnames:
+        - THRESHOLD
+    ObservabilityPipelineSpikeProtectionProcessorMinimalThresholdAlwaysKeepType:
+      default: always_keep
+      description: The minimal threshold type. The value should always be `always_keep`.
+      enum:
+        - always_keep
+      example: always_keep
+      type: string
+      x-enum-varnames:
+        - ALWAYS_KEEP
     ObservabilityPipelineSensitiveDataScannerProcessorActionRedactAction:
       description: Action type that completely replaces the matched sensitive data with a fixed replacement string to remove all visibility.
       enum:
@@ -15766,6 +18499,66 @@ components:
       type: string
       x-enum-varnames:
         - ALL
+    ObservabilityPipelineMetricEnrichmentTableLookupSource:
+      description: |-
+        Specifies the source of the key value used for metric enrichment table lookups.
+        The lookup key can be either the metric name or a metric tag.
+      properties:
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineMetricEnrichmentTableMetricNameLookupType'
+        name:
+          description: The Datadog tag key used as the lookup key.
+          example: service
+          maxLength: 200
+          type: string
+      required:
+        - type
+        - name
+      type: object
+    ObservabilityPipelineClientIdentityRule:
+      description: A named rule. It matches when every constraint it defines matches at least one identity in the client's certificate. It must define at least one of `common_names`, `dns_sans`, or `uri_sans`.
+      properties:
+        common_names:
+          description: Patterns for the certificate subject common name. Matching is case-sensitive, and `*` matches any characters, including dots.
+          example:
+            - collector-*
+          items:
+            minLength: 1
+            type: string
+          maxItems: 1000
+          minItems: 1
+          type: array
+        dns_sans:
+          description: Patterns for DNS subject alternative names. Matching is case-insensitive, and `*` matches any characters within one DNS label.
+          example:
+            - '*.collectors.example.com'
+          items:
+            maxLength: 253
+            minLength: 1
+            type: string
+          maxItems: 1000
+          minItems: 1
+          type: array
+        name:
+          description: Unique rule name, reported in metrics.
+          example: collectors
+          maxLength: 64
+          minLength: 1
+          pattern: ^[A-Za-z0-9._-]+$
+          type: string
+        uri_sans:
+          description: Patterns for URI subject alternative names. Matching is case-sensitive. `*` matches any characters within one path segment, and a trailing `/**` matches the path and everything below it. Wildcards are supported only in the path, not in the scheme or authority.
+          example:
+            - spiffe://example.com/ns/prod/**
+          items:
+            minLength: 1
+            type: string
+          maxItems: 1000
+          minItems: 1
+          type: array
+      required:
+        - name
+      type: object
     ObservabilityPipelineOcsfMappingCustomLookup:
       description: Lookup table configuration for mapping source values to destination values.
       properties:
@@ -15788,6 +18581,28 @@ components:
       x-enum-varnames:
         - FIRST
         - LAST
+    ObservabilityPipelineMetricEnrichmentTableMetricNameLookup:
+      description: Uses the metric name as the lookup key for enrichment table matching.
+      properties:
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineMetricEnrichmentTableMetricNameLookupType'
+      required:
+        - type
+      type: object
+    ObservabilityPipelineMetricEnrichmentTableTagLookup:
+      description: Uses a metric tag as the lookup key for enrichment table matching.
+      properties:
+        name:
+          description: The Datadog tag key used as the lookup key.
+          example: service
+          maxLength: 200
+          type: string
+        type:
+          $ref: '#/components/schemas/ObservabilityPipelineMetricEnrichmentTableTagLookupType'
+      required:
+        - type
+        - name
+      type: object
     ObservabilityPipelineOcsfMappingCustomLookupTableEntry:
       description: A single entry in a lookup table for value transformation.
       properties:
@@ -15814,6 +18629,24 @@ components:
           description: The value to use when a match is found.
           example: desktop
       type: object
+    ObservabilityPipelineMetricEnrichmentTableMetricNameLookupType:
+      default: metric_name
+      description: The lookup source type. The value should always be `metric_name`.
+      enum:
+        - metric_name
+      example: metric_name
+      type: string
+      x-enum-varnames:
+        - METRIC_NAME
+    ObservabilityPipelineMetricEnrichmentTableTagLookupType:
+      default: tag
+      description: The lookup source type. The value should always be `tag`.
+      enum:
+        - tag
+      example: tag
+      type: string
+      x-enum-varnames:
+        - TAG
   responses:
     BadRequestResponse:
       content:
@@ -15831,8 +18664,29 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/APIErrorResponse'
+            $ref: '#/components/schemas/JSONAPIErrorResponse'
       description: Too many requests
+      headers:
+        X-RateLimit-Limit:
+          description: Number of requests allowed in the rate-limit period.
+          schema:
+            format: int64
+            type: integer
+        X-RateLimit-Period:
+          description: Length of the rate-limit period in seconds.
+          schema:
+            format: int64
+            type: integer
+        X-RateLimit-Remaining:
+          description: Number of requests remaining in the current rate-limit period.
+          schema:
+            format: int64
+            type: integer
+        X-RateLimit-Reset:
+          description: Number of seconds until the current rate-limit period resets.
+          schema:
+            format: int64
+            type: integer
     ForbiddenResponse:
       content:
         application/json:
@@ -15962,7 +18816,7 @@ components:
             queryParamPushdown:
               top:
                 paramName: page[limit]
-                maxValue: 1000
+                maxValue: 5000
         list_logs:
           config:
             requestBodyTranslate:
@@ -15979,6 +18833,69 @@ components:
           - $ref: '#/components/x-stackQL-resources/logs/methods/list_logs_get'
         insert: []
         update: []
+        delete: []
+        replace: []
+    archive_searches:
+      id: datadog.logs.archive_searches
+      name: archive_searches
+      title: Archive Searches
+      methods:
+        list_archive_searches:
+          operation:
+            $ref: '#/paths/~1api~1v2~1logs~1archive_searches/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.data
+          request:
+            nativeCasing: camel
+        create_archive_search:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1api~1v2~1logs~1archive_searches/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        get_archive_search:
+          operation:
+            $ref: '#/paths/~1api~1v2~1logs~1archive_searches~1{archive_search_id}/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.data
+          request:
+            nativeCasing: camel
+        rehydrate_archive_search:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1api~1v2~1logs~1archive_searches~1{archive_search_id}/patch'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        cancel_archive_search:
+          operation:
+            $ref: '#/paths/~1api~1v2~1logs~1archive_searches~1{archive_search_id}~1cancel/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/archive_searches/methods/get_archive_search'
+          - $ref: '#/components/x-stackQL-resources/archive_searches/methods/list_archive_searches'
+        insert:
+          - $ref: '#/components/x-stackQL-resources/archive_searches/methods/create_archive_search'
+        update:
+          - $ref: '#/components/x-stackQL-resources/archive_searches/methods/rehydrate_archive_search'
         delete: []
         replace: []
     archive_order:

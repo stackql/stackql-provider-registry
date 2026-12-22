@@ -2669,6 +2669,87 @@ paths:
         '429':
           $ref: '#/components/responses/TooManyRequests'
     description: Cancel responder requests for an incident.
+  /incidents/{id}/scribe_transcripts:
+    get:
+      x-pd-requires-scope: incidents.read
+      tags:
+        - Incidents
+      operationId: getIncidentScribeTranscripts
+      description: |
+        Get download links for the Scribe transcripts of the specified incident. Only Scribes that have completed are returned; a Scribe that is still in progress does not appear in the response.
+
+        Each entry contains a presigned `download_url` for a single transcript format, selected with the `format` query parameter (`enhanced` by default, or `raw`). 
+
+        The `download_url` is time-limited and expires after one hour, so request a new one if it has expired. `download_url` is `null` when the transcript is not available for the requested format.
+
+        Scoped OAuth requires: `incidents.read`
+      summary: Get Scribe transcripts for an incident
+      parameters:
+        - $ref: '#/components/parameters/id'
+        - $ref: '#/components/parameters/scribe_transcript_format'
+      responses:
+        '200':
+          description: The completed Scribe transcripts for the specified incident.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  scribe_transcripts:
+                    type: array
+                    description: The Scribe transcripts associated with the incident.
+                    items:
+                      type: object
+                      properties:
+                        scribe_id:
+                          type: string
+                          description: The ID of the Scribe.
+                        format:
+                          type: string
+                          description: The transcript format that `download_url` corresponds to.
+                          enum:
+                            - enhanced
+                            - raw
+                        started_at:
+                          type: string
+                          format: date-time
+                          description: The time the Scribe started.
+                        ended_at:
+                          type: string
+                          format: date-time
+                          nullable: true
+                          description: The time the Scribe ended.
+                        download_url:
+                          type: string
+                          nullable: true
+                          description: A presigned URL to download the transcript. Expires after one hour. `null` if the transcript is not available.
+                      required:
+                        - scribe_id
+                        - format
+                        - download_url
+                required:
+                  - scribe_transcripts
+              examples:
+                response:
+                  summary: Response Example
+                  value:
+                    scribe_transcripts:
+                      - format: enhanced
+                        started_at: '2026-09-28T09:22:57.896Z'
+                        scribe_id: AGQOOUXTMR3TPA3ULKC7KHPZCQ
+                        ended_at: '2026-09-28T09:24:50.097Z'
+                        download_url: https://s3.us-west-2.amazonaws.com/example-bucket/AGQOOUXTMR3TPA3ULKC7KHPZCQ_enhanced_transcript.json?X-Amz-Expires=3600&X-Amz-Signature=EXAMPLE
+        '400':
+          $ref: '#/components/responses/ArgumentError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    description: Retrieve download links for an incident's Scribe transcripts.
   /incidents/{id}/snooze:
     post:
       tags:
@@ -5774,6 +5855,11 @@ components:
           enum:
             - if_has_services
             - always
+        send_ochons_through_level:
+          type: integer
+          nullable: true
+          minimum: 1
+          description: Limits on call handoff notifications to users on escalation levels up to and including this level. Levels are numbered from 1. When `null`, on call handoff notifications are sent for all levels. Defaults to `null`.
         escalation_rules:
           type: array
           items:
@@ -5810,6 +5896,7 @@ components:
             type: service_reference
         num_loops: 2
         on_call_handoff_notifications: if_has_services
+        send_ochons_through_level: 2
         teams:
           - id: PQ9K7I8
             type: team_reference
@@ -7845,6 +7932,17 @@ components:
       schema:
         type: boolean
         default: false
+    scribe_transcript_format:
+      name: format
+      in: query
+      description: The transcript format to return a download link for.
+      required: false
+      schema:
+        type: string
+        enum:
+          - enhanced
+          - raw
+        default: enhanced
   x-stackQL-resources:
     incidents:
       id: pagerduty.incidents.incidents
@@ -7888,7 +7986,7 @@ components:
             mediaType: application/json
             openAPIDocKey: '200'
             objectKey: $.incident
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -7921,10 +8019,10 @@ components:
           - $ref: '#/components/x-stackQL-resources/incidents/methods/list'
         insert:
           - $ref: '#/components/x-stackQL-resources/incidents/methods/create'
-        update:
-          - $ref: '#/components/x-stackQL-resources/incidents/methods/update'
+        update: []
         delete: []
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/incidents/methods/replace'
     alerts:
       id: pagerduty.incidents.alerts
       name: alerts
@@ -7964,7 +8062,7 @@ components:
             mediaType: application/json
             openAPIDocKey: '200'
             objectKey: $.alert
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -7978,16 +8076,16 @@ components:
           - $ref: '#/components/x-stackQL-resources/alerts/methods/get'
           - $ref: '#/components/x-stackQL-resources/alerts/methods/list'
         insert: []
-        update:
-          - $ref: '#/components/x-stackQL-resources/alerts/methods/update'
+        update: []
         delete: []
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/alerts/methods/replace'
     business_service_impacts:
       id: pagerduty.incidents.business_service_impacts
       name: business_service_impacts
       title: Business Service Impacts
       methods:
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -8007,10 +8105,10 @@ components:
         select:
           - $ref: '#/components/x-stackQL-resources/business_service_impacts/methods/list'
         insert: []
-        update:
-          - $ref: '#/components/x-stackQL-resources/business_service_impacts/methods/update'
+        update: []
         delete: []
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/business_service_impacts/methods/replace'
     custom_field_values:
       id: pagerduty.incidents.custom_field_values
       name: custom_field_values
@@ -8023,7 +8121,7 @@ components:
             mediaType: application/json
             openAPIDocKey: '200'
             objectKey: $.custom_fields
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -8036,10 +8134,10 @@ components:
         select:
           - $ref: '#/components/x-stackQL-resources/custom_field_values/methods/list'
         insert: []
-        update:
-          - $ref: '#/components/x-stackQL-resources/custom_field_values/methods/update'
+        update: []
         delete: []
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/custom_field_values/methods/replace'
     log_entries:
       id: pagerduty.incidents.log_entries
       name: log_entries
@@ -8085,7 +8183,7 @@ components:
           response:
             mediaType: application/json
             openAPIDocKey: '200'
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -8105,11 +8203,11 @@ components:
           - $ref: '#/components/x-stackQL-resources/notes/methods/list'
         insert:
           - $ref: '#/components/x-stackQL-resources/notes/methods/create'
-        update:
-          - $ref: '#/components/x-stackQL-resources/notes/methods/update'
+        update: []
         delete:
           - $ref: '#/components/x-stackQL-resources/notes/methods/delete'
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/notes/methods/replace'
     outlier_incidents:
       id: pagerduty.incidents.outlier_incidents
       name: outlier_incidents
@@ -8199,6 +8297,25 @@ components:
         select: []
         insert:
           - $ref: '#/components/x-stackQL-resources/responder_requests/methods/create'
+        update: []
+        delete: []
+        replace: []
+    scribe_transcripts:
+      id: pagerduty.incidents.scribe_transcripts
+      name: scribe_transcripts
+      title: Scribe Transcripts
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1incidents~1{id}~1scribe_transcripts/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.scribe_transcripts
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/scribe_transcripts/methods/list'
+        insert: []
         update: []
         delete: []
         replace: []

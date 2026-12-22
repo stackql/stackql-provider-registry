@@ -28,6 +28,7 @@ paths:
                     format: uuid
                   result:
                     type: array
+                    description: List of results.
                     items:
                       $ref: '#/components/schemas/Member'
         '400':
@@ -66,6 +67,9 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
       tags:
         - User management
   /members/{userId}:
@@ -135,6 +139,9 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
       tags:
         - User management
     patch:
@@ -208,6 +215,9 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:manage
       tags:
         - User management
     delete:
@@ -274,6 +284,9 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:manage
       tags:
         - User management
   /invitations:
@@ -300,6 +313,7 @@ paths:
                     format: uuid
                   result:
                     type: array
+                    description: List of results.
                     items:
                       $ref: '#/components/schemas/Invitation'
         '400':
@@ -338,6 +352,9 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
       tags:
         - User management
     post:
@@ -404,6 +421,9 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:manage
       tags:
         - User management
   /invitations/{invitationId}:
@@ -473,6 +493,9 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
       tags:
         - User management
     delete:
@@ -539,8 +562,199 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:manage
       tags:
         - User management
+  /members/{userId}/notificationSettings:
+    get:
+      summary: List a member's notification settings
+      description: Returns the notification settings an organization member has explicitly chosen. A member who has never changed a setting has none, so an empty list means every notification follows the platform default for their role — it does not mean notifications are off. Settings for notification types the member cannot use are omitted, which depends on their permissions rather than the caller's. Slack is configured for the whole organization and never appears here. A page holds at most `limit` settings (default 100, maximum 250; a larger value is clamped) and the server may return fewer. Every response carries `limit` and `nextCursor`; pass `nextCursor` as the `cursor` query parameter to fetch the next page, repeating until it is null.
+      operationId: memberNotificationSettingsGetList
+      parameters:
+        - in: path
+          name: userId
+          description: ID of the member whose settings are returned.
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - in: query
+          name: limit
+          description: Maximum number of results to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 250
+            default: 100
+        - in: query
+          name: cursor
+          description: Opaque cursor from a previous response's `nextCursor`, marking where to resume the list.
+          schema:
+            type: string
+        - in: query
+          name: type
+          description: Filter to settings for this notification type.
+          schema:
+            type: string
+            example: service_backup_failed
+        - in: query
+          name: resource_id
+          description: Filter to settings for this resource.
+          schema:
+            type: string
+        - in: query
+          name: resource_type
+          description: Filter to settings for resources of this kind. One of 'service', 'organization', 'clickpipe', 'postgres'.
+          schema:
+            type: string
+            example: service
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    type: array
+                    description: List of results.
+                    items:
+                      $ref: '#/components/schemas/NotificationSetting'
+                  limit:
+                    type: integer
+                    description: Maximum number of results returned in this page.
+                  nextCursor:
+                    type: string
+                    description: Cursor for the next page, to be sent as the `cursor` query parameter. Null on the last page.
+                    nullable: true
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view-notification-settings
+      tags:
+        - Notifications
+    patch:
+      summary: Update a member's notification settings
+      description: 'Sets the notification settings an organization member has explicitly chosen. Each rule names notification types, resources and channels, and applies one effect to every combination of them. A notification type no rule names keeps the setting it had, so this endpoint never has to carry a member''s whole configuration. Three effects: ''enabled'' and ''disabled'' store an explicit choice, and ''inherit'' removes the stored setting so the notification follows the platform default again. Sending the same body twice changes nothing the second time. The request either applies completely or changes nothing: a rule naming a notification type that does not exist, that the member cannot configure, or a resource the caller cannot access is rejected whole, as is a request that names the same type, resource and channel twice. A request carries at most 100 rules, addressing at most 1000 settings in total.'
+      operationId: memberNotificationSettingsUpdate
+      parameters:
+        - in: path
+          name: userId
+          description: ID of the member whose settings are updated.
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberNotificationSettingsPatchRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    $ref: '#/components/schemas/MemberNotificationSettingsPatchResponse'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:manage-notification-settings
+      tags:
+        - Notifications
 components:
   schemas:
     Member:
@@ -555,6 +769,7 @@ components:
           description: Email of the member as set in personal user profile.
           type: string
           format: email
+          example: jane.doe@example.com
         role:
           description: DEPRECATED. Use `assignedRoles` instead. Role of the member in the organization. For organizations that have migrated to custom roles, this field is frozen at the pre-migration value and does not reflect current role assignments.
           type: string
@@ -566,6 +781,7 @@ components:
           description: Timestamp the member joined the organization. ISO-8601.
           type: string
           format: date-time
+          example: '2026-03-26T20:51:16Z'
         assignedRoles:
           type: array
           description: Custom roles and System roles assigned to this member
@@ -604,14 +820,17 @@ components:
           description: Email of the invited user. Only a user with this email can join using the invitation. The email is stored in a lowercase form.
           type: string
           format: email
+          example: jane.doe@example.com
         createdAt:
           description: Invitation creation timestamp. ISO-8601.
           type: string
           format: date-time
+          example: '2026-03-26T20:51:16Z'
         expireAt:
           description: Timestamp the invitation expires. ISO-8601.
           type: string
           format: date-time
+          example: '2026-04-02T20:51:16Z'
         assignedRoles:
           type: array
           description: Custom roles and System roles that will be assigned to the user when they accept the invitation
@@ -624,6 +843,7 @@ components:
           description: Email of the invited user. Only a user with this email can join using the invitation. The email is stored in a lowercase form.
           type: string
           format: email
+          example: jane.doe@example.com
         role:
           description: DEPRECATED. Use `assignedRoleIds` instead. Role to assign to the invited user in the organization.
           type: string
@@ -636,6 +856,58 @@ components:
           description: List of role IDs to assign to the invited user when they accept the invitation
           items:
             type: string
+      required:
+        - email
+      type: object
+    NotificationSetting:
+      properties:
+        type:
+          description: Notification type the setting applies to, named as in [List notification types](#tag/Notifications/operation/notificationTypesGetList). New types are added over time, so treat this as an open set.
+          type: string
+          example: service_backup_failed
+        resourceType:
+          description: 'Kind of resource `resourceId` identifies. Current values: service, organization, clickpipe, postgres. New values may be added over time. [List notification types](#tag/Notifications/operation/notificationTypesGetList) reports the same value for every notification of a given type.'
+          type: string
+          example: service
+        resourceId:
+          description: ID of the resource the setting applies to, of the kind `resourceType` gives. Settings that apply to the organization itself, such as billing notifications, carry the organization ID.
+          type: string
+        channelType:
+          description: Delivery channel the setting applies to. One of 'ui', 'email'.
+          type: string
+          example: email
+        effect:
+          description: Whether the member receives this notification on this channel for this resource. One of 'enabled', 'disabled'.
+          type: string
+          example: disabled
+      required:
+        - type
+        - resourceType
+        - resourceId
+        - channelType
+        - effect
+      type: object
+    MemberNotificationSettingsPatchRequest:
+      properties:
+        rules:
+          type: array
+          description: Rules to apply. Every rule is applied, in the order given.
+          items:
+            $ref: '#/components/schemas/NotificationSettingRule'
+          minItems: 1
+          maxItems: 100
+      required:
+        - rules
+      type: object
+    MemberNotificationSettingsPatchResponse:
+      properties:
+        settings:
+          type: array
+          description: The member's settings for what the request addressed, after the change. A setting the request set to 'inherit' is absent, because it no longer exists.
+          items:
+            $ref: '#/components/schemas/NotificationSetting'
+      required:
+        - settings
       type: object
     AssignedRole:
       properties:
@@ -652,6 +924,39 @@ components:
           enum:
             - system
             - custom
+      type: object
+    NotificationSettingRule:
+      properties:
+        effect:
+          description: What the rule does to the settings it names. One of 'enabled', 'disabled', 'inherit'. 'inherit' removes the setting, so the notification follows the platform default for the member's role again, whoever set it.
+          type: string
+          example: enabled
+        notifications:
+          type: array
+          description: Notification types the rule applies to, named as in [List notification types](#tag/Notifications/operation/notificationTypesGetList).
+          items:
+            type: string
+          example:
+            - service_backup_failed
+          minItems: 1
+        resources:
+          type: array
+          description: 'IDs of the resources the rule applies to, of the kind each notification type reports as its `resourceType`. Name every ID: there are no wildcards, and a rule covers no resource created afterwards. Notification types that apply to the organization itself, such as billing, take the organization ID.'
+          items:
+            type: string
+          minItems: 1
+        channels:
+          type: array
+          description: Delivery channels the rule applies to. One of 'ui', 'email'. Omit to apply the rule to every channel.
+          items:
+            type: string
+          example:
+            - ui
+            - email
+      required:
+        - effect
+        - notifications
+        - resources
       type: object
   x-stackQL-resources:
     members:
@@ -758,9 +1063,50 @@ components:
         delete:
           - $ref: '#/components/x-stackQL-resources/invitations/methods/delete'
         replace: []
+    notification_settings:
+      id: clickhouse.members.notification_settings
+      name: notification_settings
+      title: Notification Settings
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1members~1{userId}~1notificationSettings/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result
+          request:
+            nativeCasing: camel
+        update:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1members~1{userId}~1notificationSettings/patch'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/notification_settings/methods/list'
+        insert: []
+        update:
+          - $ref: '#/components/x-stackQL-resources/notification_settings/methods/update'
+        delete: []
+        replace: []
 servers:
   - url: https://api.clickhouse.cloud/v1/organizations/{organization_id}
     variables:
       organization_id:
         description: ClickHouse Cloud organization ID. Resolved from the CLICKHOUSE_ORG_ID environment variable when it is set (x-stackQL-envVar); otherwise it must be supplied on every query as WHERE organization_id = <uuid>. A WHERE value always takes precedence over the environment.
         x-stackQL-envVar: CLICKHOUSE_ORG_ID
+x-stackQL-config:
+  pagination:
+    requestToken:
+      key: cursor
+      location: query
+    responseToken:
+      key: $.nextCursor
+      location: body

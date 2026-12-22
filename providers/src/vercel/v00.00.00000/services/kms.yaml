@@ -4,9 +4,157 @@ info:
   description: vercel kms API
   version: 0.0.1
 paths:
+  /v1/kms/issuers/{issuer_id}/sign/message:
+    post:
+      description: 'Sign a raw message with a KMS issuer''s active signing key. Authenticate the request with a Vercel OIDC token in the `Authorization: Bearer` header; the issuer''s policies decide which workloads are allowed to sign. The response `signature` is standard-base64 of the raw signature over the decoded message bytes. `keyId`, `algorithm`, and `fingerprint` identify the signing key in the issuer''s JWKS.'
+      operationId: signKmsMessage
+      security:
+        - bearerToken: []
+      summary: Sign a message
+      tags:
+        - kms
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                properties:
+                  algorithm:
+                    type: string
+                    description: Algorithm of the signing key.
+                  fingerprint:
+                    type: string
+                    description: SHA-256 fingerprint of the signing key's public key (`SHA256:<base64>`).
+                  keyId:
+                    type: string
+                    description: Key id of the signing key. Matches the JWKS `kid` so verifiers can select the key after rotation without trial-verifying every published key.
+                  signature:
+                    type: string
+                    description: Standard-base64 encoding of the raw signature over the decoded message bytes.
+                required:
+                  - algorithm
+                  - fingerprint
+                  - keyId
+                  - signature
+                type: object
+        '400':
+          description: |-
+            One of the provided values in the request body is invalid.
+            One of the provided values in the request query is invalid.
+        '401':
+          description: The request is not authorized.
+        '403':
+          description: ''
+        '404':
+          description: ''
+        '410':
+          description: ''
+        '429':
+          description: ''
+        '500':
+          description: ''
+      parameters:
+        - name: issuer_id
+          description: The ID of the issuer.
+          in: path
+          required: true
+          schema:
+            type: string
+            description: The ID of the issuer.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - message
+              properties:
+                message:
+                  type: string
+                  description: Base64-encoded message to be signed.
+                  maxLength: 44000
+                  pattern: ^[A-Za-z0-9+/]*={0,2}$
+  /v1/kms/issuers/{issuer_id}/sign/token:
+    post:
+      description: 'Sign a JWT with a KMS issuer''s active signing key. Authenticate the request with a Vercel OIDC token in the `Authorization: Bearer` header; the issuer''s policies decide which workloads are allowed to sign. `keyId`, `algorithm`, and `fingerprint` identify the signing key in the issuer''s JWKS.'
+      operationId: signKmsToken
+      security:
+        - bearerToken: []
+      summary: Sign a token
+      tags:
+        - kms
+      responses:
+        '200':
+          description: ''
+          content:
+            application/json:
+              schema:
+                properties:
+                  algorithm:
+                    type: string
+                    description: Algorithm of the signing key.
+                  fingerprint:
+                    type: string
+                    description: SHA-256 fingerprint of the signing key's public key (`SHA256:<base64>`).
+                  keyId:
+                    type: string
+                    description: Key id of the signing key. Matches the JWKS `kid` so verifiers can select the key after rotation without trial-verifying every published key.
+                  token:
+                    type: string
+                    description: Compact JWT signed by the issuer's active signing key.
+                required:
+                  - algorithm
+                  - fingerprint
+                  - keyId
+                  - token
+                type: object
+        '400':
+          description: |-
+            One of the provided values in the request body is invalid.
+            One of the provided values in the request query is invalid.
+        '401':
+          description: The request is not authorized.
+        '403':
+          description: ''
+        '404':
+          description: ''
+        '410':
+          description: ''
+        '429':
+          description: ''
+        '500':
+          description: ''
+      parameters:
+        - name: issuer_id
+          description: The ID of the issuer.
+          in: path
+          required: true
+          schema:
+            type: string
+            description: The ID of the issuer.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                claims:
+                  type: string
+                  description: The claims to include in the token. (opaque JSON object)
+                  maxProperties: 128
+                headers:
+                  type: string
+                  description: Additional headers to include in the token. (opaque JSON object)
+                  maxProperties: 64
+                ttl:
+                  type: number
+                  description: The time-to-live for the token, in seconds.
+                  default: 300
+                  nullable: true
   /v1/kms/issuers:
     get:
-      description: Retrieve the list of KMS issuers that belong to the authenticated team. The results are paginated.
+      description: Retrieve the paginated KMS issuers that belong to the authenticated team or organization (`orgId`).
       operationId: listKmsIssuers
       security:
         - bearerToken: []
@@ -23,72 +171,169 @@ paths:
                   issuers:
                     items:
                       properties:
-                        id:
-                          type: string
-                        ownerId:
-                          type: string
-                        name:
-                          type: string
                         algorithm:
                           type: string
                           enum:
                             - ES256
                             - ES384
                             - ES512
-                            - EdDSA
                             - PS256
                             - PS384
                             - PS512
                             - RS256
                             - RS384
                             - RS512
-                        origin:
-                          type: string
-                          enum:
-                            - external
-                            - vercel
-                        managedBy:
-                          type: string
                         claimsSchema:
                           additionalProperties: true
                           type: object
                         createdAt:
                           type: string
-                        updatedAt:
+                        discoveryLayout:
                           type: string
+                          enum:
+                            - connect
+                            - integrations
+                            - kms
+                        id:
+                          type: string
+                        managedBy:
+                          type: string
+                        name:
+                          type: string
+                        origin:
+                          type: string
+                          enum:
+                            - external
+                            - vercel
+                        ownerId:
+                          type: string
+                        policies:
+                          items:
+                            oneOf:
+                              - properties:
+                                  createdAt:
+                                    type: string
+                                  environments:
+                                    items:
+                                      type: string
+                                    type: array
+                                    description: Environments whose OIDC tokens this grant authorizes. Each entry is either a system environment slug (`production`, `preview`, `development`) or a custom environment ID (prefixed `env_`). Custom environments are matched against the token's `custom_environment_id` claim (the stable ID); system environments against its `environment` claim.
+                                  kind:
+                                    type: string
+                                    enum:
+                                      - project-grant
+                                  projectId:
+                                    type: string
+                                  teamId:
+                                    type: string
+                                  tokenClaims:
+                                    additionalProperties: true
+                                    type: object
+                                  updatedAt:
+                                    type: string
+                                required:
+                                  - createdAt
+                                  - environments
+                                  - kind
+                                  - projectId
+                                  - teamId
+                                  - updatedAt
+                                type: object
+                              - properties:
+                                  clientId:
+                                    type: string
+                                  createdAt:
+                                    type: string
+                                  kind:
+                                    type: string
+                                    enum:
+                                      - connex-grant
+                                  tokenClaims:
+                                    additionalProperties: true
+                                    type: object
+                                  updatedAt:
+                                    type: string
+                                required:
+                                  - clientId
+                                  - createdAt
+                                  - kind
+                                  - updatedAt
+                                type: object
+                              - properties:
+                                  createdAt:
+                                    type: string
+                                  integrationId:
+                                    type: string
+                                  kind:
+                                    type: string
+                                    enum:
+                                      - integration-tokens-grant
+                                  tokenClaims:
+                                    additionalProperties: true
+                                    type: object
+                                  updatedAt:
+                                    type: string
+                                required:
+                                  - createdAt
+                                  - integrationId
+                                  - kind
+                                  - updatedAt
+                                type: object
+                                description: Lets the integration-tokens service sign marketplace resource tokens for one integration (`oac_…`).
+                          type: array
+                        rotationPolicy:
+                          properties:
+                            activationDelayHours:
+                              type: number
+                            intervalHours:
+                              type: number
+                            nextRotationAt:
+                              type: string
+                            revokePreviousAfterHours:
+                              type: number
+                          required:
+                            - activationDelayHours
+                            - intervalHours
+                            - nextRotationAt
+                            - revokePreviousAfterHours
+                          type: object
                         signingKeys:
                           items:
                             properties:
-                              keyId:
+                              activateAt:
                                 type: string
-                                description: The server-minted, unique record identifier. Use this to address the key on the activate / certificate endpoints.
+                              activatedAt:
+                                type: string
+                                description: When the key became the active signer. Present for active and revoking keys (and absent for pending keys and rows predating this field).
+                              algorithm:
+                                type: string
+                              certificatePem:
+                                type: string
+                                description: The stored X.509 certificate (from `publicKey.x5c[0]`) in PEM form, ready to render. Present only for keys created with a stored certificate; omitted for keys created before certificates were stored.
+                              createdAt:
+                                type: string
                               importKeyId:
                                 type: string
                                 description: The caller-supplied key id (imported keys only), used as the JWT/JWKS `kid`. Not unique across an issuer's keys; omitted for generated keys.
                               issuerId:
                                 type: string
-                              algorithm:
+                              keyId:
                                 type: string
-                              status:
-                                type: string
-                                enum:
-                                  - active
-                                  - pending
-                                  - revoking
+                                description: The server-minted, unique record identifier. Use this to address the key on the activate / certificate endpoints.
                               publicKey:
                                 properties:
-                                  kty:
-                                    type: string
-                                  kid:
-                                    type: string
                                   alg:
-                                    type: string
-                                  use:
                                     type: string
                                   key_ops:
                                     items:
                                       type: string
                                     type: array
+                                  kid:
+                                    type: string
+                                  kty:
+                                    type: string
+                                  use:
+                                    type: string
                                   x5c:
                                     items:
                                       type: string
@@ -103,85 +348,32 @@ paths:
                               publicKeyPem:
                                 type: string
                                 description: The public key in SPKI PEM form, ready to render. Present whenever the key has public key material. Derived from `publicKey`; the embedded certificate members (`x5c`/`x5t#S256`) do not affect it.
-                              certificatePem:
-                                type: string
-                                description: The stored X.509 certificate (from `publicKey.x5c[0]`) in PEM form, ready to render. Present only for keys created with a stored certificate; omitted for keys created before certificates were stored.
-                              createdAt:
-                                type: string
-                              updatedAt:
-                                type: string
                               revokeAt:
                                 type: string
-                              activateAt:
+                              status:
                                 type: string
-                              activatedAt:
+                                enum:
+                                  - active
+                                  - pending
+                                  - revoking
+                              updatedAt:
                                 type: string
-                                description: When the key became the active signer. Present for active and revoking keys (and absent for pending keys and rows predating this field).
                             required:
                               - algorithm
                               - createdAt
                               - issuerId
                               - keyId
+                              - publicKeyFingerprint
                               - status
                               - updatedAt
                             type: object
                           type: array
-                        policies:
-                          items:
-                            oneOf:
-                              - properties:
-                                  kind:
-                                    type: string
-                                    enum:
-                                      - project-grant
-                                  teamId:
-                                    type: string
-                                  projectId:
-                                    type: string
-                                  environments:
-                                    items:
-                                      type: string
-                                    type: array
-                                    description: Environments whose OIDC tokens this grant authorizes. Each entry is either a system environment slug (`production`, `preview`, `development`) or a custom environment ID (prefixed `env_`). Custom environments are matched against the token's `custom_environment_id` claim (the stable ID); system environments against its `environment` claim.
-                                  tokenClaims:
-                                    additionalProperties: true
-                                    type: object
-                                  createdAt:
-                                    type: string
-                                  updatedAt:
-                                    type: string
-                                required:
-                                  - createdAt
-                                  - environments
-                                  - kind
-                                  - projectId
-                                  - teamId
-                                  - updatedAt
-                                type: object
-                              - properties:
-                                  kind:
-                                    type: string
-                                    enum:
-                                      - connex-grant
-                                  clientId:
-                                    type: string
-                                  tokenClaims:
-                                    additionalProperties: true
-                                    type: object
-                                  createdAt:
-                                    type: string
-                                  updatedAt:
-                                    type: string
-                                required:
-                                  - clientId
-                                  - createdAt
-                                  - kind
-                                  - updatedAt
-                                type: object
-                          type: array
+                        updatedAt:
+                          type: string
                       required:
                         - algorithm
                         - createdAt
+                        - discoveryLayout
                         - id
                         - name
                         - origin
@@ -211,7 +403,9 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
+        '404':
+          description: ''
         '410':
           description: ''
       parameters:
@@ -244,7 +438,7 @@ paths:
             type: string
             example: my-team-url-slug
     post:
-      description: Create a new KMS issuer for the authenticated team. An issuer owns the asymmetric signing keys that are used to sign tokens and messages.
+      description: Create a new KMS issuer for the authenticated team, or for the team or organization identified by a Connect policy token. An issuer owns the asymmetric signing keys used to sign tokens and messages.
       operationId: createKmsIssuer
       security:
         - bearerToken: []
@@ -258,72 +452,169 @@ paths:
             application/json:
               schema:
                 properties:
-                  id:
-                    type: string
-                  ownerId:
-                    type: string
-                  name:
-                    type: string
                   algorithm:
                     type: string
                     enum:
                       - ES256
                       - ES384
                       - ES512
-                      - EdDSA
                       - PS256
                       - PS384
                       - PS512
                       - RS256
                       - RS384
                       - RS512
-                  origin:
-                    type: string
-                    enum:
-                      - external
-                      - vercel
-                  managedBy:
-                    type: string
                   claimsSchema:
                     additionalProperties: true
                     type: object
                   createdAt:
                     type: string
-                  updatedAt:
+                  discoveryLayout:
                     type: string
+                    enum:
+                      - connect
+                      - integrations
+                      - kms
+                  id:
+                    type: string
+                  managedBy:
+                    type: string
+                  name:
+                    type: string
+                  origin:
+                    type: string
+                    enum:
+                      - external
+                      - vercel
+                  ownerId:
+                    type: string
+                  policies:
+                    items:
+                      oneOf:
+                        - properties:
+                            createdAt:
+                              type: string
+                            environments:
+                              items:
+                                type: string
+                              type: array
+                              description: Environments whose OIDC tokens this grant authorizes. Each entry is either a system environment slug (`production`, `preview`, `development`) or a custom environment ID (prefixed `env_`). Custom environments are matched against the token's `custom_environment_id` claim (the stable ID); system environments against its `environment` claim.
+                            kind:
+                              type: string
+                              enum:
+                                - project-grant
+                            projectId:
+                              type: string
+                            teamId:
+                              type: string
+                            tokenClaims:
+                              additionalProperties: true
+                              type: object
+                            updatedAt:
+                              type: string
+                          required:
+                            - createdAt
+                            - environments
+                            - kind
+                            - projectId
+                            - teamId
+                            - updatedAt
+                          type: object
+                        - properties:
+                            clientId:
+                              type: string
+                            createdAt:
+                              type: string
+                            kind:
+                              type: string
+                              enum:
+                                - connex-grant
+                            tokenClaims:
+                              additionalProperties: true
+                              type: object
+                            updatedAt:
+                              type: string
+                          required:
+                            - clientId
+                            - createdAt
+                            - kind
+                            - updatedAt
+                          type: object
+                        - properties:
+                            createdAt:
+                              type: string
+                            integrationId:
+                              type: string
+                            kind:
+                              type: string
+                              enum:
+                                - integration-tokens-grant
+                            tokenClaims:
+                              additionalProperties: true
+                              type: object
+                            updatedAt:
+                              type: string
+                          required:
+                            - createdAt
+                            - integrationId
+                            - kind
+                            - updatedAt
+                          type: object
+                          description: Lets the integration-tokens service sign marketplace resource tokens for one integration (`oac_…`).
+                    type: array
+                  rotationPolicy:
+                    properties:
+                      activationDelayHours:
+                        type: number
+                      intervalHours:
+                        type: number
+                      nextRotationAt:
+                        type: string
+                      revokePreviousAfterHours:
+                        type: number
+                    required:
+                      - activationDelayHours
+                      - intervalHours
+                      - nextRotationAt
+                      - revokePreviousAfterHours
+                    type: object
                   signingKeys:
                     items:
                       properties:
-                        keyId:
+                        activateAt:
                           type: string
-                          description: The server-minted, unique record identifier. Use this to address the key on the activate / certificate endpoints.
+                        activatedAt:
+                          type: string
+                          description: When the key became the active signer. Present for active and revoking keys (and absent for pending keys and rows predating this field).
+                        algorithm:
+                          type: string
+                        certificatePem:
+                          type: string
+                          description: The stored X.509 certificate (from `publicKey.x5c[0]`) in PEM form, ready to render. Present only for keys created with a stored certificate; omitted for keys created before certificates were stored.
+                        createdAt:
+                          type: string
                         importKeyId:
                           type: string
                           description: The caller-supplied key id (imported keys only), used as the JWT/JWKS `kid`. Not unique across an issuer's keys; omitted for generated keys.
                         issuerId:
                           type: string
-                        algorithm:
+                        keyId:
                           type: string
-                        status:
-                          type: string
-                          enum:
-                            - active
-                            - pending
-                            - revoking
+                          description: The server-minted, unique record identifier. Use this to address the key on the activate / certificate endpoints.
                         publicKey:
                           properties:
-                            kty:
-                              type: string
-                            kid:
-                              type: string
                             alg:
-                              type: string
-                            use:
                               type: string
                             key_ops:
                               items:
                                 type: string
                               type: array
+                            kid:
+                              type: string
+                            kty:
+                              type: string
+                            use:
+                              type: string
                             x5c:
                               items:
                                 type: string
@@ -338,85 +629,32 @@ paths:
                         publicKeyPem:
                           type: string
                           description: The public key in SPKI PEM form, ready to render. Present whenever the key has public key material. Derived from `publicKey`; the embedded certificate members (`x5c`/`x5t#S256`) do not affect it.
-                        certificatePem:
-                          type: string
-                          description: The stored X.509 certificate (from `publicKey.x5c[0]`) in PEM form, ready to render. Present only for keys created with a stored certificate; omitted for keys created before certificates were stored.
-                        createdAt:
-                          type: string
-                        updatedAt:
-                          type: string
                         revokeAt:
                           type: string
-                        activateAt:
+                        status:
                           type: string
-                        activatedAt:
+                          enum:
+                            - active
+                            - pending
+                            - revoking
+                        updatedAt:
                           type: string
-                          description: When the key became the active signer. Present for active and revoking keys (and absent for pending keys and rows predating this field).
                       required:
                         - algorithm
                         - createdAt
                         - issuerId
                         - keyId
+                        - publicKeyFingerprint
                         - status
                         - updatedAt
                       type: object
                     type: array
-                  policies:
-                    items:
-                      oneOf:
-                        - properties:
-                            kind:
-                              type: string
-                              enum:
-                                - project-grant
-                            teamId:
-                              type: string
-                            projectId:
-                              type: string
-                            environments:
-                              items:
-                                type: string
-                              type: array
-                              description: Environments whose OIDC tokens this grant authorizes. Each entry is either a system environment slug (`production`, `preview`, `development`) or a custom environment ID (prefixed `env_`). Custom environments are matched against the token's `custom_environment_id` claim (the stable ID); system environments against its `environment` claim.
-                            tokenClaims:
-                              additionalProperties: true
-                              type: object
-                            createdAt:
-                              type: string
-                            updatedAt:
-                              type: string
-                          required:
-                            - createdAt
-                            - environments
-                            - kind
-                            - projectId
-                            - teamId
-                            - updatedAt
-                          type: object
-                        - properties:
-                            kind:
-                              type: string
-                              enum:
-                                - connex-grant
-                            clientId:
-                              type: string
-                            tokenClaims:
-                              additionalProperties: true
-                              type: object
-                            createdAt:
-                              type: string
-                            updatedAt:
-                              type: string
-                          required:
-                            - clientId
-                            - createdAt
-                            - kind
-                            - updatedAt
-                          type: object
-                    type: array
+                  updatedAt:
+                    type: string
                 required:
                   - algorithm
                   - createdAt
+                  - discoveryLayout
                   - id
                   - name
                   - origin
@@ -430,10 +668,14 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
         '404':
           description: ''
+        '409':
+          description: ''
         '410':
+          description: ''
+        '500':
           description: ''
       parameters:
         - description: The Team identifier to perform the request on behalf of.
@@ -462,7 +704,7 @@ paths:
                   description: The name of the issuer.
                 algorithm:
                   type: string
-                  description: The signing algorithm to use for the issuer. EdDSA is not accepted for new issuers.
+                  description: The signing algorithm to use for the issuer.
                   enum:
                     - RS256
                     - RS384
@@ -487,6 +729,7 @@ paths:
                     - projectId
                     - environments
                     - clientId
+                    - integrationId
                   properties:
                     kind:
                       type: string
@@ -508,11 +751,14 @@ paths:
                       uniqueItems: true
                     tokenClaims:
                       type: object
-                      description: The claims that KMS should include in signed JWTs for this policy.
+                      description: The claims that KMS should include in signed JWTs for this policy. At most 16 KiB as JSON.
                       additionalProperties: true
                     clientId:
                       type: string
                       description: The Connex client ID for the Connex grant policy.
+                    integrationId:
+                      type: string
+                      description: The marketplace integration ID for the integration tokens grant policy.
                 importKey:
                   type: string
                   description: The PEM-encoded private key to use for the issuer.
@@ -521,201 +767,6 @@ paths:
                   description: The key id to use as the imported key's JWT/JWKS `kid`. Only allowed when `importKey` is provided. Not required to be unique; the addressable key id is the server-minted `keyId` returned in the response.
                   maxLength: 128
                   pattern: ^[A-Za-z0-9._-]+$
-  /v1/kms/issuers/{issuer_id}/sign/message:
-    post:
-      description: 'Sign a raw message with a KMS issuer''s active signing key. Authenticate the request with a Vercel OIDC token in the `Authorization: Bearer` header; the issuer''s policies decide which workloads are allowed to sign.'
-      operationId: signKmsMessage
-      security:
-        - bearerToken: []
-      summary: Sign a message
-      tags:
-        - kms
-      responses:
-        '200':
-          description: ''
-          content:
-            application/json:
-              schema:
-                properties:
-                  signature:
-                    properties:
-                      payload:
-                        type: string
-                      signature:
-                        type: string
-                      header:
-                        properties:
-                          alg:
-                            type: string
-                            description: JWS "alg" (Algorithm) Header Parameter
-                          b64:
-                            type: boolean
-                            enum:
-                              - false
-                              - true
-                            description: This JWS Extension Header Parameter modifies the JWS Payload representation and the JWS Signing Input computation as per {@link https://www.rfc-editor.org/rfc/rfc7797 RFC7797}.
-                          crit:
-                            items:
-                              type: string
-                            type: array
-                            description: JWS "crit" (Critical) Header Parameter
-                          kid:
-                            type: string
-                            description: '"kid" (Key ID) Header Parameter'
-                          x5t:
-                            type: string
-                            description: '"x5t" (X.509 Certificate SHA-1 Thumbprint) Header Parameter'
-                          x5c:
-                            items:
-                              type: string
-                            type: array
-                            description: '"x5c" (X.509 Certificate Chain) Header Parameter'
-                          x5u:
-                            type: string
-                            description: '"x5u" (X.509 URL) Header Parameter'
-                          jku:
-                            type: string
-                            description: '"jku" (JWK Set URL) Header Parameter'
-                          jwk:
-                            properties:
-                              'n':
-                                type: string
-                                description: RSA JWK "n" (Modulus) Parameter
-                              e:
-                                type: string
-                                description: RSA JWK "e" (Exponent) Parameter
-                              kty:
-                                type: string
-                                description: JWK "kty" (Key Type) Parameter
-                              crv:
-                                type: string
-                                description: '- EC JWK "crv" (Curve) Parameter - OKP JWK "crv" (The Subtype of Key Pair) Parameter'
-                              x:
-                                type: string
-                                description: '- EC JWK "x" (X Coordinate) Parameter - OKP JWK "x" (The public key) Parameter'
-                              'y':
-                                type: string
-                                description: EC JWK "y" (Y Coordinate) Parameter
-                              alg:
-                                type: string
-                                description: JWK "alg" (Algorithm) Parameter
-                              pub:
-                                type: string
-                                description: AKP JWK "pub" (Public Key) Parameter
-                            type: object
-                            description: '"jwk" (JSON Web Key) Header Parameter'
-                          typ:
-                            type: string
-                            description: '"typ" (Type) Header Parameter'
-                          cty:
-                            type: string
-                            description: '"cty" (Content Type) Header Parameter'
-                        type: object
-                        description: The "header" member MUST be present and contain the value JWS Unprotected Header when the JWS Unprotected Header value is non- empty; otherwise, it MUST be absent. This value is represented as an unencoded JSON object, rather than as a string. These Header Parameter values are not integrity protected.
-                      protected:
-                        type: string
-                        description: The "protected" member MUST be present and contain the value BASE64URL(UTF8(JWS Protected Header)) when the JWS Protected Header value is non-empty; otherwise, it MUST be absent. These Header Parameter values are integrity protected.
-                    required:
-                      - payload
-                      - signature
-                    type: object
-                    description: Flattened JWS JSON Serialization Syntax token. Payload is returned as an empty string when JWS Unencoded Payload ({@link https://www.rfc-editor.org/rfc/rfc7797 RFC7797}) is used.
-                required:
-                  - signature
-                type: object
-        '400':
-          description: |-
-            One of the provided values in the request body is invalid.
-            One of the provided values in the request query is invalid.
-        '401':
-          description: ''
-        '403':
-          description: ''
-        '404':
-          description: ''
-        '429':
-          description: ''
-      parameters:
-        - name: issuer_id
-          description: The ID of the issuer.
-          in: path
-          required: true
-          schema:
-            type: string
-            description: The ID of the issuer.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-                - message
-              properties:
-                message:
-                  type: string
-                  description: Base64-encoded message to be signed.
-                  maxLength: 44000
-                  pattern: ^[A-Za-z0-9+/]*={0,2}$
-  /v1/kms/issuers/{issuer_id}/sign/token:
-    post:
-      description: 'Sign a JWT with a KMS issuer''s active signing key. Authenticate the request with a Vercel OIDC token in the `Authorization: Bearer` header; the issuer''s policies decide which workloads are allowed to sign.'
-      operationId: signKmsToken
-      security:
-        - bearerToken: []
-      summary: Sign a token
-      tags:
-        - kms
-      responses:
-        '200':
-          description: ''
-          content:
-            application/json:
-              schema:
-                properties:
-                  token:
-                    type: string
-                required:
-                  - token
-                type: object
-        '400':
-          description: |-
-            One of the provided values in the request body is invalid.
-            One of the provided values in the request query is invalid.
-        '401':
-          description: ''
-        '403':
-          description: ''
-        '404':
-          description: ''
-        '429':
-          description: ''
-      parameters:
-        - name: issuer_id
-          description: The ID of the issuer.
-          in: path
-          required: true
-          schema:
-            type: string
-            description: The ID of the issuer.
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                claims:
-                  type: string
-                  description: The claims to include in the token. (opaque JSON object)
-                  maxProperties: 128
-                headers:
-                  type: string
-                  description: Additional headers to include in the token. (opaque JSON object)
-                  maxProperties: 64
-                ttl:
-                  type: number
-                  description: The time-to-live for the token, in seconds.
-                  default: 300
-                  nullable: true
   /v1/kms/issuers/{issuer_id}/keys:
     post:
       description: Create a new signing key for a KMS issuer. Depending on the activation mode, the key is activated automatically once its public key has propagated, or manually via the activate endpoint.
@@ -732,36 +783,40 @@ paths:
             application/json:
               schema:
                 properties:
-                  keyId:
+                  activateAt:
                     type: string
-                    description: The server-minted, unique record identifier. Use this to address the key on the activate / certificate endpoints.
+                  activatedAt:
+                    type: string
+                    description: When the key became the active signer. Present for active and revoking keys (and absent for pending keys and rows predating this field).
+                  algorithm:
+                    type: string
+                  certificatePem:
+                    type: string
+                    description: The stored X.509 certificate (from `publicKey.x5c[0]`) in PEM form, ready to render. Present only for keys created with a stored certificate; omitted for keys created before certificates were stored.
+                  createdAt:
+                    type: string
                   importKeyId:
                     type: string
                     description: The caller-supplied key id (imported keys only), used as the JWT/JWKS `kid`. Not unique across an issuer's keys; omitted for generated keys.
                   issuerId:
                     type: string
-                  algorithm:
+                  keyId:
                     type: string
-                  status:
-                    type: string
-                    enum:
-                      - active
-                      - pending
-                      - revoking
+                    description: The server-minted, unique record identifier. Use this to address the key on the activate / certificate endpoints.
                   publicKey:
                     properties:
-                      kty:
-                        type: string
-                      kid:
-                        type: string
                       alg:
-                        type: string
-                      use:
                         type: string
                       key_ops:
                         items:
                           type: string
                         type: array
+                      kid:
+                        type: string
+                      kty:
+                        type: string
+                      use:
+                        type: string
                       x5c:
                         items:
                           type: string
@@ -776,25 +831,22 @@ paths:
                   publicKeyPem:
                     type: string
                     description: The public key in SPKI PEM form, ready to render. Present whenever the key has public key material. Derived from `publicKey`; the embedded certificate members (`x5c`/`x5t#S256`) do not affect it.
-                  certificatePem:
-                    type: string
-                    description: The stored X.509 certificate (from `publicKey.x5c[0]`) in PEM form, ready to render. Present only for keys created with a stored certificate; omitted for keys created before certificates were stored.
-                  createdAt:
-                    type: string
-                  updatedAt:
-                    type: string
                   revokeAt:
                     type: string
-                  activateAt:
+                  status:
                     type: string
-                  activatedAt:
+                    enum:
+                      - active
+                      - pending
+                      - revoking
+                  updatedAt:
                     type: string
-                    description: When the key became the active signer. Present for active and revoking keys (and absent for pending keys and rows predating this field).
                 required:
                   - algorithm
                   - createdAt
                   - issuerId
                   - keyId
+                  - publicKeyFingerprint
                   - status
                   - updatedAt
                 type: object
@@ -805,12 +857,14 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
         '404':
           description: ''
         '409':
           description: ''
         '410':
+          description: ''
+        '500':
           description: ''
       parameters:
         - name: issuer_id
@@ -876,36 +930,40 @@ paths:
             application/json:
               schema:
                 properties:
-                  keyId:
+                  activateAt:
                     type: string
-                    description: The server-minted, unique record identifier. Use this to address the key on the activate / certificate endpoints.
+                  activatedAt:
+                    type: string
+                    description: When the key became the active signer. Present for active and revoking keys (and absent for pending keys and rows predating this field).
+                  algorithm:
+                    type: string
+                  certificatePem:
+                    type: string
+                    description: The stored X.509 certificate (from `publicKey.x5c[0]`) in PEM form, ready to render. Present only for keys created with a stored certificate; omitted for keys created before certificates were stored.
+                  createdAt:
+                    type: string
                   importKeyId:
                     type: string
                     description: The caller-supplied key id (imported keys only), used as the JWT/JWKS `kid`. Not unique across an issuer's keys; omitted for generated keys.
                   issuerId:
                     type: string
-                  algorithm:
+                  keyId:
                     type: string
-                  status:
-                    type: string
-                    enum:
-                      - active
-                      - pending
-                      - revoking
+                    description: The server-minted, unique record identifier. Use this to address the key on the activate / certificate endpoints.
                   publicKey:
                     properties:
-                      kty:
-                        type: string
-                      kid:
-                        type: string
                       alg:
-                        type: string
-                      use:
                         type: string
                       key_ops:
                         items:
                           type: string
                         type: array
+                      kid:
+                        type: string
+                      kty:
+                        type: string
+                      use:
+                        type: string
                       x5c:
                         items:
                           type: string
@@ -920,25 +978,22 @@ paths:
                   publicKeyPem:
                     type: string
                     description: The public key in SPKI PEM form, ready to render. Present whenever the key has public key material. Derived from `publicKey`; the embedded certificate members (`x5c`/`x5t#S256`) do not affect it.
-                  certificatePem:
-                    type: string
-                    description: The stored X.509 certificate (from `publicKey.x5c[0]`) in PEM form, ready to render. Present only for keys created with a stored certificate; omitted for keys created before certificates were stored.
-                  createdAt:
-                    type: string
-                  updatedAt:
-                    type: string
                   revokeAt:
                     type: string
-                  activateAt:
+                  status:
                     type: string
-                  activatedAt:
+                    enum:
+                      - active
+                      - pending
+                      - revoking
+                  updatedAt:
                     type: string
-                    description: When the key became the active signer. Present for active and revoking keys (and absent for pending keys and rows predating this field).
                 required:
                   - algorithm
                   - createdAt
                   - issuerId
                   - keyId
+                  - publicKeyFingerprint
                   - status
                   - updatedAt
                 type: object
@@ -949,12 +1004,14 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
         '404':
           description: ''
         '409':
           description: ''
         '410':
+          description: ''
+        '500':
           description: ''
       parameters:
         - name: issuer_id
@@ -1010,72 +1067,169 @@ paths:
             application/json:
               schema:
                 properties:
-                  id:
-                    type: string
-                  ownerId:
-                    type: string
-                  name:
-                    type: string
                   algorithm:
                     type: string
                     enum:
                       - ES256
                       - ES384
                       - ES512
-                      - EdDSA
                       - PS256
                       - PS384
                       - PS512
                       - RS256
                       - RS384
                       - RS512
-                  origin:
-                    type: string
-                    enum:
-                      - external
-                      - vercel
-                  managedBy:
-                    type: string
                   claimsSchema:
                     additionalProperties: true
                     type: object
                   createdAt:
                     type: string
-                  updatedAt:
+                  discoveryLayout:
                     type: string
+                    enum:
+                      - connect
+                      - integrations
+                      - kms
+                  id:
+                    type: string
+                  managedBy:
+                    type: string
+                  name:
+                    type: string
+                  origin:
+                    type: string
+                    enum:
+                      - external
+                      - vercel
+                  ownerId:
+                    type: string
+                  policies:
+                    items:
+                      oneOf:
+                        - properties:
+                            createdAt:
+                              type: string
+                            environments:
+                              items:
+                                type: string
+                              type: array
+                              description: Environments whose OIDC tokens this grant authorizes. Each entry is either a system environment slug (`production`, `preview`, `development`) or a custom environment ID (prefixed `env_`). Custom environments are matched against the token's `custom_environment_id` claim (the stable ID); system environments against its `environment` claim.
+                            kind:
+                              type: string
+                              enum:
+                                - project-grant
+                            projectId:
+                              type: string
+                            teamId:
+                              type: string
+                            tokenClaims:
+                              additionalProperties: true
+                              type: object
+                            updatedAt:
+                              type: string
+                          required:
+                            - createdAt
+                            - environments
+                            - kind
+                            - projectId
+                            - teamId
+                            - updatedAt
+                          type: object
+                        - properties:
+                            clientId:
+                              type: string
+                            createdAt:
+                              type: string
+                            kind:
+                              type: string
+                              enum:
+                                - connex-grant
+                            tokenClaims:
+                              additionalProperties: true
+                              type: object
+                            updatedAt:
+                              type: string
+                          required:
+                            - clientId
+                            - createdAt
+                            - kind
+                            - updatedAt
+                          type: object
+                        - properties:
+                            createdAt:
+                              type: string
+                            integrationId:
+                              type: string
+                            kind:
+                              type: string
+                              enum:
+                                - integration-tokens-grant
+                            tokenClaims:
+                              additionalProperties: true
+                              type: object
+                            updatedAt:
+                              type: string
+                          required:
+                            - createdAt
+                            - integrationId
+                            - kind
+                            - updatedAt
+                          type: object
+                          description: Lets the integration-tokens service sign marketplace resource tokens for one integration (`oac_…`).
+                    type: array
+                  rotationPolicy:
+                    properties:
+                      activationDelayHours:
+                        type: number
+                      intervalHours:
+                        type: number
+                      nextRotationAt:
+                        type: string
+                      revokePreviousAfterHours:
+                        type: number
+                    required:
+                      - activationDelayHours
+                      - intervalHours
+                      - nextRotationAt
+                      - revokePreviousAfterHours
+                    type: object
                   signingKeys:
                     items:
                       properties:
-                        keyId:
+                        activateAt:
                           type: string
-                          description: The server-minted, unique record identifier. Use this to address the key on the activate / certificate endpoints.
+                        activatedAt:
+                          type: string
+                          description: When the key became the active signer. Present for active and revoking keys (and absent for pending keys and rows predating this field).
+                        algorithm:
+                          type: string
+                        certificatePem:
+                          type: string
+                          description: The stored X.509 certificate (from `publicKey.x5c[0]`) in PEM form, ready to render. Present only for keys created with a stored certificate; omitted for keys created before certificates were stored.
+                        createdAt:
+                          type: string
                         importKeyId:
                           type: string
                           description: The caller-supplied key id (imported keys only), used as the JWT/JWKS `kid`. Not unique across an issuer's keys; omitted for generated keys.
                         issuerId:
                           type: string
-                        algorithm:
+                        keyId:
                           type: string
-                        status:
-                          type: string
-                          enum:
-                            - active
-                            - pending
-                            - revoking
+                          description: The server-minted, unique record identifier. Use this to address the key on the activate / certificate endpoints.
                         publicKey:
                           properties:
-                            kty:
-                              type: string
-                            kid:
-                              type: string
                             alg:
-                              type: string
-                            use:
                               type: string
                             key_ops:
                               items:
                                 type: string
                               type: array
+                            kid:
+                              type: string
+                            kty:
+                              type: string
+                            use:
+                              type: string
                             x5c:
                               items:
                                 type: string
@@ -1090,85 +1244,32 @@ paths:
                         publicKeyPem:
                           type: string
                           description: The public key in SPKI PEM form, ready to render. Present whenever the key has public key material. Derived from `publicKey`; the embedded certificate members (`x5c`/`x5t#S256`) do not affect it.
-                        certificatePem:
-                          type: string
-                          description: The stored X.509 certificate (from `publicKey.x5c[0]`) in PEM form, ready to render. Present only for keys created with a stored certificate; omitted for keys created before certificates were stored.
-                        createdAt:
-                          type: string
-                        updatedAt:
-                          type: string
                         revokeAt:
                           type: string
-                        activateAt:
+                        status:
                           type: string
-                        activatedAt:
+                          enum:
+                            - active
+                            - pending
+                            - revoking
+                        updatedAt:
                           type: string
-                          description: When the key became the active signer. Present for active and revoking keys (and absent for pending keys and rows predating this field).
                       required:
                         - algorithm
                         - createdAt
                         - issuerId
                         - keyId
+                        - publicKeyFingerprint
                         - status
                         - updatedAt
                       type: object
                     type: array
-                  policies:
-                    items:
-                      oneOf:
-                        - properties:
-                            kind:
-                              type: string
-                              enum:
-                                - project-grant
-                            teamId:
-                              type: string
-                            projectId:
-                              type: string
-                            environments:
-                              items:
-                                type: string
-                              type: array
-                              description: Environments whose OIDC tokens this grant authorizes. Each entry is either a system environment slug (`production`, `preview`, `development`) or a custom environment ID (prefixed `env_`). Custom environments are matched against the token's `custom_environment_id` claim (the stable ID); system environments against its `environment` claim.
-                            tokenClaims:
-                              additionalProperties: true
-                              type: object
-                            createdAt:
-                              type: string
-                            updatedAt:
-                              type: string
-                          required:
-                            - createdAt
-                            - environments
-                            - kind
-                            - projectId
-                            - teamId
-                            - updatedAt
-                          type: object
-                        - properties:
-                            kind:
-                              type: string
-                              enum:
-                                - connex-grant
-                            clientId:
-                              type: string
-                            tokenClaims:
-                              additionalProperties: true
-                              type: object
-                            createdAt:
-                              type: string
-                            updatedAt:
-                              type: string
-                          required:
-                            - clientId
-                            - createdAt
-                            - kind
-                            - updatedAt
-                          type: object
-                    type: array
+                  updatedAt:
+                    type: string
                 required:
                   - algorithm
                   - createdAt
+                  - discoveryLayout
                   - id
                   - name
                   - origin
@@ -1182,12 +1283,14 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
         '404':
           description: ''
         '409':
           description: ''
         '410':
+          description: ''
+        '500':
           description: ''
       parameters:
         - name: issuer_id
@@ -1218,7 +1321,7 @@ paths:
             example: my-team-url-slug
   /v1/kms/issuers/{issuer_id}:
     get:
-      description: Retrieve a single KMS issuer by its ID. Accepts either a team bearer token (existing path) or an OIDC token authorized by one of the issuer's policies (e.g. a connex-grant token). The OIDC path returns the issuer without policies, since a policy token only proves signing access, not management access.
+      description: Retrieve a single KMS issuer by its ID. Accepts a team or organization bearer token, or an OIDC token authorized by one of the issuer's policies. The OIDC path returns the issuer without policies, since a policy token only proves signing access, not management access.
       operationId: getKmsIssuer
       security:
         - bearerToken: []
@@ -1232,72 +1335,169 @@ paths:
             application/json:
               schema:
                 properties:
-                  id:
-                    type: string
-                  ownerId:
-                    type: string
-                  name:
-                    type: string
                   algorithm:
                     type: string
                     enum:
                       - ES256
                       - ES384
                       - ES512
-                      - EdDSA
                       - PS256
                       - PS384
                       - PS512
                       - RS256
                       - RS384
                       - RS512
-                  origin:
-                    type: string
-                    enum:
-                      - external
-                      - vercel
-                  managedBy:
-                    type: string
                   claimsSchema:
                     additionalProperties: true
                     type: object
                   createdAt:
                     type: string
-                  updatedAt:
+                  discoveryLayout:
                     type: string
+                    enum:
+                      - connect
+                      - integrations
+                      - kms
+                  id:
+                    type: string
+                  managedBy:
+                    type: string
+                  name:
+                    type: string
+                  origin:
+                    type: string
+                    enum:
+                      - external
+                      - vercel
+                  ownerId:
+                    type: string
+                  policies:
+                    items:
+                      oneOf:
+                        - properties:
+                            createdAt:
+                              type: string
+                            environments:
+                              items:
+                                type: string
+                              type: array
+                              description: Environments whose OIDC tokens this grant authorizes. Each entry is either a system environment slug (`production`, `preview`, `development`) or a custom environment ID (prefixed `env_`). Custom environments are matched against the token's `custom_environment_id` claim (the stable ID); system environments against its `environment` claim.
+                            kind:
+                              type: string
+                              enum:
+                                - project-grant
+                            projectId:
+                              type: string
+                            teamId:
+                              type: string
+                            tokenClaims:
+                              additionalProperties: true
+                              type: object
+                            updatedAt:
+                              type: string
+                          required:
+                            - createdAt
+                            - environments
+                            - kind
+                            - projectId
+                            - teamId
+                            - updatedAt
+                          type: object
+                        - properties:
+                            clientId:
+                              type: string
+                            createdAt:
+                              type: string
+                            kind:
+                              type: string
+                              enum:
+                                - connex-grant
+                            tokenClaims:
+                              additionalProperties: true
+                              type: object
+                            updatedAt:
+                              type: string
+                          required:
+                            - clientId
+                            - createdAt
+                            - kind
+                            - updatedAt
+                          type: object
+                        - properties:
+                            createdAt:
+                              type: string
+                            integrationId:
+                              type: string
+                            kind:
+                              type: string
+                              enum:
+                                - integration-tokens-grant
+                            tokenClaims:
+                              additionalProperties: true
+                              type: object
+                            updatedAt:
+                              type: string
+                          required:
+                            - createdAt
+                            - integrationId
+                            - kind
+                            - updatedAt
+                          type: object
+                          description: Lets the integration-tokens service sign marketplace resource tokens for one integration (`oac_…`).
+                    type: array
+                  rotationPolicy:
+                    properties:
+                      activationDelayHours:
+                        type: number
+                      intervalHours:
+                        type: number
+                      nextRotationAt:
+                        type: string
+                      revokePreviousAfterHours:
+                        type: number
+                    required:
+                      - activationDelayHours
+                      - intervalHours
+                      - nextRotationAt
+                      - revokePreviousAfterHours
+                    type: object
                   signingKeys:
                     items:
                       properties:
-                        keyId:
+                        activateAt:
                           type: string
-                          description: The server-minted, unique record identifier. Use this to address the key on the activate / certificate endpoints.
+                        activatedAt:
+                          type: string
+                          description: When the key became the active signer. Present for active and revoking keys (and absent for pending keys and rows predating this field).
+                        algorithm:
+                          type: string
+                        certificatePem:
+                          type: string
+                          description: The stored X.509 certificate (from `publicKey.x5c[0]`) in PEM form, ready to render. Present only for keys created with a stored certificate; omitted for keys created before certificates were stored.
+                        createdAt:
+                          type: string
                         importKeyId:
                           type: string
                           description: The caller-supplied key id (imported keys only), used as the JWT/JWKS `kid`. Not unique across an issuer's keys; omitted for generated keys.
                         issuerId:
                           type: string
-                        algorithm:
+                        keyId:
                           type: string
-                        status:
-                          type: string
-                          enum:
-                            - active
-                            - pending
-                            - revoking
+                          description: The server-minted, unique record identifier. Use this to address the key on the activate / certificate endpoints.
                         publicKey:
                           properties:
-                            kty:
-                              type: string
-                            kid:
-                              type: string
                             alg:
-                              type: string
-                            use:
                               type: string
                             key_ops:
                               items:
                                 type: string
                               type: array
+                            kid:
+                              type: string
+                            kty:
+                              type: string
+                            use:
+                              type: string
                             x5c:
                               items:
                                 type: string
@@ -1312,85 +1512,32 @@ paths:
                         publicKeyPem:
                           type: string
                           description: The public key in SPKI PEM form, ready to render. Present whenever the key has public key material. Derived from `publicKey`; the embedded certificate members (`x5c`/`x5t#S256`) do not affect it.
-                        certificatePem:
-                          type: string
-                          description: The stored X.509 certificate (from `publicKey.x5c[0]`) in PEM form, ready to render. Present only for keys created with a stored certificate; omitted for keys created before certificates were stored.
-                        createdAt:
-                          type: string
-                        updatedAt:
-                          type: string
                         revokeAt:
                           type: string
-                        activateAt:
+                        status:
                           type: string
-                        activatedAt:
+                          enum:
+                            - active
+                            - pending
+                            - revoking
+                        updatedAt:
                           type: string
-                          description: When the key became the active signer. Present for active and revoking keys (and absent for pending keys and rows predating this field).
                       required:
                         - algorithm
                         - createdAt
                         - issuerId
                         - keyId
+                        - publicKeyFingerprint
                         - status
                         - updatedAt
                       type: object
                     type: array
-                  policies:
-                    items:
-                      oneOf:
-                        - properties:
-                            kind:
-                              type: string
-                              enum:
-                                - project-grant
-                            teamId:
-                              type: string
-                            projectId:
-                              type: string
-                            environments:
-                              items:
-                                type: string
-                              type: array
-                              description: Environments whose OIDC tokens this grant authorizes. Each entry is either a system environment slug (`production`, `preview`, `development`) or a custom environment ID (prefixed `env_`). Custom environments are matched against the token's `custom_environment_id` claim (the stable ID); system environments against its `environment` claim.
-                            tokenClaims:
-                              additionalProperties: true
-                              type: object
-                            createdAt:
-                              type: string
-                            updatedAt:
-                              type: string
-                          required:
-                            - createdAt
-                            - environments
-                            - kind
-                            - projectId
-                            - teamId
-                            - updatedAt
-                          type: object
-                        - properties:
-                            kind:
-                              type: string
-                              enum:
-                                - connex-grant
-                            clientId:
-                              type: string
-                            tokenClaims:
-                              additionalProperties: true
-                              type: object
-                            createdAt:
-                              type: string
-                            updatedAt:
-                              type: string
-                          required:
-                            - clientId
-                            - createdAt
-                            - kind
-                            - updatedAt
-                          type: object
-                    type: array
+                  updatedAt:
+                    type: string
                 required:
                   - algorithm
                   - createdAt
+                  - discoveryLayout
                   - id
                   - name
                   - origin
@@ -1404,10 +1551,12 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
         '404':
           description: ''
         '410':
+          description: ''
+        '500':
           description: ''
       parameters:
         - name: issuer_id
@@ -1444,72 +1593,169 @@ paths:
             application/json:
               schema:
                 properties:
-                  id:
-                    type: string
-                  ownerId:
-                    type: string
-                  name:
-                    type: string
                   algorithm:
                     type: string
                     enum:
                       - ES256
                       - ES384
                       - ES512
-                      - EdDSA
                       - PS256
                       - PS384
                       - PS512
                       - RS256
                       - RS384
                       - RS512
-                  origin:
-                    type: string
-                    enum:
-                      - external
-                      - vercel
-                  managedBy:
-                    type: string
                   claimsSchema:
                     additionalProperties: true
                     type: object
                   createdAt:
                     type: string
-                  updatedAt:
+                  discoveryLayout:
                     type: string
+                    enum:
+                      - connect
+                      - integrations
+                      - kms
+                  id:
+                    type: string
+                  managedBy:
+                    type: string
+                  name:
+                    type: string
+                  origin:
+                    type: string
+                    enum:
+                      - external
+                      - vercel
+                  ownerId:
+                    type: string
+                  policies:
+                    items:
+                      oneOf:
+                        - properties:
+                            createdAt:
+                              type: string
+                            environments:
+                              items:
+                                type: string
+                              type: array
+                              description: Environments whose OIDC tokens this grant authorizes. Each entry is either a system environment slug (`production`, `preview`, `development`) or a custom environment ID (prefixed `env_`). Custom environments are matched against the token's `custom_environment_id` claim (the stable ID); system environments against its `environment` claim.
+                            kind:
+                              type: string
+                              enum:
+                                - project-grant
+                            projectId:
+                              type: string
+                            teamId:
+                              type: string
+                            tokenClaims:
+                              additionalProperties: true
+                              type: object
+                            updatedAt:
+                              type: string
+                          required:
+                            - createdAt
+                            - environments
+                            - kind
+                            - projectId
+                            - teamId
+                            - updatedAt
+                          type: object
+                        - properties:
+                            clientId:
+                              type: string
+                            createdAt:
+                              type: string
+                            kind:
+                              type: string
+                              enum:
+                                - connex-grant
+                            tokenClaims:
+                              additionalProperties: true
+                              type: object
+                            updatedAt:
+                              type: string
+                          required:
+                            - clientId
+                            - createdAt
+                            - kind
+                            - updatedAt
+                          type: object
+                        - properties:
+                            createdAt:
+                              type: string
+                            integrationId:
+                              type: string
+                            kind:
+                              type: string
+                              enum:
+                                - integration-tokens-grant
+                            tokenClaims:
+                              additionalProperties: true
+                              type: object
+                            updatedAt:
+                              type: string
+                          required:
+                            - createdAt
+                            - integrationId
+                            - kind
+                            - updatedAt
+                          type: object
+                          description: Lets the integration-tokens service sign marketplace resource tokens for one integration (`oac_…`).
+                    type: array
+                  rotationPolicy:
+                    properties:
+                      activationDelayHours:
+                        type: number
+                      intervalHours:
+                        type: number
+                      nextRotationAt:
+                        type: string
+                      revokePreviousAfterHours:
+                        type: number
+                    required:
+                      - activationDelayHours
+                      - intervalHours
+                      - nextRotationAt
+                      - revokePreviousAfterHours
+                    type: object
                   signingKeys:
                     items:
                       properties:
-                        keyId:
+                        activateAt:
                           type: string
-                          description: The server-minted, unique record identifier. Use this to address the key on the activate / certificate endpoints.
+                        activatedAt:
+                          type: string
+                          description: When the key became the active signer. Present for active and revoking keys (and absent for pending keys and rows predating this field).
+                        algorithm:
+                          type: string
+                        certificatePem:
+                          type: string
+                          description: The stored X.509 certificate (from `publicKey.x5c[0]`) in PEM form, ready to render. Present only for keys created with a stored certificate; omitted for keys created before certificates were stored.
+                        createdAt:
+                          type: string
                         importKeyId:
                           type: string
                           description: The caller-supplied key id (imported keys only), used as the JWT/JWKS `kid`. Not unique across an issuer's keys; omitted for generated keys.
                         issuerId:
                           type: string
-                        algorithm:
+                        keyId:
                           type: string
-                        status:
-                          type: string
-                          enum:
-                            - active
-                            - pending
-                            - revoking
+                          description: The server-minted, unique record identifier. Use this to address the key on the activate / certificate endpoints.
                         publicKey:
                           properties:
-                            kty:
-                              type: string
-                            kid:
-                              type: string
                             alg:
-                              type: string
-                            use:
                               type: string
                             key_ops:
                               items:
                                 type: string
                               type: array
+                            kid:
+                              type: string
+                            kty:
+                              type: string
+                            use:
+                              type: string
                             x5c:
                               items:
                                 type: string
@@ -1524,85 +1770,32 @@ paths:
                         publicKeyPem:
                           type: string
                           description: The public key in SPKI PEM form, ready to render. Present whenever the key has public key material. Derived from `publicKey`; the embedded certificate members (`x5c`/`x5t#S256`) do not affect it.
-                        certificatePem:
-                          type: string
-                          description: The stored X.509 certificate (from `publicKey.x5c[0]`) in PEM form, ready to render. Present only for keys created with a stored certificate; omitted for keys created before certificates were stored.
-                        createdAt:
-                          type: string
-                        updatedAt:
-                          type: string
                         revokeAt:
                           type: string
-                        activateAt:
+                        status:
                           type: string
-                        activatedAt:
+                          enum:
+                            - active
+                            - pending
+                            - revoking
+                        updatedAt:
                           type: string
-                          description: When the key became the active signer. Present for active and revoking keys (and absent for pending keys and rows predating this field).
                       required:
                         - algorithm
                         - createdAt
                         - issuerId
                         - keyId
+                        - publicKeyFingerprint
                         - status
                         - updatedAt
                       type: object
                     type: array
-                  policies:
-                    items:
-                      oneOf:
-                        - properties:
-                            kind:
-                              type: string
-                              enum:
-                                - project-grant
-                            teamId:
-                              type: string
-                            projectId:
-                              type: string
-                            environments:
-                              items:
-                                type: string
-                              type: array
-                              description: Environments whose OIDC tokens this grant authorizes. Each entry is either a system environment slug (`production`, `preview`, `development`) or a custom environment ID (prefixed `env_`). Custom environments are matched against the token's `custom_environment_id` claim (the stable ID); system environments against its `environment` claim.
-                            tokenClaims:
-                              additionalProperties: true
-                              type: object
-                            createdAt:
-                              type: string
-                            updatedAt:
-                              type: string
-                          required:
-                            - createdAt
-                            - environments
-                            - kind
-                            - projectId
-                            - teamId
-                            - updatedAt
-                          type: object
-                        - properties:
-                            kind:
-                              type: string
-                              enum:
-                                - connex-grant
-                            clientId:
-                              type: string
-                            tokenClaims:
-                              additionalProperties: true
-                              type: object
-                            createdAt:
-                              type: string
-                            updatedAt:
-                              type: string
-                          required:
-                            - clientId
-                            - createdAt
-                            - kind
-                            - updatedAt
-                          type: object
-                    type: array
+                  updatedAt:
+                    type: string
                 required:
                   - algorithm
                   - createdAt
+                  - discoveryLayout
                   - id
                   - name
                   - origin
@@ -1618,10 +1811,14 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
         '404':
           description: ''
+        '409':
+          description: ''
         '410':
+          description: ''
+        '500':
           description: ''
       parameters:
         - name: issuer_id
@@ -1675,10 +1872,14 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
         '404':
           description: ''
+        '409':
+          description: ''
         '410':
+          description: ''
+        '500':
           description: ''
       parameters:
         - name: issuer_id
@@ -1702,7 +1903,7 @@ paths:
             example: my-team-url-slug
   /v1/kms/issuers/{issuer_id}/policies:
     post:
-      description: Attach a policy to a KMS issuer that grants a project's deployments permission to sign with it.
+      description: Attach a policy to a KMS issuer. A project grant lets a project's deployments sign with the issuer using their Vercel OIDC token; an OIDC grant lets workloads holding a token from an external OIDC issuer sign with it when the token's claims match.
       operationId: createKmsIssuerPolicy
       security:
         - bearerToken: []
@@ -1716,27 +1917,29 @@ paths:
             application/json:
               schema:
                 properties:
-                  kind:
-                    type: string
-                    enum:
-                      - project-grant
-                  teamId:
-                    type: string
-                  projectId:
+                  createdAt:
                     type: string
                   environments:
                     items:
                       type: string
                     type: array
                     description: Environments whose OIDC tokens this grant authorizes. Each entry is either a system environment slug (`production`, `preview`, `development`) or a custom environment ID (prefixed `env_`). Custom environments are matched against the token's `custom_environment_id` claim (the stable ID); system environments against its `environment` claim.
+                  kind:
+                    type: string
+                    enum:
+                      - project-grant
+                  projectId:
+                    type: string
+                  teamId:
+                    type: string
                   tokenClaims:
                     additionalProperties: true
                     type: object
-                  createdAt:
-                    type: string
                   updatedAt:
                     type: string
                   clientId:
+                    type: string
+                  integrationId:
                     type: string
                 required:
                   - createdAt
@@ -1746,7 +1949,9 @@ paths:
                   - teamId
                   - updatedAt
                   - clientId
+                  - integrationId
                 type: object
+                description: Lets the integration-tokens service sign marketplace resource tokens for one integration (`oac_…`).
         '400':
           description: |-
             One of the provided values in the request body is invalid.
@@ -1754,10 +1959,14 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
         '404':
           description: ''
+        '409':
+          description: ''
         '410':
+          description: ''
+        '500':
           description: ''
       parameters:
         - name: issuer_id
@@ -1807,11 +2016,11 @@ paths:
                   uniqueItems: true
                 tokenClaims:
                   type: object
-                  description: The claims that KMS should include in signed JWTs for this policy.
+                  description: The claims that KMS should include in signed JWTs for this policy. At most 16 KiB as JSON.
                   additionalProperties: true
   /v1/kms/issuers/{issuer_id}/policies/{kind}/{policy_key}:
     patch:
-      description: Update an existing KMS issuer policy's environments or token claims.
+      description: Update an existing KMS issuer policy. A project grant's environments, an OIDC grant's claim matchers, and the token claims of a project, App or OIDC grant can change. An OIDC grant keeps its `grantId` when its matchers change; its issuer URL can't change, so changing issuers is a delete and a create.
       operationId: updateKmsIssuerPolicy
       security:
         - bearerToken: []
@@ -1825,27 +2034,29 @@ paths:
             application/json:
               schema:
                 properties:
-                  kind:
-                    type: string
-                    enum:
-                      - project-grant
-                  teamId:
-                    type: string
-                  projectId:
+                  createdAt:
                     type: string
                   environments:
                     items:
                       type: string
                     type: array
                     description: Environments whose OIDC tokens this grant authorizes. Each entry is either a system environment slug (`production`, `preview`, `development`) or a custom environment ID (prefixed `env_`). Custom environments are matched against the token's `custom_environment_id` claim (the stable ID); system environments against its `environment` claim.
+                  kind:
+                    type: string
+                    enum:
+                      - project-grant
+                  projectId:
+                    type: string
+                  teamId:
+                    type: string
                   tokenClaims:
                     additionalProperties: true
                     type: object
-                  createdAt:
-                    type: string
                   updatedAt:
                     type: string
                   clientId:
+                    type: string
+                  integrationId:
                     type: string
                 required:
                   - createdAt
@@ -1855,7 +2066,9 @@ paths:
                   - teamId
                   - updatedAt
                   - clientId
+                  - integrationId
                 type: object
+                description: Lets the integration-tokens service sign marketplace resource tokens for one integration (`oac_…`).
         '400':
           description: |-
             One of the provided values in the request body is invalid.
@@ -1863,10 +2076,14 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
         '404':
           description: ''
+        '409':
+          description: ''
         '410':
+          description: ''
+        '500':
           description: ''
       parameters:
         - name: issuer_id
@@ -1884,14 +2101,16 @@ paths:
             type: string
             enum:
               - project-grant
+              - app-grant
+              - oidc-grant
             description: The issuer policy kind.
         - name: policy_key
-          description: The policy identifier.
+          description: 'The kind''s public ID: the project ID, Connect client ID, App ID, integration ID, or OIDC grant''s grantId.'
           in: path
           required: true
           schema:
             type: string
-            description: The policy identifier.
+            description: 'The kind''s public ID: the project ID, Connect client ID, App ID, integration ID, or OIDC grant''s grantId.'
         - description: The Team identifier to perform the request on behalf of.
           in: query
           name: teamId
@@ -1921,7 +2140,7 @@ paths:
                   uniqueItems: true
                 tokenClaims:
                   type: object
-                  description: The claims that KMS should include in signed JWTs for this policy. Pass null to remove them.
+                  description: The claims that KMS should include in signed JWTs for this policy, at most 16 KiB as JSON. Pass null to remove them.
                   additionalProperties: true
                   nullable: true
     delete:
@@ -1940,10 +2159,14 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
         '404':
           description: ''
+        '409':
+          description: ''
         '410':
+          description: ''
+        '500':
           description: ''
       parameters:
         - name: issuer_id
@@ -1962,14 +2185,17 @@ paths:
             enum:
               - project-grant
               - connex-grant
+              - app-grant
+              - oidc-grant
+              - integration-tokens-grant
             description: The issuer policy kind.
         - name: policy_key
-          description: The policy identifier.
+          description: 'The kind''s public ID: the project ID, Connect client ID, App ID, integration ID, or OIDC grant''s grantId.'
           in: path
           required: true
           schema:
             type: string
-            description: The policy identifier.
+            description: 'The kind''s public ID: the project ID, Connect client ID, App ID, integration ID, or OIDC grant''s grantId.'
         - description: The Team identifier to perform the request on behalf of.
           in: query
           name: teamId
@@ -1989,6 +2215,28 @@ components:
       name: issuers
       title: Issuers
       methods:
+        sign_message:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v1~1kms~1issuers~1{issuer_id}~1sign~1message/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        sign_token:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v1~1kms~1issuers~1{issuer_id}~1sign~1token/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
         list:
           operation:
             $ref: '#/paths/~1v1~1kms~1issuers/get'
@@ -2019,28 +2267,6 @@ components:
           response:
             mediaType: application/json
             openAPIDocKey: '201'
-          request:
-            nativeCasing: camel
-        sign_message:
-          config:
-            requestBodyTranslate:
-              algorithm: naive
-          operation:
-            $ref: '#/paths/~1v1~1kms~1issuers~1{issuer_id}~1sign~1message/post'
-          response:
-            mediaType: application/json
-            openAPIDocKey: '200'
-          request:
-            nativeCasing: camel
-        sign_token:
-          config:
-            requestBodyTranslate:
-              algorithm: naive
-          operation:
-            $ref: '#/paths/~1v1~1kms~1issuers~1{issuer_id}~1sign~1token/post'
-          response:
-            mediaType: application/json
-            openAPIDocKey: '200'
           request:
             nativeCasing: camel
         get:
