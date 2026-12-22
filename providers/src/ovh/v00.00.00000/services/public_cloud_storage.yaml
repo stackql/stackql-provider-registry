@@ -25,6 +25,13 @@ paths:
           schema:
             type: integer
         - in: query
+          name: region
+          description: Regions to return. When omitted, every region is returned. A region that does not exist or is not activated on the project is rejected with a 400.
+          schema:
+            type: array
+            items:
+              type: string
+        - in: query
           name: volumeId
           description: Filter by source volume ID
           schema:
@@ -118,10 +125,20 @@ paths:
     delete:
       operationId: deleteVolumeBackup
       summary: Delete a backup
-      description: Deletes the backup.
+      description: |-
+        Deletes the volume backup.
+
+        When `force` is omitted or false, the deletion is refused with a 409 while incremental backups are made on top of it. The error lists these backups and nothing is deleted. With `force` set to true, these incremental backups are deleted, then the backup.
+
+        The backup can be deleted only while its status is `AVAILABLE` or `ERROR`. In any other status, the deletion is refused with a 409.
       security:
         - oAuth2AuthCode: []
       parameters:
+        - in: query
+          name: force
+          description: Whether to delete the incremental backups made on top of the backup, then the backup. When omitted or false, the deletion is refused while an incremental backup is made on top of the backup.
+          schema:
+            type: boolean
         - in: path
           name: id
           description: Id
@@ -170,6 +187,10 @@ paths:
                     type: string
                     description: Error message
               examples:
+                Client::Conflict::BlockStorageBackupDeleteNotAllowed:
+                  value:
+                    class: Client::Conflict::BlockStorageBackupDeleteNotAllowed
+                    message: DELETE is not allowed on block storage backup {{.backupId}} (status {{.status}}, reason {{.reason}})
                 Client::Conflict::ResourceAlreadyBeingDeleted:
                   value:
                     class: Client::Conflict::ResourceAlreadyBeingDeleted
@@ -218,12 +239,25 @@ paths:
                     checksum: a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4
                     createdAt: '2026-03-10T10:00:00Z'
                     currentState:
+                      capabilities:
+                        - enabled: true
+                          name: CREATE_VOLUME
+                        - enabled: true
+                          name: DELETE
+                        - enabled: true
+                          name: RENAME
+                        - enabled: true
+                          name: RESTORE_TO_VOLUME
                       description: Daily backup
+                      encryption:
+                        enabled: true
                       location:
                         region: GRA1
                       name: my-backup
                       size: 20
+                      status: AVAILABLE
                       volumeId: a53bbebb-2366-4d4e-b074-5cb81515173e
+                      volumeType: CLASSIC
                     currentTasks: null
                     id: b64ccfcc-3477-5e5f-c185-6dc92626284f
                     resourceStatus: READY
@@ -377,6 +411,13 @@ paths:
           schema:
             type: integer
         - in: query
+          name: region
+          description: Regions to return. When omitted, every region is returned. A region that does not exist or is not activated on the project is rejected with a 400.
+          schema:
+            type: array
+            items:
+              type: string
+        - in: query
           name: volumeId
           description: Filter by source volume ID
           schema:
@@ -470,10 +511,18 @@ paths:
     delete:
       operationId: deleteVolumeSnapshot
       summary: Delete a snapshot
-      description: Deletes the snapshot.
+      description: |-
+        Deletes the volume snapshot.
+
+        The deletion is refused with a 409 while a volume created from this snapshot is still linked to it, with or without `force`.
       security:
         - oAuth2AuthCode: []
       parameters:
+        - in: query
+          name: force
+          description: Whether to force the deletion. It has no effect on this resource. A volume that uses the snapshot always blocks the deletion.
+          schema:
+            type: boolean
         - in: path
           name: id
           description: Id
@@ -522,6 +571,10 @@ paths:
                     type: string
                     description: Error message
               examples:
+                Client::Conflict::BlockStorageSnapshotHasDependentVolumes:
+                  value:
+                    class: Client::Conflict::BlockStorageSnapshotHasDependentVolumes
+                    message: DELETE is not allowed on block storage snapshot {{.snapshotId}} (reason HAS_DEPENDENT_VOLUMES). Delete the volumes created from it first
                 Client::Conflict::ResourceAlreadyBeingDeleted:
                   value:
                     class: Client::Conflict::ResourceAlreadyBeingDeleted
@@ -570,6 +623,13 @@ paths:
                     checksum: 7bf8bf99e9ef536779fe1b99ef2f1896
                     createdAt: '2026-01-20T17:10:32Z'
                     currentState:
+                      capabilities:
+                        - enabled: true
+                          name: CREATE_VOLUME
+                        - enabled: true
+                          name: DELETE
+                        - enabled: true
+                          name: RENAME
                       description: Daily snapshot
                       location:
                         region: GRA1
@@ -690,6 +750,10 @@ paths:
                     type: string
                     description: Error message
               examples:
+                Client::Conflict::BlockStorageSnapshotRenameNotAllowed:
+                  value:
+                    class: Client::Conflict::BlockStorageSnapshotRenameNotAllowed
+                    message: RENAME is not allowed on block storage snapshot {{.snapshotId}} (status {{.status}}, reason INVALID_STATUS)
                 Client::Conflict::ChecksumMismatch:
                   value:
                     class: Client::Conflict::ChecksumMismatch
@@ -729,6 +793,13 @@ paths:
           description: Pagination size
           schema:
             type: integer
+        - in: query
+          name: region
+          description: Regions to return. When omitted, every region is returned. A region that does not exist or is not activated on the project is rejected with a 400.
+          schema:
+            type: array
+            items:
+              type: string
       responses:
         '200':
           description: successful operation
@@ -754,7 +825,7 @@ paths:
     post:
       operationId: createVolume
       summary: Create a volume
-      description: Creates a volume, blank or from a backup, a snapshot or an image. `volumeType` is required for a blank volume or one created from an image. The source and the encryption can only be set at creation.
+      description: Creates a volume, blank or from a backup, a snapshot or an image. `volumeType` and `size` are required for a blank volume or one created from an image. The source, the encryption and `bootable` can only be set at creation.
       security:
         - oAuth2AuthCode: []
       parameters: []
@@ -848,10 +919,22 @@ paths:
     delete:
       operationId: deleteVolume
       summary: Delete a volume
-      description: 'Deletes the volume. An attached volume cannot be deleted: detach it first.'
+      description: |-
+        Deletes the volume. A data volume attached to an instance is always detached first, and the instance is kept. Its backups are kept.
+
+        When `force` is omitted or false, the deletion is refused with a 409 while the volume has snapshots. The error lists these snapshots and nothing is deleted. With `force` set to true, these snapshots are deleted, then the volume.
+
+        The deletion is refused with a 409, with or without `force`, when the volume is the boot disk of an instance, or when a volume created from one of its snapshots is still linked to it.
+
+        The volume can be deleted only while its status is `AVAILABLE`, `IN_USE`, `ERROR`, `ERROR_RESTORING` or `ERROR_EXTENDING`. In any other status, the deletion is refused with a 409.
       security:
         - oAuth2AuthCode: []
       parameters:
+        - in: query
+          name: force
+          description: Whether to delete the snapshots of the volume, then the volume. When omitted or false, the deletion is refused while the volume has snapshots.
+          schema:
+            type: boolean
         - in: path
           name: id
           description: Id
@@ -900,6 +983,14 @@ paths:
                     type: string
                     description: Error message
               examples:
+                Client::Conflict::BlockStorageDeleteNotAllowed:
+                  value:
+                    class: Client::Conflict::BlockStorageDeleteNotAllowed
+                    message: DELETE is not allowed on block storage {{.volumeId}} (status {{.status}}, reason {{.reason}})
+                Client::Conflict::BlockStorageHasDependentSnapshots:
+                  value:
+                    class: Client::Conflict::BlockStorageHasDependentSnapshots
+                    message: DELETE is not allowed on block storage {{.volumeId}} (reason HAS_DEPENDENT_SNAPSHOTS, snapshots {{.snapshotIds}}). Delete its snapshots first
                 Client::Conflict::ResourceAlreadyBeingDeleted:
                   value:
                     class: Client::Conflict::ResourceAlreadyBeingDeleted
@@ -908,6 +999,10 @@ paths:
                   value:
                     class: Client::Conflict::ResourceInInvalidState
                     message: Resource cannot be modified in its current state
+                Client::Conflict::ResourceInUse:
+                  value:
+                    class: Client::Conflict::ResourceInUse
+                    message: This resource is used by {{.blockers}}. {{.action}}
       tags:
         - Storage
         - Block
@@ -1002,6 +1097,132 @@ paths:
         - name: publicCloudProject:apiovh:volume/get
           required: true
       x-response-identifier: id
+    patch:
+      operationId: patchVolume
+      summary: Partially update a volume
+      description: |-
+        Changes only the fields `targetSpec` carries, as a JSON merge patch (RFC 7396). A field left out keeps its current value. A field sent as null is removed, when the field can be removed. Use `PUT` to replace the whole target specification.
+
+        `name`, `size` and `volumeType` can be sent alone or together. An empty `targetSpec` changes nothing. When omitted, `name`, `size` and `volumeType` keep the live values of the volume. A null `name` sets the name to an empty string. A null `size` or `volumeType` is rejected with a 400.
+
+        `size` can only grow: send a larger value to extend the volume. Shrinking a volume is not supported, and a `size` of 0 is rejected with a 400. A different `volumeType` triggers an online retype (migration).
+
+        The create-only fields `location`, `encryption` and `createFrom` cannot be changed once the volume exists. Sending one is rejected with a 400.
+
+        The optional `checksum` guards against a lost update: when supplied it must match the volume's current checksum or the request is rejected with a 409 checksum mismatch. Omitting it skips the check and forces the write (last-write-wins).
+      security:
+        - oAuth2AuthCode: []
+      parameters:
+        - in: path
+          name: id
+          description: Id
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/publicCloud.blockStorage.BlockPatch'
+            examples:
+              Extend a volume:
+                value:
+                  checksum: 6af6af88d8df425668fd0c98de1e0795
+                  targetSpec:
+                    size: 40
+                summary: Extend the volume to 40 GB, with a checksum guard. The name and the type are kept.
+              Rename a volume:
+                value:
+                  targetSpec:
+                    name: test-from-apiv2-renamed
+                summary: Rename the volume. The size and the type are kept.
+      responses:
+        '200':
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/publicCloud.blockStorage.Block'
+        '400':
+          description: Error 400 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::BadRequest::InvalidParameter:
+                  value:
+                    class: Client::BadRequest::InvalidParameter
+                    message: Invalid parameter in the request
+        '404':
+          description: Error 404 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::NotFound::VolumeDoesNotExist:
+                  value:
+                    class: Client::NotFound::VolumeDoesNotExist
+                    message: Volume not found
+        '409':
+          description: Error 409 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::Conflict::BlockStorageRenameNotAllowed:
+                  value:
+                    class: Client::Conflict::BlockStorageRenameNotAllowed
+                    message: RENAME is not allowed on block storage {{.volumeId}} (status {{.status}}, reason INVALID_STATUS)
+                Client::Conflict::ChecksumMismatch:
+                  value:
+                    class: Client::Conflict::ChecksumMismatch
+                    message: Checksum mismatch — a concurrent update was detected. Refresh the resource and retry
+                Client::Conflict::ResourceInInvalidState:
+                  value:
+                    class: Client::Conflict::ResourceInInvalidState
+                    message: Resource cannot be modified in its current state
+      tags:
+        - Storage
+        - Block
+      x-developer-hub-navigation:
+        - - Public Cloud
+          - Storage
+          - Block Storage@@@60
+      x-badges:
+        - color: green
+          label: Stable production version
+      x-iam-actions:
+        - name: publicCloudProject:apiovh:volume/edit
+          required: true
     put:
       operationId: editVolume
       summary: Update a volume
@@ -1098,6 +1319,10 @@ paths:
                     type: string
                     description: Error message
               examples:
+                Client::Conflict::BlockStorageRenameNotAllowed:
+                  value:
+                    class: Client::Conflict::BlockStorageRenameNotAllowed
+                    message: RENAME is not allowed on block storage {{.volumeId}} (status {{.status}}, reason INVALID_STATUS)
                 Client::Conflict::ChecksumMismatch:
                   value:
                     class: Client::Conflict::ChecksumMismatch
@@ -1243,6 +1468,13 @@ paths:
           description: Pagination size
           schema:
             type: integer
+        - in: query
+          name: region
+          description: Regions to return. When omitted, every region is returned. A region that does not exist or is not activated on the project is rejected with a 400.
+          schema:
+            type: array
+            items:
+              type: string
       responses:
         '200':
           description: successful operation
@@ -1359,10 +1591,18 @@ paths:
     delete:
       operationId: deleteShareNetwork
       summary: Delete a share network
-      description: Deletes the share network. A share network still used by a file storage cannot be deleted.
+      description: |-
+        Deletes the share network.
+
+        The deletion is refused with a 409 while file storages use it, with or without `force`. The error lists these file storages and nothing is deleted. Delete them first, then retry.
       security:
         - oAuth2AuthCode: []
       parameters:
+        - in: query
+          name: force
+          description: Whether to force the deletion. It has no effect on this resource. A file storage that uses the share network always blocks the deletion.
+          schema:
+            type: boolean
         - in: path
           name: networkId
           description: Network ID
@@ -1392,6 +1632,10 @@ paths:
                     type: string
                     description: Error message
               examples:
+                Client::Conflict::FileStorageShareNetworkInUse:
+                  value:
+                    class: Client::Conflict::FileStorageShareNetworkInUse
+                    message: The share network is still used by a file storage. Delete the file storage first.
                 Client::Conflict::ResourceAlreadyBeingDeleted:
                   value:
                     class: Client::Conflict::ResourceAlreadyBeingDeleted
@@ -1497,6 +1741,13 @@ paths:
           description: Pagination size
           schema:
             type: integer
+        - in: query
+          name: region
+          description: Regions to return. When omitted, every region is returned. A region that does not exist or is not activated on the project is rejected with a 400.
+          schema:
+            type: array
+            items:
+              type: string
       responses:
         '200':
           description: successful operation
@@ -1525,11 +1776,13 @@ paths:
       description: |-
         Creates a file storage, either empty or from a snapshot.
 
-        Without `createFrom`, `shareType`, `shareNetwork` and `size` are required.
+        Without `createFrom`, `shareType` and `size` are required, and one of `shareNetwork` or `network`. Sending both `shareNetwork` and `network` is rejected as an invalid parameter.
 
-        With `createFrom.snapshotId`, the file storage is created from that snapshot, which must belong to the same project and be in the region set in `location.region`. An unknown snapshot is rejected with a 404. The snapshot must be available: a snapshot in any other status is rejected with a 409. `shareType` and `encryption` are the values of the snapshot's source file storage and are returned in `targetSpec`: requesting `encryption.enabled` true from a snapshot of an unencrypted file storage is rejected as an invalid parameter, and requesting `encryption.enabled` false from a snapshot of an encrypted file storage is ignored. `size` is optional: when omitted, the snapshot's size is used and returned in `targetSpec`, and a size smaller than the snapshot's size is rejected. `shareNetwork` is optional: when omitted, the share network of the snapshot's source file storage is used and returned in `targetSpec`, and a different share network is rejected.
+        With `network`, the API reuses the share network it created for another file storage on that subnet. Without one, it creates a share network on that subnet, named like the file storage. The id is returned in `shareNetwork`. `network.id` is optional: when omitted, the network of `network.subnetId` is used, and when sent, it must be the network of the subnet, otherwise the request is rejected as an invalid parameter. That share network is deleted with the last file storage that uses it.
 
-        `createFrom` is set at creation only and cannot be changed afterward.
+        With `createFrom.snapshotId`, the file storage is created from that snapshot, which must belong to the same project and be in the region set in `location.region`. An unknown snapshot is rejected with a 404. The snapshot must be available: a snapshot in any other status is rejected with a 409. `shareType` and `encryption` are the values of the snapshot's source file storage and are returned in `targetSpec`: requesting `encryption.enabled` true from a snapshot of an unencrypted file storage is rejected as an invalid parameter, and requesting `encryption.enabled` false from a snapshot of an encrypted file storage is ignored. `size` is optional: when omitted, the snapshot's size is used and returned in `targetSpec`, and a size smaller than the snapshot's size is rejected. `shareNetwork` is optional: when omitted, the share network of the snapshot's source file storage is used and returned in `targetSpec`, and a different share network is rejected. `network` is optional: when omitted, the `network` and `shareNetwork` of the snapshot's source file storage are used and returned in `targetSpec`. When sent, it must match the `network` of the source file storage, otherwise the request is rejected as an invalid parameter. A source file storage without `network` (its share network was not created by the API) rejects `network`: send `shareNetwork` instead.
+
+        `createFrom` and `network` are set at creation only and cannot be changed afterward.
       security:
         - oAuth2AuthCode: []
       parameters: []
@@ -1564,6 +1817,20 @@ paths:
                     name: my-share-restored
                     protocol: NFS
                 summary: Create an NFS file storage from a file storage snapshot. The file storage type, encryption, size and share network are taken from the snapshot and its source file storage
+              Create file storage on a subnet:
+                value:
+                  targetSpec:
+                    description: Production data share
+                    location:
+                      region: GRA1
+                    name: my-share
+                    network:
+                      id: b2c3d4e5-f6a7-8901-bcde-f12345678901
+                      subnetId: c3d4e5f6-a7b8-9012-cdef-234567890abc
+                    protocol: NFS
+                    shareType: STANDARD_1AZ
+                    size: 100
+                summary: Create an NFS file storage on a private network and subnet. The API creates its share network and returns it in shareNetwork
       responses:
         '200':
           description: successful operation
@@ -1653,7 +1920,10 @@ paths:
     delete:
       operationId: deleteShare
       summary: Delete a file storage
-      description: 'Deletes the file storage. A file storage that still has snapshots cannot be deleted: delete them first.'
+      description: |-
+        Deletes the file storage. Its ACLs are always deleted with it. The instances that mount it lose their access and are kept. When it is the last file storage using a share network the API created from `network`, that share network is deleted too.
+
+        When `force` is omitted or false, the deletion is refused with a 409 while the file storage has snapshots. The error lists these snapshots and nothing is deleted. With `force` set to true, these snapshots are deleted, then the file storage.
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -1664,6 +1934,11 @@ paths:
           schema:
             type: string
             format: uuid
+        - in: query
+          name: force
+          description: Whether to delete the snapshots of the file storage, then the file storage. When omitted or false, the deletion is refused while the file storage has snapshots.
+          schema:
+            type: boolean
       responses:
         '200':
           description: successful operation
@@ -1713,6 +1988,10 @@ paths:
                   value:
                     class: Client::Conflict::ResourceInInvalidState
                     message: Resource cannot be modified in its current state
+                Client::Conflict::ResourceInUse:
+                  value:
+                    class: Client::Conflict::ResourceInUse
+                    message: This resource is used by {{.blockers}}. {{.action}}
       tags:
         - Storage
         - File
@@ -1822,13 +2101,136 @@ paths:
         - name: publicCloudProject:apiovh:share/get
           required: true
       x-response-identifier: id
+    patch:
+      operationId: patchShare
+      summary: Partially update a file storage
+      description: |-
+        Changes only the fields `targetSpec` carries, as a JSON merge patch (RFC 7396). A field left out keeps its current value. A field sent as null is removed, when the field can be removed. Use `PUT` to replace the whole target specification.
+
+        `name`, `description` and `size` can be sent alone or together. An empty `targetSpec` changes nothing. When omitted, `name`, `description` and `size` keep the live values of the file storage. A null `description` removes the description. A null or empty `name`, or a null `size`, is rejected with a 400.
+
+        `size` can only grow: send a larger value to extend the file storage. Shrinking a file storage is not supported, and a `size` of 0 is rejected with a 400.
+
+        The create-only fields `protocol`, `shareType`, `shareNetwork`, `network`, `location`, `encryption` and `createFrom` cannot be changed once the file storage exists. Sending one is rejected with a 400.
+
+        The optional `checksum` guards against a lost update: when supplied it must match the file storage's current checksum or the request is rejected with a 409 checksum mismatch. Omitting it skips the check and forces the write (last-write-wins).
+      security:
+        - oAuth2AuthCode: []
+      parameters:
+        - in: path
+          name: fileStorageId
+          description: File storage ID
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/publicCloud.storage.file.FileStoragePatch'
+            examples:
+              Extend a file storage:
+                value:
+                  targetSpec:
+                    size: 300
+                summary: Extend the file storage to 300 GB. The name and the description are kept.
+              Rename a file storage and remove its description:
+                value:
+                  checksum: a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6
+                  targetSpec:
+                    description: null
+                    name: my-share-renamed
+                summary: Rename the file storage and remove its description, with a checksum guard. The size is kept.
+      responses:
+        '200':
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/publicCloud.storage.file.FileStorage'
+        '400':
+          description: Error 400 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::BadRequest::InvalidParameter:
+                  value:
+                    class: Client::BadRequest::InvalidParameter
+                    message: Invalid parameter in the request
+        '404':
+          description: Error 404 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::NotFound::ShareDoesNotExist:
+                  value:
+                    class: Client::NotFound::ShareDoesNotExist
+                    message: File share not found
+        '409':
+          description: Error 409 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::Conflict::ChecksumMismatch:
+                  value:
+                    class: Client::Conflict::ChecksumMismatch
+                    message: Checksum mismatch — a concurrent update was detected. Refresh the resource and retry
+                Client::Conflict::ResourceInInvalidState:
+                  value:
+                    class: Client::Conflict::ResourceInInvalidState
+                    message: Resource cannot be modified in its current state
+      tags:
+        - Storage
+        - File
+      x-developer-hub-navigation:
+        - - Public Cloud
+          - Storage
+          - File Storage@@@50
+      x-badges:
+        - color: green
+          label: Stable production version
+      x-iam-actions:
+        - name: publicCloudProject:apiovh:share/edit
+          required: true
     put:
       operationId: editShare
       summary: Update a file storage
       description: |-
         Replaces the file storage's target specification as a whole. The body carries the complete desired state of every field `publicCloud.storage.file.FileStorageUpdateTargetSpec` exposes (`description`, `name` and `size`), so read the file storage first and restate every value you want to keep: a field left out of `targetSpec` is cleared, not carried over from the stored specification. Leaving `description` out clears the description.
 
-        The create-only fields `protocol`, `shareType`, `shareNetwork`, `location`, `encryption` and `createFrom` cannot be changed once the file storage exists. They are deliberately absent from the update model, and sending one is rejected with a 400.
+        The create-only fields `protocol`, `shareType`, `shareNetwork`, `network`, `location`, `encryption` and `createFrom` cannot be changed once the file storage exists. They are deliberately absent from the update model, and sending one is rejected with a 400.
 
         `name` and `size` are both required. `size` can only grow: restate the current size to keep it, or send a larger value to extend the file storage, because shrinking one is not supported.
 
@@ -2088,6 +2490,11 @@ paths:
           schema:
             type: string
             format: uuid
+        - in: query
+          name: force
+          description: Whether to force the deletion. It has no effect on this resource. The deletion never waits for the resources that use the ACL.
+          schema:
+            type: boolean
       responses:
         '200':
           description: successful operation
@@ -2232,6 +2639,13 @@ paths:
           schema:
             type: integer
         - in: query
+          name: region
+          description: Regions to return. When omitted, every region is returned. A region that does not exist or is not activated on the project is rejected with a 400.
+          schema:
+            type: array
+            items:
+              type: string
+        - in: query
           name: shareId
           description: Filter by source file storage ID
           schema:
@@ -2364,10 +2778,20 @@ paths:
     delete:
       operationId: deleteShareSnapshot
       summary: Delete a snapshot
-      description: Deletes the snapshot.
+      description: |-
+        Deletes the snapshot.
+
+        The deletion is refused with a 409 while a file storage created from this snapshot is still linked to it, with or without `force`.
+
+        The snapshot can be deleted only while its status is `AVAILABLE` or `ERROR`. In any other status, the deletion is refused with a 409.
       security:
         - oAuth2AuthCode: []
       parameters:
+        - in: query
+          name: force
+          description: Whether to force the deletion. It has no effect on this resource. A file storage that uses the snapshot always blocks the deletion.
+          schema:
+            type: boolean
         - in: path
           name: snapshotId
           description: Snapshot ID
@@ -2420,6 +2844,14 @@ paths:
                     type: string
                     description: Error message
               examples:
+                Client::Conflict::FileStorageSnapshotDeleteNotAllowed:
+                  value:
+                    class: Client::Conflict::FileStorageSnapshotDeleteNotAllowed
+                    message: DELETE is not allowed on file storage snapshot {{.snapshotId}} (status {{.status}}, reason INVALID_STATUS)
+                Client::Conflict::FileStorageSnapshotHasDependentShares:
+                  value:
+                    class: Client::Conflict::FileStorageSnapshotHasDependentShares
+                    message: DELETE is not allowed on file storage snapshot {{.snapshotId}} (reason HAS_DEPENDENT_SHARES). Delete the file storages created from it first
                 Client::Conflict::ResourceAlreadyBeingDeleted:
                   value:
                     class: Client::Conflict::ResourceAlreadyBeingDeleted
@@ -2469,6 +2901,14 @@ paths:
                     checksum: b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6a7
                     createdAt: '2026-02-10T15:00:00Z'
                     currentState:
+                      capabilities:
+                        - enabled: true
+                          name: EDIT
+                        - enabled: true
+                          name: CREATE_FILE_STORAGE
+                        - enabled: false
+                          name: DELETE
+                          reason: HAS_DEPENDENT_SHARES
                       description: Daily backup snapshot
                       location:
                         region: GRA1
@@ -2476,6 +2916,7 @@ paths:
                       share:
                         id: d4e5f6a7-b890-1234-cdef-567890abcdef
                       size: 1
+                      status: AVAILABLE
                     currentTasks: null
                     id: a1b2c3d4-e5f6-7890-abcd-ef1234567890
                     resourceStatus: READY
@@ -2601,6 +3042,10 @@ paths:
                   value:
                     class: Client::Conflict::ChecksumMismatch
                     message: Checksum mismatch — a concurrent update was detected. Refresh the resource and retry
+                Client::Conflict::FileStorageSnapshotEditNotAllowed:
+                  value:
+                    class: Client::Conflict::FileStorageSnapshotEditNotAllowed
+                    message: EDIT is not allowed on file storage snapshot {{.snapshotId}} (status {{.status}}, reason INVALID_STATUS)
                 Client::Conflict::ResourceInInvalidState:
                   value:
                     class: Client::Conflict::ResourceInInvalidState
@@ -2637,6 +3082,13 @@ paths:
           description: Pagination size
           schema:
             type: integer
+        - in: query
+          name: region
+          description: Regions to return. When omitted, every region is returned. A region that does not exist or is not activated on the project is rejected with a 400.
+          schema:
+            type: array
+            items:
+              type: string
       responses:
         '200':
           description: successful operation
@@ -2750,7 +3202,10 @@ paths:
     delete:
       operationId: deleteBucket
       summary: Delete a bucket
-      description: Deletes the bucket.
+      description: |-
+        Deletes the bucket. Its objects, object versions, delete markers, unfinished multipart uploads, lifecycle rules and replication rules are always deleted with it.
+
+        While an Object Lock retention or legal hold is active on one of its object versions, the deletion stops before anything is deleted, with or without `force`. The bucket goes to `ERROR`, keeps all its objects, and its task error names the locked object.
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -2760,6 +3215,11 @@ paths:
           required: true
           schema:
             type: string
+        - in: query
+          name: force
+          description: Whether to force the deletion. It has no effect on this resource. An active Object Lock retention or legal hold always stops the deletion.
+          schema:
+            type: boolean
       responses:
         '200':
           description: successful operation
@@ -2861,7 +3321,7 @@ paths:
                         status: ENABLED
                       virtualHost: my-data-bucket.s3.gra.io.cloud.ovh.net
                     currentTasks: []
-                    id: my-data-bucket
+                    id: GRA_my-data-bucket
                     resourceStatus: READY
                     targetSpec:
                       encryption:
@@ -3065,7 +3525,7 @@ paths:
     get:
       operationId: getBucketLifecycle
       summary: List lifecycle rules
-      description: Returns the rules that expire objects or move them to another storage class. (Alpha version)
+      description: Returns the rules that expire objects or move them to another storage class.
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -3110,15 +3570,15 @@ paths:
           - Object Storage
           - Lifecycle Management@@@10
       x-badges:
-        - color: blue
-          label: Alpha version
+        - color: green
+          label: Stable production version
       x-iam-actions:
         - name: publicCloudProject:apiovh:storage/object/bucket/lifecycle/get
           required: true
     put:
       operationId: editBucketLifecycle
       summary: Replace lifecycle rules
-      description: Replaces all lifecycle rules of the bucket. An empty list deletes all rules. (Alpha version)
+      description: Replaces all lifecycle rules of the bucket. An empty list deletes all rules.
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -3169,16 +3629,206 @@ paths:
           - Object Storage
           - Lifecycle Management@@@20
       x-badges:
-        - color: blue
-          label: Alpha version
+        - color: green
+          label: Stable production version
       x-iam-actions:
         - name: publicCloudProject:apiovh:storage/object/bucket/lifecycle/edit
           required: true
+  /storage/object/bucket/{bucketName}/multipartUpload:
+    get:
+      operationId: getBucketMultipartUploads
+      summary: List multipart uploads
+      description: Returns the multipart uploads in progress in the bucket, meaning those not yet completed or aborted.
+      security:
+        - oAuth2AuthCode: []
+      parameters:
+        - in: header
+          name: X-Pagination-Cursor
+          description: Pagination cursor
+          schema:
+            type: string
+        - in: header
+          name: X-Pagination-Size
+          description: Pagination size
+          schema:
+            type: integer
+        - in: path
+          name: bucketName
+          description: Bucket name
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetBucketMultipartUploadsResponse'
+        '404':
+          description: Error 404 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::NotFound::BucketDoesNotExist:
+                  value:
+                    class: Client::NotFound::BucketDoesNotExist
+                    message: S3 bucket not found
+      tags:
+        - Storage
+        - Object
+      x-developer-hub-navigation:
+        - - Public Cloud
+          - Storage
+          - Object Storage
+          - Multipart Upload@@@10
+      x-badges:
+        - color: green
+          label: Stable production version
+      x-iam-actions:
+        - name: publicCloudProject:apiovh:storage/object/bucket/multipartUpload/get
+          required: true
+      x-response-identifier: id
+      x-expanded-response: PublicCloudStorageObjectMultipartUpload
+    post:
+      operationId: createBucketMultipartUpload
+      summary: Start a multipart upload
+      description: Starts uploading a large object in several parts. Returns the upload identifier used by the next calls.
+      security:
+        - oAuth2AuthCode: []
+      parameters:
+        - in: path
+          name: bucketName
+          description: Bucket name
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/publicCloud.storage.object.MultipartUploadCreation'
+      responses:
+        '200':
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/publicCloud.storage.object.MultipartUpload'
+        '404':
+          description: Error 404 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::NotFound::BucketDoesNotExist:
+                  value:
+                    class: Client::NotFound::BucketDoesNotExist
+                    message: S3 bucket not found
+      tags:
+        - Storage
+        - Object
+      x-developer-hub-navigation:
+        - - Public Cloud
+          - Storage
+          - Object Storage
+          - Multipart Upload@@@20
+      x-badges:
+        - color: green
+          label: Stable production version
+      x-iam-actions:
+        - name: publicCloudProject:apiovh:storage/object/bucket/multipartUpload/create
+          required: true
+  /storage/object/bucket/{bucketName}/multipartUpload/{id}:
+    get:
+      operationId: getBucketMultipartUpload
+      summary: Get a multipart upload
+      description: Returns the details of a multipart upload in progress.
+      security:
+        - oAuth2AuthCode: []
+      parameters:
+        - in: path
+          name: bucketName
+          description: Bucket name
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: id
+          description: Id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/publicCloud.storage.object.MultipartUpload'
+        '404':
+          description: Error 404 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::NotFound::BucketDoesNotExist:
+                  value:
+                    class: Client::NotFound::BucketDoesNotExist
+                    message: S3 bucket not found
+                Client::NotFound::ResourceDoesNotExist:
+                  value:
+                    class: Client::NotFound::ResourceDoesNotExist
+                    message: Resource not found
+      tags:
+        - Storage
+        - Object
+      x-developer-hub-navigation:
+        - - Public Cloud
+          - Storage
+          - Object Storage
+          - Multipart Upload@@@30
+      x-badges:
+        - color: green
+          label: Stable production version
+      x-iam-actions:
+        - name: publicCloudProject:apiovh:storage/object/bucket/multipartUpload/get
+          required: true
+      x-response-identifier: id
   /storage/object/bucket/{bucketName}/object:
     get:
       operationId: getBucketObjects
       summary: List objects
-      description: Returns the objects of the bucket. Filter by key prefix, and group keys with a delimiter. (Alpha version)
+      description: 'Returns the objects of the bucket. Filter by key prefix, and group keys into common prefixes with a delimiter. Without a delimiter, keys are not grouped: every key is returned as is. (Alpha version)'
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -3200,7 +3850,7 @@ paths:
             type: string
         - in: query
           name: delimiter
-          description: Delimiter for grouping keys into common prefixes. Defaults to /.
+          description: 'String that groups keys into common prefixes, for example `/`. Keys that contain it after `prefix` are grouped into one entry per common prefix, whose `key` ends with the delimiter and whose `isCommonPrefix` is true. No default: when omitted, every key is returned as is.'
           schema:
             type: string
         - in: query
@@ -3269,6 +3919,11 @@ paths:
           required: true
           schema:
             type: string
+        - in: query
+          name: force
+          description: Whether to force the deletion. It has no effect on this resource. The deletion never waits for the resources that use the object.
+          schema:
+            type: boolean
         - in: path
           name: key
           description: Key
@@ -3440,6 +4095,697 @@ paths:
       x-iam-actions:
         - name: publicCloudProject:apiovh:storage/object/bucket/object/edit
           required: true
+  /storage/object/bucket/{bucketName}/object/{key}/copy:
+    post:
+      operationId: copyBucketObject
+      summary: Copy an object
+      description: Copies the object to another key or bucket, optionally in another storage class. The current version is copied unless a versionId is given in the body. (Alpha version)
+      security:
+        - oAuth2AuthCode: []
+      parameters:
+        - in: path
+          name: bucketName
+          description: Bucket name
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: key
+          description: Key
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/publicCloud.storage.object.S3ObjectCopy'
+      responses:
+        '200':
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/publicCloud.storage.object.S3Object'
+        '404':
+          description: Error 404 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::NotFound::BucketDoesNotExist:
+                  value:
+                    class: Client::NotFound::BucketDoesNotExist
+                    message: S3 bucket not found
+      tags:
+        - Storage
+        - Object
+      x-developer-hub-navigation:
+        - - Public Cloud
+          - Storage
+          - Object Storage
+          - Object Management@@@50
+      x-badges:
+        - color: blue
+          label: Alpha version
+      x-iam-actions:
+        - name: publicCloudProject:apiovh:storage/object/bucket/object/copy
+          required: true
+  /storage/object/bucket/{bucketName}/object/{key}/multipartUpload:
+    get:
+      operationId: getBucketObjectMultipartUploads
+      summary: List object multipart uploads
+      description: Returns the multipart uploads in progress for the object.
+      security:
+        - oAuth2AuthCode: []
+      parameters:
+        - in: header
+          name: X-Pagination-Cursor
+          description: Pagination cursor
+          schema:
+            type: string
+        - in: header
+          name: X-Pagination-Size
+          description: Pagination size
+          schema:
+            type: integer
+        - in: path
+          name: bucketName
+          description: Bucket name
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: key
+          description: Key
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetBucketObjectMultipartUploadsResponse'
+        '404':
+          description: Error 404 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::NotFound::BucketDoesNotExist:
+                  value:
+                    class: Client::NotFound::BucketDoesNotExist
+                    message: S3 bucket not found
+      tags:
+        - Storage
+        - Object
+      x-developer-hub-navigation:
+        - - Public Cloud
+          - Storage
+          - Object Storage
+          - Multipart Upload@@@40
+      x-badges:
+        - color: green
+          label: Stable production version
+      x-iam-actions:
+        - name: publicCloudProject:apiovh:storage/object/bucket/multipartUpload/get
+          required: true
+      x-response-identifier: id
+      x-expanded-response: PublicCloudStorageObjectMultipartUpload
+  /storage/object/bucket/{bucketName}/object/{key}/multipartUpload/{id}:
+    delete:
+      operationId: abortBucketObjectMultipartUpload
+      summary: Abort a multipart upload
+      description: Stops the upload and deletes the parts already uploaded. No object is created.
+      security:
+        - oAuth2AuthCode: []
+      parameters:
+        - in: path
+          name: bucketName
+          description: Bucket name
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: force
+          description: Whether to force the abort. It has no effect on this resource. The abort never waits for the resources that use the multipart upload.
+          schema:
+            type: boolean
+        - in: path
+          name: id
+          description: Id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: key
+          description: Key
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: successful operation
+      tags:
+        - Storage
+        - Object
+      x-developer-hub-navigation:
+        - - Public Cloud
+          - Storage
+          - Object Storage
+          - Multipart Upload@@@70
+      x-badges:
+        - color: green
+          label: Stable production version
+      x-iam-actions:
+        - name: publicCloudProject:apiovh:storage/object/bucket/object/multipartUpload/delete
+          required: true
+    get:
+      operationId: getBucketObjectMultipartUpload
+      summary: Get an object multipart upload
+      description: Returns the details of a multipart upload in progress for the object.
+      security:
+        - oAuth2AuthCode: []
+      parameters:
+        - in: path
+          name: bucketName
+          description: Bucket name
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: id
+          description: Id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: key
+          description: Key
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/publicCloud.storage.object.MultipartUpload'
+        '404':
+          description: Error 404 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::NotFound::BucketDoesNotExist:
+                  value:
+                    class: Client::NotFound::BucketDoesNotExist
+                    message: S3 bucket not found
+                Client::NotFound::ResourceDoesNotExist:
+                  value:
+                    class: Client::NotFound::ResourceDoesNotExist
+                    message: Resource not found
+      tags:
+        - Storage
+        - Object
+      x-developer-hub-navigation:
+        - - Public Cloud
+          - Storage
+          - Object Storage
+          - Multipart Upload@@@50
+      x-badges:
+        - color: green
+          label: Stable production version
+      x-iam-actions:
+        - name: publicCloudProject:apiovh:storage/object/bucket/multipartUpload/get
+          required: true
+      x-response-identifier: id
+  /storage/object/bucket/{bucketName}/object/{key}/multipartUpload/{id}/parts:
+    get:
+      operationId: getBucketObjectMultipartUploadParts
+      summary: List multipart upload parts
+      description: Returns the parts already uploaded for a multipart upload.
+      security:
+        - oAuth2AuthCode: []
+      parameters:
+        - in: path
+          name: bucketName
+          description: Bucket name
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: id
+          description: Id
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: key
+          description: Key
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/publicCloud.storage.object.MultipartUploadParts'
+        '404':
+          description: Error 404 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::NotFound::BucketDoesNotExist:
+                  value:
+                    class: Client::NotFound::BucketDoesNotExist
+                    message: S3 bucket not found
+                Client::NotFound::ResourceDoesNotExist:
+                  value:
+                    class: Client::NotFound::ResourceDoesNotExist
+                    message: Resource not found
+      tags:
+        - Storage
+        - Object
+      x-developer-hub-navigation:
+        - - Public Cloud
+          - Storage
+          - Object Storage
+          - Multipart Upload@@@60
+      x-badges:
+        - color: green
+          label: Stable production version
+      x-iam-actions:
+        - name: publicCloudProject:apiovh:storage/object/bucket/multipartUpload/get
+          required: true
+  /storage/object/bucket/{bucketName}/object/{key}/restore:
+    post:
+      operationId: restoreBucketObject
+      summary: Restore an archived object
+      description: Makes an archived object readable again for a given number of days. Works whether or not versioning is enabled on the bucket. The current version is restored unless a versionId is given in the body. (Alpha version)
+      security:
+        - oAuth2AuthCode: []
+      parameters:
+        - in: path
+          name: bucketName
+          description: Bucket name
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: key
+          description: Key
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/publicCloud.storage.object.S3ObjectRestore'
+      responses:
+        '200':
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/publicCloud.storage.object.S3Object'
+        '404':
+          description: Error 404 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::NotFound::BucketDoesNotExist:
+                  value:
+                    class: Client::NotFound::BucketDoesNotExist
+                    message: S3 bucket not found
+        '409':
+          description: Error 409 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::Conflict::ResourceInInvalidState:
+                  value:
+                    class: Client::Conflict::ResourceInInvalidState
+                    message: Resource cannot be modified in its current state
+      tags:
+        - Storage
+        - Object
+      x-developer-hub-navigation:
+        - - Public Cloud
+          - Storage
+          - Object Storage
+          - Object Management@@@100
+      x-badges:
+        - color: blue
+          label: Alpha version
+      x-iam-actions:
+        - name: publicCloudProject:apiovh:storage/object/bucket/object/restore
+          required: true
+  /storage/object/bucket/{bucketName}/object/{key}/version:
+    get:
+      operationId: getBucketObjectVersions
+      summary: List object versions
+      description: Returns all versions of the object. Versioning must be enabled on the bucket at creation. (Alpha version)
+      security:
+        - oAuth2AuthCode: []
+      parameters:
+        - in: header
+          name: X-Pagination-Cursor
+          description: Pagination cursor
+          schema:
+            type: string
+        - in: header
+          name: X-Pagination-Size
+          description: Pagination size
+          schema:
+            type: integer
+        - in: path
+          name: bucketName
+          description: Bucket name
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: key
+          description: Key
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetBucketObjectVersionsResponse'
+        '404':
+          description: Error 404 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::NotFound::BucketDoesNotExist:
+                  value:
+                    class: Client::NotFound::BucketDoesNotExist
+                    message: S3 bucket not found
+      tags:
+        - Storage
+        - Object
+      x-developer-hub-navigation:
+        - - Public Cloud
+          - Storage
+          - Object Storage
+          - Object Management@@@110
+      x-badges:
+        - color: blue
+          label: Alpha version
+      x-iam-actions:
+        - name: publicCloudProject:apiovh:storage/object/bucket/object/version/get
+          required: true
+      x-response-identifier: versionId
+      x-expanded-response: PublicCloudStorageObjectS3ObjectVersion
+  /storage/object/bucket/{bucketName}/object/{key}/version/{versionId}:
+    delete:
+      operationId: deleteBucketObjectVersion
+      summary: Delete an object version
+      description: Permanently deletes one version of the object, without adding a delete marker. (Alpha version)
+      security:
+        - oAuth2AuthCode: []
+      parameters:
+        - in: path
+          name: bucketName
+          description: Bucket name
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: force
+          description: Whether to force the deletion. It has no effect on this resource. The deletion never waits for the resources that use the object version.
+          schema:
+            type: boolean
+        - in: path
+          name: key
+          description: Key
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: versionId
+          description: Version ID
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/publicCloud.storage.object.S3ObjectVersion'
+        '404':
+          description: Error 404 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::NotFound::BucketDoesNotExist:
+                  value:
+                    class: Client::NotFound::BucketDoesNotExist
+                    message: S3 bucket not found
+      tags:
+        - Storage
+        - Object
+      x-developer-hub-navigation:
+        - - Public Cloud
+          - Storage
+          - Object Storage
+          - Object Management@@@140
+      x-badges:
+        - color: blue
+          label: Alpha version
+      x-iam-actions:
+        - name: publicCloudProject:apiovh:storage/object/bucket/object/version/delete
+          required: true
+    get:
+      operationId: getBucketObjectVersion
+      summary: Get an object version
+      description: Returns the metadata of one version of the object. (Alpha version)
+      security:
+        - oAuth2AuthCode: []
+      parameters:
+        - in: path
+          name: bucketName
+          description: Bucket name
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: key
+          description: Key
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: versionId
+          description: Version ID
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/publicCloud.storage.object.S3ObjectVersion'
+        '404':
+          description: Error 404 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::NotFound::BucketDoesNotExist:
+                  value:
+                    class: Client::NotFound::BucketDoesNotExist
+                    message: S3 bucket not found
+      tags:
+        - Storage
+        - Object
+      x-developer-hub-navigation:
+        - - Public Cloud
+          - Storage
+          - Object Storage
+          - Object Management@@@120
+      x-badges:
+        - color: blue
+          label: Alpha version
+      x-iam-actions:
+        - name: publicCloudProject:apiovh:storage/object/bucket/object/version/get
+          required: true
+      x-response-identifier: versionId
+    put:
+      operationId: editBucketObjectVersion
+      summary: Update object version lock or legal hold
+      description: Sets the retention period or the legal hold of one version of the object. (Alpha version)
+      security:
+        - oAuth2AuthCode: []
+      parameters:
+        - in: path
+          name: bucketName
+          description: Bucket name
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: key
+          description: Key
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: versionId
+          description: Version ID
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/publicCloud.storage.object.S3ObjectUpdate'
+      responses:
+        '200':
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/publicCloud.storage.object.S3ObjectVersion'
+        '404':
+          description: Error 404 response
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Common error model
+                properties:
+                  class:
+                    type: string
+                    description: Class of the error
+                  message:
+                    type: string
+                    description: Error message
+              examples:
+                Client::NotFound::BucketDoesNotExist:
+                  value:
+                    class: Client::NotFound::BucketDoesNotExist
+                    message: S3 bucket not found
+      tags:
+        - Storage
+        - Object
+      x-developer-hub-navigation:
+        - - Public Cloud
+          - Storage
+          - Object Storage
+          - Object Management@@@130
+      x-badges:
+        - color: blue
+          label: Alpha version
+      x-iam-actions:
+        - name: publicCloudProject:apiovh:storage/object/bucket/object/version/edit
+          required: true
   /storage/object/bucket/{bucketName}/presign:
     post:
       operationId: createBucketPresignedUrl
@@ -3504,7 +4850,7 @@ paths:
     get:
       operationId: getBucketReplication
       summary: List replication rules
-      description: Returns the rules that copy new objects to other buckets. (Alpha version)
+      description: Returns the rules that copy new objects to other buckets.
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -3549,15 +4895,15 @@ paths:
           - Object Storage
           - Replication@@@10
       x-badges:
-        - color: blue
-          label: Alpha version
+        - color: green
+          label: Stable production version
       x-iam-actions:
         - name: publicCloudProject:apiovh:storage/object/bucket/replication/get
           required: true
     put:
       operationId: editBucketReplication
       summary: Replace replication rules
-      description: Replaces all replication rules of the bucket. An empty list deletes all rules. (Alpha version)
+      description: Replaces all replication rules of the bucket. An empty list deletes all rules.
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -3608,8 +4954,8 @@ paths:
           - Object Storage
           - Replication@@@20
       x-badges:
-        - color: blue
-          label: Alpha version
+        - color: green
+          label: Stable production version
       x-iam-actions:
         - name: publicCloudProject:apiovh:storage/object/bucket/replication/edit
           required: true
@@ -3617,7 +4963,7 @@ paths:
     get:
       operationId: getBucketReplicationDestinations
       summary: List possible replication destinations
-      description: 'Returns the other buckets of the project and whether each one can receive objects replicated from this bucket. A bucket that cannot gives a reason: versioning disabled, incompatible object lock, or a region that does not accept replicated objects. (Alpha version)'
+      description: 'Returns the other buckets of the project and whether each one can receive objects replicated from this bucket. A bucket that cannot gives a reason: versioning disabled, incompatible object lock, or a region that does not accept replicated objects.'
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -3691,8 +5037,8 @@ paths:
           - Object Storage
           - Replication@@@60
       x-badges:
-        - color: blue
-          label: Alpha version
+        - color: green
+          label: Stable production version
       x-iam-actions:
         - name: publicCloudProject:apiovh:storage/object/bucket/replication/destination/get
           required: true
@@ -3701,7 +5047,7 @@ paths:
     get:
       operationId: getBucketReplicationJobs
       summary: List batch replication jobs
-      description: Returns the batch replication jobs of the bucket and their progress. (Alpha version)
+      description: Returns the batch replication jobs of the bucket and their progress.
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -3756,8 +5102,8 @@ paths:
           - Object Storage
           - Replication@@@30
       x-badges:
-        - color: blue
-          label: Alpha version
+        - color: green
+          label: Stable production version
       x-iam-actions:
         - name: publicCloudProject:apiovh:storage/object/bucket/replication/trigger/get
           required: true
@@ -3766,7 +5112,7 @@ paths:
     post:
       operationId: createBucketReplicationJob
       summary: Start a batch replication job
-      description: Applies the current replication rules to the objects already in the bucket. (Alpha version)
+      description: Applies the current replication rules to the objects already in the bucket.
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -3811,8 +5157,8 @@ paths:
           - Object Storage
           - Replication@@@40
       x-badges:
-        - color: blue
-          label: Alpha version
+        - color: green
+          label: Stable production version
       x-iam-actions:
         - name: publicCloudProject:apiovh:storage/object/bucket/replication/trigger/create
           required: true
@@ -3820,7 +5166,7 @@ paths:
     get:
       operationId: getBucketReplicationJob
       summary: Get a batch replication job
-      description: 'Returns the progress of a batch replication job: total, completed, failed and stuck objects. (Alpha version)'
+      description: 'Returns the progress of a batch replication job: total, completed, failed and stuck objects.'
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -3875,8 +5221,8 @@ paths:
           - Object Storage
           - Replication@@@50
       x-badges:
-        - color: blue
-          label: Alpha version
+        - color: green
+          label: Stable production version
       x-iam-actions:
         - name: publicCloudProject:apiovh:storage/object/bucket/replication/trigger/get
           required: true
@@ -3885,7 +5231,7 @@ paths:
     get:
       operationId: getSwiftContainers
       summary: List containers
-      description: Returns the containers of the project across every region offering Swift object storage.
+      description: Returns the containers of the project across every region offering Swift object storage. Filter them by region with `region`, which can be repeated.
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -3899,6 +5245,13 @@ paths:
           description: Pagination size
           schema:
             type: integer
+        - in: query
+          name: region
+          description: Regions to return. When omitted, every region is returned. A region that does not exist or is not activated on the project is rejected with a 400.
+          schema:
+            type: array
+            items:
+              type: string
       responses:
         '200':
           description: successful operation
@@ -4021,7 +5374,7 @@ paths:
     delete:
       operationId: deleteSwiftContainer
       summary: Delete a container
-      description: 'Deletes the container and every object it holds. The deletion is asynchronous: the container stays in DELETING status until it is emptied and removed.'
+      description: Deletes the container and every object it holds. The deletion is asynchronous. The container stays listed with `resourceStatus` `DELETING` until it is emptied and removed.
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -4031,6 +5384,11 @@ paths:
           required: true
           schema:
             type: string
+        - in: query
+          name: force
+          description: Whether to force the deletion. It has no effect on this resource. The deletion never waits for the resources that use the container.
+          schema:
+            type: boolean
       responses:
         '200':
           description: successful operation
@@ -4289,7 +5647,7 @@ paths:
     get:
       operationId: getSwiftObjects
       summary: List objects
-      description: 'Returns the objects of the container, at most 500 per page. Filter by key prefix, and page with the marker: the key of the last object of the previous page.'
+      description: 'Returns the objects of the container, at most 500 per page. Filter by key prefix, group keys into common prefixes (virtual directories) with a delimiter, and page with the marker: the key of the last entry of the previous page.'
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -4310,13 +5668,18 @@ paths:
           schema:
             type: string
         - in: query
+          name: delimiter
+          description: Single character that groups keys into common prefixes (virtual directories), for example `/`. Every key that contains it after `prefix` is returned once, as an entry whose `key` is cut after the delimiter and whose `isCommonPrefix` is true. When omitted, every key is returned. The character is at most U+00FE.
+          schema:
+            type: string
+        - in: query
           name: limit
-          description: Maximum number of objects to return. Defaults to 500. At most 500.
+          description: Maximum number of entries to return. Defaults to 500. At most 500.
           schema:
             type: integer
         - in: query
           name: marker
-          description: Only return objects whose keys sort after this one. Pass the key of the last object of the previous page to get the next page.
+          description: Only return entries whose keys sort after this one. Pass the key of the last entry of the previous page to get the next page.
           schema:
             type: string
         - in: query
@@ -4390,7 +5753,10 @@ paths:
     delete:
       operationId: deleteSwiftObject
       summary: Delete an object
-      description: Deletes the object from the container.
+      description: |-
+        Deletes the object from the container.
+
+        When `force` is omitted or false, only the object is deleted. The segments of a large object are objects of their own and are kept. With `force` set to true, a static large object is deleted with the segments its manifest lists, in any container. A dynamic large object always keeps its segments, because its name prefix can match objects that are not its own.
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -4400,6 +5766,11 @@ paths:
           required: true
           schema:
             type: string
+        - in: query
+          name: force
+          description: Whether to delete the segments that the manifest of a static large object lists, then the object. When omitted or false, only the object is deleted and its segments are kept.
+          schema:
+            type: boolean
         - in: path
           name: key
           description: Key
@@ -4493,7 +5864,7 @@ paths:
     post:
       operationId: createSwiftContainerPresignedUrl
       summary: Create a presigned URL
-      description: Creates a temporary URL to download one object without credentials. The URL expires after the given time, one hour by default and seven days at most.
+      description: 'Creates a temporary URL to call one HTTP method on one object without credentials. `GET`: downloads the object. `PUT`: uploads the object. `DELETE`: deletes the object. The URL expires after the given time. It defaults to one hour and is at most seven days.'
       security:
         - oAuth2AuthCode: []
       parameters:
@@ -4594,11 +5965,44 @@ components:
           readOnly: true
           type: object
           properties:
+            capabilities:
+              type: array
+              description: Per-action availability for the current backup state
+              items:
+                $ref: '#/components/schemas/publicCloud.blockStorage.BackupCapability'
+              readOnly: true
             description:
               type: string
               description: Backup description
               nullable: true
               readOnly: true
+            encryption:
+              description: Encryption of the source volume at backup time. Null when `volumeType` is null and the backup records no customer key, or when the backup cannot be read.
+              nullable: true
+              readOnly: true
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: Whether the volume is encrypted at rest with LUKS
+                kms:
+                  description: Customer-managed OVH Key Management Service (OKMS) key used to encrypt the volume. When omitted and enabled is true, the volume is encrypted with an OVH-managed key (OMK). Ignored (must be absent) when enabled is false. Immutable after creation.
+                  nullable: true
+                  type: object
+                  properties:
+                    domainId:
+                      type: string
+                      description: Identifier of the OKMS domain that owns the service key
+                      format: uuid
+                    serviceKeyId:
+                      type: string
+                      description: Identifier of the OKMS service key used to encrypt the volume
+                      format: uuid
+                  required:
+                    - domainId
+                    - serviceKeyId
+              required:
+                - enabled
             location:
               description: Current location
               readOnly: true
@@ -4621,11 +6025,34 @@ components:
               type: integer
               description: Size of the backup in GB
               readOnly: true
+            status:
+              description: Backup status on the infrastructure
+              readOnly: true
+              type: string
+              enum:
+                - AVAILABLE
+                - CREATING
+                - DELETED
+                - DELETING
+                - ERROR
+                - ERROR_DELETING
+                - ERROR_RESTORING
+                - RESTORING
+                - UNMANAGING
             volumeId:
               type: string
               description: Identifier of the source volume
               format: uuid
               readOnly: true
+            volumeType:
+              description: Volume type of the source volume at backup time. Null when the backup did not record it, when the type has no API value, or when the backup cannot be read.
+              nullable: true
+              readOnly: true
+              type: string
+              enum:
+                - CLASSIC
+                - HIGH_SPEED
+                - HIGH_SPEED_GEN2
         currentTasks:
           type: array
           description: Ongoing asynchronous tasks related to the backup
@@ -4767,6 +6194,12 @@ components:
           readOnly: true
           type: object
           properties:
+            capabilities:
+              type: array
+              description: Per-action availability for the current snapshot state
+              items:
+                $ref: '#/components/schemas/publicCloud.blockStorage.SnapshotCapability'
+              readOnly: true
             description:
               type: string
               description: Snapshot description
@@ -4811,7 +6244,7 @@ components:
                 - UPDATING
             volumeId:
               type: string
-              description: ID of the volume this snapshot was created from
+              description: Identifier of the source volume
               format: uuid
               readOnly: true
         currentTasks:
@@ -4968,6 +6401,13 @@ components:
               type: boolean
               description: Whether the volume is bootable
               readOnly: true
+            capabilities:
+              type: array
+              description: Per-action availability for the current volume state. Null in the response to an update of the volume.
+              nullable: true
+              items:
+                $ref: '#/components/schemas/publicCloud.blockStorage.BlockCapability'
+              readOnly: true
             description:
               type: string
               description: Volume description
@@ -5089,6 +6529,10 @@ components:
           readOnly: true
           type: object
           properties:
+            bootable:
+              type: boolean
+              description: Whether the volume is bootable. When omitted, a volume from an image is bootable, a volume from a backup or snapshot keeps the source flag, and an empty volume is not bootable. Immutable after creation.
+              nullable: true
             createFrom:
               description: Optional source to create the volume from (backup or snapshot). Immutable after creation.
               nullable: true
@@ -5096,21 +6540,21 @@ components:
               properties:
                 backupId:
                   type: string
-                  description: UUID of a backup to restore from. `volumeType` and `encryption` may be specified explicitly. When omitted, they are inferred from the source volume when known.
+                  description: Identifier of the backup to restore from. A backup that cannot be read is rejected. `size` and `volumeType` default to the values recorded on the backup. `encryption` always follows the backup, including its customer-managed key.
                   nullable: true
                   format: uuid
                 imageId:
                   type: string
-                  description: UUID of a Glance image to create the volume from. The resulting volume will be bootable. `volumeType` is required when using this field.
+                  description: UUID of a Glance image to create the volume from. The resulting volume is bootable unless `bootable` is false. `volumeType` and `size` are required when using this field.
                   nullable: true
                   format: uuid
                 snapshotId:
                   type: string
-                  description: UUID of a snapshot to create from. `volumeType` and `encryption` may be specified explicitly. When omitted, they are inferred from the source volume when known.
+                  description: Identifier of the snapshot to create from. A snapshot that cannot be read is rejected. `size` defaults to the size of the snapshot. `volumeType` defaults to the type of its volume. `encryption` always follows that volume, including its customer-managed key.
                   nullable: true
                   format: uuid
             encryption:
-              description: Encryption configuration for the volume. When omitted on a create from a backup or snapshot, the source volume's encryption is used when known.
+              description: Encryption configuration for the volume. When creating from a backup or snapshot, the encryption of the source applies, including its customer-managed key. A value that differs from the source is replaced by the source value.
               nullable: true
               type: object
               properties:
@@ -5153,9 +6597,9 @@ components:
               description: Desired volume name
             size:
               type: integer
-              description: Size of the volume in GB
+              description: Size of the volume in GB. Required when creating an empty volume or from an image. When omitted on a create from a backup or snapshot, the volume gets the size of the source. The size must not be smaller than the source.
             volumeType:
-              description: 'Type of the volume. Required when creating a blank volume or from an image. Optional when creating from a backup or snapshot: an explicit value is honored, and when omitted the type is inferred from the source volume when known.'
+              description: Type of the volume. Required when creating an empty volume or from an image. When omitted on a create from a backup or snapshot, the type of the source is used.
               nullable: true
               type: string
               enum:
@@ -5165,7 +6609,6 @@ components:
           required:
             - location
             - name
-            - size
         updatedAt:
           type: string
           description: Last update date of the volume
@@ -5179,6 +6622,10 @@ components:
           description: Desired target specification for the volume
           type: object
           properties:
+            bootable:
+              type: boolean
+              description: Whether the volume is bootable. When omitted, a volume from an image is bootable, a volume from a backup or snapshot keeps the source flag, and an empty volume is not bootable. Immutable after creation.
+              nullable: true
             createFrom:
               description: Optional source to create the volume from (backup or snapshot). Immutable after creation.
               nullable: true
@@ -5186,21 +6633,21 @@ components:
               properties:
                 backupId:
                   type: string
-                  description: UUID of a backup to restore from. `volumeType` and `encryption` may be specified explicitly. When omitted, they are inferred from the source volume when known.
+                  description: Identifier of the backup to restore from. A backup that cannot be read is rejected. `size` and `volumeType` default to the values recorded on the backup. `encryption` always follows the backup, including its customer-managed key.
                   nullable: true
                   format: uuid
                 imageId:
                   type: string
-                  description: UUID of a Glance image to create the volume from. The resulting volume will be bootable. `volumeType` is required when using this field.
+                  description: UUID of a Glance image to create the volume from. The resulting volume is bootable unless `bootable` is false. `volumeType` and `size` are required when using this field.
                   nullable: true
                   format: uuid
                 snapshotId:
                   type: string
-                  description: UUID of a snapshot to create from. `volumeType` and `encryption` may be specified explicitly. When omitted, they are inferred from the source volume when known.
+                  description: Identifier of the snapshot to create from. A snapshot that cannot be read is rejected. `size` defaults to the size of the snapshot. `volumeType` defaults to the type of its volume. `encryption` always follows that volume, including its customer-managed key.
                   nullable: true
                   format: uuid
             encryption:
-              description: Encryption configuration for the volume. When omitted on a create from a backup or snapshot, the source volume's encryption is used when known.
+              description: Encryption configuration for the volume. When creating from a backup or snapshot, the encryption of the source applies, including its customer-managed key. A value that differs from the source is replaced by the source value.
               nullable: true
               type: object
               properties:
@@ -5243,9 +6690,9 @@ components:
               description: Desired volume name
             size:
               type: integer
-              description: Size of the volume in GB
+              description: Size of the volume in GB. Required when creating an empty volume or from an image. When omitted on a create from a backup or snapshot, the volume gets the size of the source. The size must not be smaller than the source.
             volumeType:
-              description: 'Type of the volume. Required when creating a blank volume or from an image. Optional when creating from a backup or snapshot: an explicit value is honored, and when omitted the type is inferred from the source volume when known.'
+              description: Type of the volume. Required when creating an empty volume or from an image. When omitted on a create from a backup or snapshot, the type of the source is used.
               nullable: true
               type: string
               enum:
@@ -5255,7 +6702,36 @@ components:
           required:
             - location
             - name
-            - size
+      required:
+        - targetSpec
+    publicCloud.blockStorage.BlockPatch:
+      type: object
+      description: Payload to partially update a Public Cloud block storage volume
+      properties:
+        checksum:
+          type: string
+          description: Checksum of the volume, for concurrency control. When set, it must match the current checksum of the volume, or the request is rejected with a 409 checksum-mismatch conflict. When omitted or empty, the check is skipped and the last write wins.
+          nullable: true
+        targetSpec:
+          description: Fields of the volume to change
+          type: object
+          properties:
+            name:
+              type: string
+              description: New name of the volume. When omitted, the current name is kept. When null, the name is set to an empty string.
+              nullable: true
+            size:
+              type: integer
+              description: New size of the volume in GB. When omitted, the current size is kept. The size can only be increased. Null or 0 is rejected with a 400.
+              nullable: true
+            volumeType:
+              description: New volume type. When omitted, the current type is kept. A different type triggers an online retype (migration). Null is rejected with a 400.
+              nullable: true
+              type: string
+              enum:
+                - CLASSIC
+                - HIGH_SPEED
+                - HIGH_SPEED_GEN2
       required:
         - targetSpec
     publicCloud.blockStorage.BlockUpdate:
@@ -5725,13 +7201,29 @@ components:
             name:
               type: string
               description: Desired file storage name
+            network:
+              description: Private network and subnet to attach the file storage to. Sending both `network` and `shareNetwork` is rejected as an invalid parameter. Without `createFrom`, one of `shareNetwork` or `network` is required. When `network` is set, the API reuses the share network it created for another file storage on that subnet. Without one, it creates a share network on that subnet, named like the file storage. The id is returned in `shareNetwork`. That share network is deleted with the last file storage that uses it. With `createFrom`, `network` is optional. When sent, it must match the `network` of the snapshot's source file storage, otherwise the request is rejected as an invalid parameter. When the source file storage has no `network`, sending `network` is rejected as an invalid parameter. Send `shareNetwork` instead. When omitted, the new file storage takes the `network` and `shareNetwork` of the source file storage, returned here. Null when the share network was not created by the API. Immutable after creation.
+              nullable: true
+              type: object
+              properties:
+                id:
+                  type: string
+                  description: Identifier of the private network of `subnetId`. When omitted, the network of `subnetId` is used. When sent, it must be the network of `subnetId`, otherwise the request is rejected as an invalid parameter. Immutable after creation.
+                  nullable: true
+                  format: uuid
+                subnetId:
+                  type: string
+                  description: Identifier of the subnet to create the share network on. Immutable after creation.
+                  format: uuid
+              required:
+                - subnetId
             protocol:
               description: File sharing protocol
               type: string
               enum:
                 - NFS
             shareNetwork:
-              description: 'Reference to a pre-existing share network to attach the file storage to. Required when `createFrom` is not set. When `createFrom` is set, it is optional: when omitted, the share network of the snapshot''s source file storage is used and returned here. When sent, it must be that same share network, otherwise the request is rejected as an invalid parameter.'
+              description: Reference to a pre-existing share network to attach the file storage to. Sending both `shareNetwork` and `network` is rejected as an invalid parameter. Without `createFrom`, one of `shareNetwork` or `network` is required. When `network` is set, the share network the API reuses or creates is returned here. When `createFrom` is set and `shareNetwork` is omitted, the share network of the snapshot's source file storage is used and returned here. When sent, it must be that same share network, otherwise the request is rejected as an invalid parameter. Immutable after creation.
               nullable: true
               type: object
               properties:
@@ -5809,13 +7301,29 @@ components:
             name:
               type: string
               description: Desired file storage name
+            network:
+              description: Private network and subnet to attach the file storage to. Sending both `network` and `shareNetwork` is rejected as an invalid parameter. Without `createFrom`, one of `shareNetwork` or `network` is required. When `network` is set, the API reuses the share network it created for another file storage on that subnet. Without one, it creates a share network on that subnet, named like the file storage. The id is returned in `shareNetwork`. That share network is deleted with the last file storage that uses it. With `createFrom`, `network` is optional. When sent, it must match the `network` of the snapshot's source file storage, otherwise the request is rejected as an invalid parameter. When the source file storage has no `network`, sending `network` is rejected as an invalid parameter. Send `shareNetwork` instead. When omitted, the new file storage takes the `network` and `shareNetwork` of the source file storage, returned here. Null when the share network was not created by the API. Immutable after creation.
+              nullable: true
+              type: object
+              properties:
+                id:
+                  type: string
+                  description: Identifier of the private network of `subnetId`. When omitted, the network of `subnetId` is used. When sent, it must be the network of `subnetId`, otherwise the request is rejected as an invalid parameter. Immutable after creation.
+                  nullable: true
+                  format: uuid
+                subnetId:
+                  type: string
+                  description: Identifier of the subnet to create the share network on. Immutable after creation.
+                  format: uuid
+              required:
+                - subnetId
             protocol:
               description: File sharing protocol
               type: string
               enum:
                 - NFS
             shareNetwork:
-              description: 'Reference to a pre-existing share network to attach the file storage to. Required when `createFrom` is not set. When `createFrom` is set, it is optional: when omitted, the share network of the snapshot''s source file storage is used and returned here. When sent, it must be that same share network, otherwise the request is rejected as an invalid parameter.'
+              description: Reference to a pre-existing share network to attach the file storage to. Sending both `shareNetwork` and `network` is rejected as an invalid parameter. Without `createFrom`, one of `shareNetwork` or `network` is required. When `network` is set, the share network the API reuses or creates is returned here. When `createFrom` is set and `shareNetwork` is omitted, the share network of the snapshot's source file storage is used and returned here. When sent, it must be that same share network, otherwise the request is rejected as an invalid parameter. Immutable after creation.
               nullable: true
               type: object
               properties:
@@ -5839,6 +7347,32 @@ components:
             - location
             - name
             - protocol
+      required:
+        - targetSpec
+    publicCloud.storage.file.FileStoragePatch:
+      type: object
+      description: Payload to partially update a Public Cloud file storage
+      properties:
+        checksum:
+          type: string
+          description: Checksum of the file storage, for concurrency control. When set, it must match the current checksum of the file storage, or the request is rejected with a 409 checksum-mismatch conflict. When omitted or empty, the check is skipped and the last write wins.
+          nullable: true
+        targetSpec:
+          description: Fields of the file storage to change
+          type: object
+          properties:
+            description:
+              type: string
+              description: New description of the file storage. When omitted, the current description is kept. When null, the description is removed.
+              nullable: true
+            name:
+              type: string
+              description: New name of the file storage. When omitted, the current name is kept. Null or an empty name is rejected with a 400.
+              nullable: true
+            size:
+              type: integer
+              description: New size of the file storage in GB. When omitted, the current size is kept. The size can only be increased. Null or 0 is rejected with a 400.
+              nullable: true
       required:
         - targetSpec
     publicCloud.storage.file.FileStorageUpdate:
@@ -6002,6 +7536,12 @@ components:
           readOnly: true
           type: object
           properties:
+            capabilities:
+              type: array
+              description: Per-action availability for the current snapshot state
+              items:
+                $ref: '#/components/schemas/publicCloud.storage.file.FileStorageSnapshotCapability'
+              readOnly: true
             description:
               type: string
               description: Snapshot description
@@ -6041,6 +7581,18 @@ components:
               type: integer
               description: Size of the snapshot in GB
               readOnly: true
+            status:
+              description: Snapshot status on the infrastructure
+              readOnly: true
+              type: string
+              enum:
+                - AVAILABLE
+                - CREATING
+                - DELETED
+                - DELETING
+                - ERROR
+                - ERROR_DELETING
+                - RESTORING
         currentTasks:
           type: array
           description: Ongoing asynchronous tasks related to the snapshot
@@ -6271,7 +7823,7 @@ components:
           readOnly: true
         id:
           type: string
-          description: Bucket name (used as unique identifier)
+          description: Unique identifier of the bucket, built as `<REGION>_<name>`, for example `GRA_my-data-bucket`
           readOnly: true
         resourceStatus:
           description: Bucket readiness in the system
@@ -6590,6 +8142,53 @@ components:
             $ref: '#/components/schemas/publicCloud.storage.object.LifecycleRule'
       required:
         - rules
+    publicCloud.storage.object.MultipartUpload:
+      type: object
+      description: A multipart upload in progress in an S3™ compatible bucket
+      properties:
+        createdAt:
+          type: string
+          description: Multipart upload initiation timestamp
+          nullable: true
+          format: date-time
+          readOnly: true
+        id:
+          type: string
+          description: Unique identifier of the multipart upload
+          readOnly: true
+        key:
+          type: string
+          description: Object key (path within the bucket)
+          readOnly: true
+        storageClass:
+          description: Storage class of the object
+          readOnly: true
+          type: string
+          enum:
+            - DEEP_ARCHIVE
+            - GLACIER_IR
+            - HIGH_PERF
+            - STANDARD
+            - STANDARD_IA
+    publicCloud.storage.object.MultipartUploadCreation:
+      type: object
+      description: Request body for initiating a multipart upload in an S3™ compatible bucket
+      properties:
+        key:
+          type: string
+          description: Object key (path within the bucket)
+        storageClass:
+          description: Storage class of the object
+          nullable: true
+          type: string
+          enum:
+            - DEEP_ARCHIVE
+            - GLACIER_IR
+            - HIGH_PERF
+            - STANDARD
+            - STANDARD_IA
+      required:
+        - key
     publicCloud.storage.object.S3Object:
       type: object
       description: An object stored in an S3™ compatible bucket
@@ -6727,6 +8326,173 @@ components:
           required:
             - mode
             - retainUntil
+    publicCloud.storage.object.S3ObjectCopy:
+      type: object
+      description: Request body for copying an S3™ compatible object to another location
+      properties:
+        destinationBucket:
+          type: string
+          description: Destination bucket ID, written like the bucket ID in the path (REGION_NAME, for example GRA_my-bucket)
+        destinationKey:
+          type: string
+          description: Destination object key
+        storageClass:
+          description: Storage class for the copy
+          nullable: true
+          type: string
+          enum:
+            - DEEP_ARCHIVE
+            - GLACIER_IR
+            - HIGH_PERF
+            - STANDARD
+            - STANDARD_IA
+        versionId:
+          type: string
+          description: Version of the source object to copy. When omitted, the current version is copied. Leave it absent on a bucket without versioning.
+          nullable: true
+      required:
+        - destinationBucket
+        - destinationKey
+    publicCloud.storage.object.MultipartUploadParts:
+      type: object
+      description: Parts uploaded for a multipart upload in an S3™ compatible bucket
+      properties:
+        parts:
+          type: array
+          description: Array of uploaded parts
+          items:
+            $ref: '#/components/schemas/publicCloud.storage.object.MultipartUploadPart'
+          readOnly: true
+        storageClass:
+          description: Storage class of the object
+          readOnly: true
+          type: string
+          enum:
+            - DEEP_ARCHIVE
+            - GLACIER_IR
+            - HIGH_PERF
+            - STANDARD
+            - STANDARD_IA
+    publicCloud.storage.object.S3ObjectRestore:
+      type: object
+      description: Request body for restoring an archived S3™ compatible object
+      properties:
+        days:
+          type: integer
+          description: Number of days to keep the restored copy
+        versionId:
+          type: string
+          description: Version of the archived object to restore. When omitted, the current version is restored. Leave it absent on a bucket without versioning.
+          nullable: true
+      required:
+        - days
+    publicCloud.storage.object.S3ObjectVersion:
+      type: object
+      description: A specific version of an object stored in an S3™ compatible bucket
+      properties:
+        etag:
+          type: string
+          description: Entity tag (hash of the object content). The etag is omitted when isDeleteMarker is true.
+          nullable: true
+          readOnly: true
+        isCommonPrefix:
+          type: boolean
+          description: Whether this entry represents a common prefix (virtual directory)
+          nullable: true
+          readOnly: true
+        isDeleteMarker:
+          type: boolean
+          description: Whether this version is a delete marker
+          nullable: true
+          readOnly: true
+        isLatest:
+          type: boolean
+          description: Whether this is the latest version of the object
+          nullable: true
+          readOnly: true
+        key:
+          type: string
+          description: Object key (path within the bucket)
+          readOnly: true
+        lastModifiedAt:
+          type: string
+          description: Last modification timestamp. Omitted when the entry is a common prefix.
+          nullable: true
+          format: date-time
+          readOnly: true
+        legalHold:
+          description: Object legal hold status
+          nullable: true
+          readOnly: true
+          type: string
+          enum:
+            - 'OFF'
+            - 'ON'
+        lock:
+          description: Object lock retention configuration
+          nullable: true
+          readOnly: true
+          type: object
+          properties:
+            mode:
+              description: Lock retention mode
+              type: string
+              enum:
+                - COMPLIANCE
+                - GOVERNANCE
+            retainUntil:
+              type: string
+              description: Date until which the object is locked
+              format: date-time
+          required:
+            - mode
+            - retainUntil
+        replicationStatus:
+          description: Replication status of the object
+          nullable: true
+          readOnly: true
+          type: string
+          enum:
+            - COMPLETED
+            - FAILED
+            - NONE
+            - PENDING
+            - REPLICA
+        restoreStatus:
+          description: Restore status for archived objects
+          nullable: true
+          readOnly: true
+          type: object
+          properties:
+            expiresAt:
+              type: string
+              description: Expiration date of the restored copy
+              nullable: true
+              format: date-time
+              readOnly: true
+            inProgress:
+              type: boolean
+              description: Whether a restore operation is currently in progress
+              readOnly: true
+        size:
+          type: integer
+          description: Object size in bytes
+          readOnly: true
+        storageClass:
+          description: Storage class of the object. Omitted when the version is a delete marker.
+          nullable: true
+          readOnly: true
+          type: string
+          enum:
+            - DEEP_ARCHIVE
+            - GLACIER_IR
+            - HIGH_PERF
+            - STANDARD
+            - STANDARD_IA
+        versionId:
+          type: string
+          description: Unique identifier of the version
+          readOnly: true
     publicCloud.storage.object.S3ObjectPresignedURLCreation:
       type: object
       description: Request body for creating a presigned URL for S3™ compatible object access
@@ -7100,7 +8866,7 @@ components:
         - targetSpec
     publicCloud.storage.swift.ContainerObject:
       type: object
-      description: An object stored in a Swift object storage container
+      description: 'An entry of a Swift container listing: an object, or a common prefix when `delimiter` is set'
       properties:
         contentType:
           type: string
@@ -7110,13 +8876,18 @@ components:
           type: string
           description: 'Entity tag of the object: the MD5 hash of its content, or a hash of the segment hashes for a large object'
           readOnly: true
+        isCommonPrefix:
+          type: boolean
+          description: Whether the entry is a common prefix (virtual directory) and not an object. True only when `delimiter` is set. For a common prefix, `size` is 0 and `contentType` and `etag` are empty.
+          readOnly: true
         key:
           type: string
-          description: Object key, which is its full path within the container, for example documents/report.pdf
+          description: Object key, which is its full path within the container, for example documents/report.pdf. For a common prefix, the key up to and including the delimiter, for example documents/.
           readOnly: true
         lastModifiedAt:
           type: string
-          description: Last modification timestamp of the object
+          description: Last modification timestamp of the object. Null when `isCommonPrefix` is true.
+          nullable: true
           format: date-time
           readOnly: true
         retrievalDelay:
@@ -7139,7 +8910,7 @@ components:
           readOnly: true
     publicCloud.storage.swift.ContainerPresignedURLCreation:
       type: object
-      description: Request body for creating a presigned (temporary) URL to download an object from a Swift container without credentials
+      description: Request body for creating a presigned (temporary) URL to download, upload or delete an object in a Swift container without credentials
       properties:
         expiresIn:
           type: integer
@@ -7147,12 +8918,20 @@ components:
           nullable: true
         key:
           type: string
-          description: Key of the object to grant access to, as its full path within the container, for example documents/report.pdf. The object does not need to exist yet.
+          description: Key of the object to grant access to, as its full path within the container, for example documents/report.pdf. For `GET`, the object must exist. For `PUT` and `DELETE`, only the container must exist.
+        method:
+          description: HTTP method the URL is valid for. Defaults to `GET`.
+          nullable: true
+          type: string
+          enum:
+            - DELETE
+            - GET
+            - PUT
       required:
         - key
     publicCloud.storage.swift.ContainerPresignedURL:
       type: object
-      description: A presigned (temporary) URL granting a read of one object in a Swift container without credentials
+      description: A presigned (temporary) URL granting one HTTP method on one object in a Swift container without credentials
       properties:
         expiresAt:
           type: string
@@ -7164,24 +8943,59 @@ components:
           description: Key of the object the URL gives access to, as its full path within the container
           readOnly: true
         method:
-          description: HTTP method the URL is valid for. Always GET.
+          description: HTTP method the URL is valid for
           readOnly: true
           type: string
           enum:
+            - DELETE
             - GET
+            - PUT
         url:
           type: string
-          description: Temporary URL that downloads the object with a GET request, without credentials, until expiresAt
+          description: Temporary URL to call with `method`, without credentials, until `expiresAt`
           readOnly: true
     publicCloud.blockStorage.BackupCurrentState:
       type: object
       description: Current state of a block storage backup as observed from the infrastructure
       properties:
+        capabilities:
+          type: array
+          description: Per-action availability for the current backup state
+          items:
+            $ref: '#/components/schemas/publicCloud.blockStorage.BackupCapability'
+          readOnly: true
         description:
           type: string
           description: Backup description
           nullable: true
           readOnly: true
+        encryption:
+          description: Encryption of the source volume at backup time. Null when `volumeType` is null and the backup records no customer key, or when the backup cannot be read.
+          nullable: true
+          readOnly: true
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: Whether the volume is encrypted at rest with LUKS
+            kms:
+              description: Customer-managed OVH Key Management Service (OKMS) key used to encrypt the volume. When omitted and enabled is true, the volume is encrypted with an OVH-managed key (OMK). Ignored (must be absent) when enabled is false. Immutable after creation.
+              nullable: true
+              type: object
+              properties:
+                domainId:
+                  type: string
+                  description: Identifier of the OKMS domain that owns the service key
+                  format: uuid
+                serviceKeyId:
+                  type: string
+                  description: Identifier of the OKMS service key used to encrypt the volume
+                  format: uuid
+              required:
+                - domainId
+                - serviceKeyId
+          required:
+            - enabled
         location:
           description: Current location
           readOnly: true
@@ -7204,11 +9018,34 @@ components:
           type: integer
           description: Size of the backup in GB
           readOnly: true
+        status:
+          description: Backup status on the infrastructure
+          readOnly: true
+          type: string
+          enum:
+            - AVAILABLE
+            - CREATING
+            - DELETED
+            - DELETING
+            - ERROR
+            - ERROR_DELETING
+            - ERROR_RESTORING
+            - RESTORING
+            - UNMANAGING
         volumeId:
           type: string
           description: Identifier of the source volume
           format: uuid
           readOnly: true
+        volumeType:
+          description: Volume type of the source volume at backup time. Null when the backup did not record it, when the type has no API value, or when the backup cannot be read.
+          nullable: true
+          readOnly: true
+          type: string
+          enum:
+            - CLASSIC
+            - HIGH_SPEED
+            - HIGH_SPEED_GEN2
     common.CurrentTask:
       type: object
       description: Asynchronous operation currently running
@@ -7303,6 +9140,12 @@ components:
       type: object
       description: Current state of a block storage volume snapshot as observed from the infrastructure
       properties:
+        capabilities:
+          type: array
+          description: Per-action availability for the current snapshot state
+          items:
+            $ref: '#/components/schemas/publicCloud.blockStorage.SnapshotCapability'
+          readOnly: true
         description:
           type: string
           description: Snapshot description
@@ -7347,7 +9190,7 @@ components:
             - UPDATING
         volumeId:
           type: string
-          description: ID of the volume this snapshot was created from
+          description: Identifier of the source volume
           format: uuid
           readOnly: true
     publicCloud.blockStorage.SnapshotTargetSpec:
@@ -7408,6 +9251,13 @@ components:
         bootable:
           type: boolean
           description: Whether the volume is bootable
+          readOnly: true
+        capabilities:
+          type: array
+          description: Per-action availability for the current volume state. Null in the response to an update of the volume.
+          nullable: true
+          items:
+            $ref: '#/components/schemas/publicCloud.blockStorage.BlockCapability'
           readOnly: true
         description:
           type: string
@@ -7503,6 +9353,10 @@ components:
       type: object
       description: Target specification for a block storage volume
       properties:
+        bootable:
+          type: boolean
+          description: Whether the volume is bootable. When omitted, a volume from an image is bootable, a volume from a backup or snapshot keeps the source flag, and an empty volume is not bootable. Immutable after creation.
+          nullable: true
         createFrom:
           description: Optional source to create the volume from (backup or snapshot). Immutable after creation.
           nullable: true
@@ -7510,21 +9364,21 @@ components:
           properties:
             backupId:
               type: string
-              description: UUID of a backup to restore from. `volumeType` and `encryption` may be specified explicitly. When omitted, they are inferred from the source volume when known.
+              description: Identifier of the backup to restore from. A backup that cannot be read is rejected. `size` and `volumeType` default to the values recorded on the backup. `encryption` always follows the backup, including its customer-managed key.
               nullable: true
               format: uuid
             imageId:
               type: string
-              description: UUID of a Glance image to create the volume from. The resulting volume will be bootable. `volumeType` is required when using this field.
+              description: UUID of a Glance image to create the volume from. The resulting volume is bootable unless `bootable` is false. `volumeType` and `size` are required when using this field.
               nullable: true
               format: uuid
             snapshotId:
               type: string
-              description: UUID of a snapshot to create from. `volumeType` and `encryption` may be specified explicitly. When omitted, they are inferred from the source volume when known.
+              description: Identifier of the snapshot to create from. A snapshot that cannot be read is rejected. `size` defaults to the size of the snapshot. `volumeType` defaults to the type of its volume. `encryption` always follows that volume, including its customer-managed key.
               nullable: true
               format: uuid
         encryption:
-          description: Encryption configuration for the volume. When omitted on a create from a backup or snapshot, the source volume's encryption is used when known.
+          description: Encryption configuration for the volume. When creating from a backup or snapshot, the encryption of the source applies, including its customer-managed key. A value that differs from the source is replaced by the source value.
           nullable: true
           type: object
           properties:
@@ -7567,9 +9421,9 @@ components:
           description: Desired volume name
         size:
           type: integer
-          description: Size of the volume in GB
+          description: Size of the volume in GB. Required when creating an empty volume or from an image. When omitted on a create from a backup or snapshot, the volume gets the size of the source. The size must not be smaller than the source.
         volumeType:
-          description: 'Type of the volume. Required when creating a blank volume or from an image. Optional when creating from a backup or snapshot: an explicit value is honored, and when omitted the type is inferred from the source volume when known.'
+          description: Type of the volume. Required when creating an empty volume or from an image. When omitted on a create from a backup or snapshot, the type of the source is used.
           nullable: true
           type: string
           enum:
@@ -7579,7 +9433,26 @@ components:
       required:
         - location
         - name
-        - size
+    publicCloud.blockStorage.BlockPatchTargetSpec:
+      type: object
+      description: Fields of the volume to change, as a JSON merge patch (RFC 7396). A field left out keeps its current value.
+      properties:
+        name:
+          type: string
+          description: New name of the volume. When omitted, the current name is kept. When null, the name is set to an empty string.
+          nullable: true
+        size:
+          type: integer
+          description: New size of the volume in GB. When omitted, the current size is kept. The size can only be increased. Null or 0 is rejected with a 400.
+          nullable: true
+        volumeType:
+          description: New volume type. When omitted, the current type is kept. A different type triggers an online retype (migration). Null is rejected with a 400.
+          nullable: true
+          type: string
+          enum:
+            - CLASSIC
+            - HIGH_SPEED
+            - HIGH_SPEED_GEN2
     publicCloud.blockStorage.BlockUpdateTargetSpec:
       type: object
       description: 'Target specification for updating a block storage volume. This body is the complete desired specification: every field below is replaced by what the request carries, and a field left out is cleared rather than carried over from the stored specification, so read the volume first and restate every value you want to keep. The create-only fields location, encryption and createFrom cannot be changed once the volume exists. They are deliberately absent from this model and sending one is rejected as an unknown field.'
@@ -7931,13 +9804,29 @@ components:
         name:
           type: string
           description: Desired file storage name
+        network:
+          description: Private network and subnet to attach the file storage to. Sending both `network` and `shareNetwork` is rejected as an invalid parameter. Without `createFrom`, one of `shareNetwork` or `network` is required. When `network` is set, the API reuses the share network it created for another file storage on that subnet. Without one, it creates a share network on that subnet, named like the file storage. The id is returned in `shareNetwork`. That share network is deleted with the last file storage that uses it. With `createFrom`, `network` is optional. When sent, it must match the `network` of the snapshot's source file storage, otherwise the request is rejected as an invalid parameter. When the source file storage has no `network`, sending `network` is rejected as an invalid parameter. Send `shareNetwork` instead. When omitted, the new file storage takes the `network` and `shareNetwork` of the source file storage, returned here. Null when the share network was not created by the API. Immutable after creation.
+          nullable: true
+          type: object
+          properties:
+            id:
+              type: string
+              description: Identifier of the private network of `subnetId`. When omitted, the network of `subnetId` is used. When sent, it must be the network of `subnetId`, otherwise the request is rejected as an invalid parameter. Immutable after creation.
+              nullable: true
+              format: uuid
+            subnetId:
+              type: string
+              description: Identifier of the subnet to create the share network on. Immutable after creation.
+              format: uuid
+          required:
+            - subnetId
         protocol:
           description: File sharing protocol
           type: string
           enum:
             - NFS
         shareNetwork:
-          description: 'Reference to a pre-existing share network to attach the file storage to. Required when `createFrom` is not set. When `createFrom` is set, it is optional: when omitted, the share network of the snapshot''s source file storage is used and returned here. When sent, it must be that same share network, otherwise the request is rejected as an invalid parameter.'
+          description: Reference to a pre-existing share network to attach the file storage to. Sending both `shareNetwork` and `network` is rejected as an invalid parameter. Without `createFrom`, one of `shareNetwork` or `network` is required. When `network` is set, the share network the API reuses or creates is returned here. When `createFrom` is set and `shareNetwork` is omitted, the share network of the snapshot's source file storage is used and returned here. When sent, it must be that same share network, otherwise the request is rejected as an invalid parameter. Immutable after creation.
           nullable: true
           type: object
           properties:
@@ -7961,9 +9850,25 @@ components:
         - location
         - name
         - protocol
+    publicCloud.storage.file.FileStoragePatchTargetSpec:
+      type: object
+      description: Fields of the file storage to change, as a JSON merge patch (RFC 7396). A field left out keeps its current value.
+      properties:
+        description:
+          type: string
+          description: New description of the file storage. When omitted, the current description is kept. When null, the description is removed.
+          nullable: true
+        name:
+          type: string
+          description: New name of the file storage. When omitted, the current name is kept. Null or an empty name is rejected with a 400.
+          nullable: true
+        size:
+          type: integer
+          description: New size of the file storage in GB. When omitted, the current size is kept. The size can only be increased. Null or 0 is rejected with a 400.
+          nullable: true
     publicCloud.storage.file.FileStorageUpdateTargetSpec:
       type: object
-      description: 'Target specification for updating a file storage. This body is the complete desired specification: every field below is replaced by what the request carries, and a field left out is cleared rather than carried over from the stored specification, so read the file storage first and restate every value you want to keep. The create-only fields protocol, shareType, shareNetwork, location, encryption and createFrom cannot be changed once the file storage exists. They are deliberately absent from this model and sending one is rejected as an unknown field.'
+      description: 'Target specification for updating a file storage. This body is the complete desired specification: every field below is replaced by what the request carries, and a field left out is cleared rather than carried over from the stored specification, so read the file storage first and restate every value you want to keep. The create-only fields `protocol`, `shareType`, `shareNetwork`, `network`, `location`, `encryption` and `createFrom` cannot be changed once the file storage exists. They are absent from this model and sending one is rejected as an unknown field.'
       properties:
         description:
           type: string
@@ -8028,6 +9933,12 @@ components:
       type: object
       description: Current state of a file storage snapshot as observed from the infrastructure
       properties:
+        capabilities:
+          type: array
+          description: Per-action availability for the current snapshot state
+          items:
+            $ref: '#/components/schemas/publicCloud.storage.file.FileStorageSnapshotCapability'
+          readOnly: true
         description:
           type: string
           description: Snapshot description
@@ -8067,6 +9978,18 @@ components:
           type: integer
           description: Size of the snapshot in GB
           readOnly: true
+        status:
+          description: Snapshot status on the infrastructure
+          readOnly: true
+          type: string
+          enum:
+            - AVAILABLE
+            - CREATING
+            - DELETED
+            - DELETING
+            - ERROR
+            - ERROR_DELETING
+            - RESTORING
     publicCloud.storage.file.FileStorageSnapshotTargetSpec:
       type: object
       description: Target specification for a file storage snapshot
@@ -8412,7 +10335,7 @@ components:
       description: An S3™ compatible bucket lifecycle rule
       properties:
         abortIncompleteMultipartUpload:
-          description: Settings for aborting incomplete multipart uploads
+          description: Settings for aborting incomplete multipart uploads. Allowed only with a `prefix` filter. A rule that sets it with `tags`, `objectSizeGreaterThan` or `objectSizeLessThan` in `filter` is rejected.
           nullable: true
           type: object
           properties:
@@ -8500,6 +10423,15 @@ components:
       required:
         - id
         - status
+    publicCloud.storage.object.StorageClassEnum:
+      type: string
+      description: Available S3™ storage classes
+      enum:
+        - DEEP_ARCHIVE
+        - GLACIER_IR
+        - HIGH_PERF
+        - STANDARD
+        - STANDARD_IA
     publicCloud.storage.object.S3ObjectLegalHoldStatusEnum:
       type: string
       description: Object legal hold status
@@ -8546,15 +10478,28 @@ components:
           type: boolean
           description: Whether a restore operation is currently in progress
           readOnly: true
-    publicCloud.storage.object.StorageClassEnum:
-      type: string
-      description: Available S3™ storage classes
-      enum:
-        - DEEP_ARCHIVE
-        - GLACIER_IR
-        - HIGH_PERF
-        - STANDARD
-        - STANDARD_IA
+    publicCloud.storage.object.MultipartUploadPart:
+      type: object
+      description: A part uploaded as portion of a multipart upload in an S3™ compatible bucket
+      properties:
+        etag:
+          type: string
+          description: Entity tag (hash of the part content)
+          readOnly: true
+        lastModifiedAt:
+          type: string
+          description: Part last modification timestamp
+          nullable: true
+          format: date-time
+          readOnly: true
+        number:
+          type: integer
+          description: Part number
+          readOnly: true
+        size:
+          type: integer
+          description: Part size in bytes
+          readOnly: true
     publicCloud.storage.object.PresignedURLMethodEnum:
       type: string
       description: Possible HTTP methods for a presigned URL
@@ -8768,62 +10713,36 @@ components:
         - UNSEALING
     publicCloud.storage.swift.ContainerPresignedURLMethodEnum:
       type: string
-      description: 'Possible HTTP methods for a Swift presigned (temporary) URL. Only GET is supported: the URL grants a read of one object.'
+      description: 'Possible HTTP methods for a Swift presigned (temporary) URL. `DELETE`: deletes one object. `GET`: downloads one object. `PUT`: uploads one object.'
       enum:
+        - DELETE
         - GET
-    publicCloud.common.Location:
+        - PUT
+    publicCloud.blockStorage.BackupCapability:
       type: object
-      description: Resource location
+      description: Availability of a single backup action for the current backup state
       properties:
-        availabilityZone:
+        enabled:
+          type: boolean
+          description: Whether the action can currently be performed
+          readOnly: true
+        name:
+          description: Action the capability refers to
+          readOnly: true
           type: string
-          description: Availability zone within the region
+          enum:
+            - CREATE_VOLUME
+            - DELETE
+            - RENAME
+            - RESTORE_TO_VOLUME
+        reason:
+          description: Why the action is disabled. Null when `enabled` is true.
           nullable: true
-        region:
-          type: string
-          description: Region code
-      required:
-        - region
-    common.TaskError:
-      type: object
-      description: Errors that occurred on the task
-      properties:
-        message:
-          type: string
-          description: Error description
           readOnly: true
-    common.CurrentTaskStatusEnum:
-      type: string
-      description: Current status of a task. A task in ERROR cannot be retried without your inputs. PENDING tasks will be executed as soon as possible. A RUNNING task is currently executing your original request. SCHEDULED is used for tasks that will be executed in the future.
-      enum:
-        - ERROR
-        - PENDING
-        - RUNNING
-        - SCHEDULED
-        - WAITING_USER_INPUT
-    publicCloud.blockStorage.SnapshotStatusEnum:
-      type: string
-      description: Possible statuses for a block storage volume snapshot
-      enum:
-        - AVAILABLE
-        - BACKING_UP
-        - CREATING
-        - DELETED
-        - DELETING
-        - ERROR
-        - ERROR_DELETING
-        - RESTORING
-        - UNMANAGING
-        - UPDATING
-    publicCloud.blockStorage.BlockAttachedInstance:
-      type: object
-      description: An instance currently attached to a block storage volume
-      properties:
-        id:
           type: string
-          description: Unique identifier of the instance
-          format: uuid
-          readOnly: true
+          enum:
+            - HAS_DEPENDENT_BACKUPS
+            - INVALID_STATUS
     publicCloud.blockStorage.BlockEncryption:
       type: object
       description: Encryption configuration for a block storage volume
@@ -8849,6 +10768,136 @@ components:
             - serviceKeyId
       required:
         - enabled
+    publicCloud.common.Location:
+      type: object
+      description: Resource location
+      properties:
+        availabilityZone:
+          type: string
+          description: Availability zone within the region
+          nullable: true
+        region:
+          type: string
+          description: Region code
+      required:
+        - region
+    publicCloud.blockStorage.BackupStatusEnum:
+      type: string
+      description: Possible statuses for a block storage backup
+      enum:
+        - AVAILABLE
+        - CREATING
+        - DELETED
+        - DELETING
+        - ERROR
+        - ERROR_DELETING
+        - ERROR_RESTORING
+        - RESTORING
+        - UNMANAGING
+    publicCloud.blockStorage.VolumeTypeEnum:
+      type: string
+      description: Possible volume types for a block storage volume
+      enum:
+        - CLASSIC
+        - HIGH_SPEED
+        - HIGH_SPEED_GEN2
+    common.TaskError:
+      type: object
+      description: Errors that occurred on the task
+      properties:
+        message:
+          type: string
+          description: Error description
+          readOnly: true
+    common.CurrentTaskStatusEnum:
+      type: string
+      description: Current status of a task. A task in ERROR cannot be retried without your inputs. PENDING tasks will be executed as soon as possible. A RUNNING task is currently executing your original request. SCHEDULED is used for tasks that will be executed in the future.
+      enum:
+        - ERROR
+        - PENDING
+        - RUNNING
+        - SCHEDULED
+        - WAITING_USER_INPUT
+    publicCloud.blockStorage.SnapshotCapability:
+      type: object
+      description: Availability of a single snapshot action for the current snapshot state
+      properties:
+        enabled:
+          type: boolean
+          description: Whether the action can currently be performed
+          readOnly: true
+        name:
+          description: Action the capability refers to
+          readOnly: true
+          type: string
+          enum:
+            - CREATE_VOLUME
+            - DELETE
+            - RENAME
+        reason:
+          description: Why the action is disabled. Null when `enabled` is true.
+          nullable: true
+          readOnly: true
+          type: string
+          enum:
+            - HAS_DEPENDENT_VOLUMES
+            - INVALID_STATUS
+    publicCloud.blockStorage.SnapshotStatusEnum:
+      type: string
+      description: Possible statuses for a block storage volume snapshot
+      enum:
+        - AVAILABLE
+        - BACKING_UP
+        - CREATING
+        - DELETED
+        - DELETING
+        - ERROR
+        - ERROR_DELETING
+        - RESTORING
+        - UNMANAGING
+        - UPDATING
+    publicCloud.blockStorage.BlockAttachedInstance:
+      type: object
+      description: An instance currently attached to a block storage volume
+      properties:
+        id:
+          type: string
+          description: Unique identifier of the instance
+          format: uuid
+          readOnly: true
+    publicCloud.blockStorage.BlockCapability:
+      type: object
+      description: Availability of a single volume action for the current volume state
+      properties:
+        enabled:
+          type: boolean
+          description: Whether the action can currently be performed
+          readOnly: true
+        name:
+          description: Action the capability refers to
+          readOnly: true
+          type: string
+          enum:
+            - ATTACH
+            - CREATE_BACKUP
+            - CREATE_SNAPSHOT
+            - DELETE
+            - DETACH
+            - EXTEND
+            - RENAME
+            - RETYPE
+        reason:
+          description: Why the action is disabled. Present only when enabled is false.
+          nullable: true
+          readOnly: true
+          type: string
+          enum:
+            - ATTACH_LIMIT_REACHED
+            - HAS_DEPENDENT_SNAPSHOTS
+            - INVALID_STATUS
+            - NEEDS_DETACH
+            - NOT_ATTACHED
+            - UNSUPPORTED_VOLUME_TYPE
     publicCloud.blockStorage.BlockLocation:
       type: object
       description: Location for a block storage volume
@@ -8886,30 +10935,23 @@ components:
         - RESTORING_BACKUP
         - RETYPING
         - UPLOADING
-    publicCloud.blockStorage.VolumeTypeEnum:
-      type: string
-      description: Possible volume types for a block storage volume
-      enum:
-        - CLASSIC
-        - HIGH_SPEED
-        - HIGH_SPEED_GEN2
     publicCloud.blockStorage.BlockCreateFrom:
       type: object
       description: Optional source to create a block storage volume from (backup, snapshot, or image). Only one source may be specified.
       properties:
         backupId:
           type: string
-          description: UUID of a backup to restore from. `volumeType` and `encryption` may be specified explicitly. When omitted, they are inferred from the source volume when known.
+          description: Identifier of the backup to restore from. A backup that cannot be read is rejected. `size` and `volumeType` default to the values recorded on the backup. `encryption` always follows the backup, including its customer-managed key.
           nullable: true
           format: uuid
         imageId:
           type: string
-          description: UUID of a Glance image to create the volume from. The resulting volume will be bootable. `volumeType` is required when using this field.
+          description: UUID of a Glance image to create the volume from. The resulting volume is bootable unless `bootable` is false. `volumeType` and `size` are required when using this field.
           nullable: true
           format: uuid
         snapshotId:
           type: string
-          description: UUID of a snapshot to create from. `volumeType` and `encryption` may be specified explicitly. When omitted, they are inferred from the source volume when known.
+          description: Identifier of the snapshot to create from. A snapshot that cannot be read is rejected. `size` defaults to the size of the snapshot. `volumeType` defaults to the type of its volume. `encryption` always follows that volume, including its customer-managed key.
           nullable: true
           format: uuid
     publicCloud.storage.file.FileStorageNetworkNetwork:
@@ -9083,6 +11125,21 @@ components:
           format: uuid
       required:
         - snapshotId
+    publicCloud.storage.file.FileStorageNetworkRef:
+      type: object
+      description: Private network and subnet to create the share network of the file storage on. Immutable after creation.
+      properties:
+        id:
+          type: string
+          description: Identifier of the private network of `subnetId`. When omitted, the network of `subnetId` is used. When sent, it must be the network of `subnetId`, otherwise the request is rejected as an invalid parameter. Immutable after creation.
+          nullable: true
+          format: uuid
+        subnetId:
+          type: string
+          description: Identifier of the subnet to create the share network on. Immutable after creation.
+          format: uuid
+      required:
+        - subnetId
     publicCloud.storage.file.FileStorageAccessLevelEnum:
       type: string
       description: Access levels for file storage access rules
@@ -9097,6 +11154,30 @@ components:
         - APPLYING
         - DENYING
         - ERROR
+    publicCloud.storage.file.FileStorageSnapshotCapability:
+      type: object
+      description: Availability of a single file storage snapshot action for the current snapshot state
+      properties:
+        enabled:
+          type: boolean
+          description: Whether the action can currently be performed
+          readOnly: true
+        name:
+          description: Action the capability refers to
+          readOnly: true
+          type: string
+          enum:
+            - CREATE_FILE_STORAGE
+            - DELETE
+            - EDIT
+        reason:
+          description: Why the action is disabled. Null when `enabled` is true.
+          nullable: true
+          readOnly: true
+          type: string
+          enum:
+            - HAS_DEPENDENT_SHARES
+            - INVALID_STATUS
     publicCloud.storage.file.FileStorageSnapshotShareRef:
       type: object
       description: Reference to the parent file storage share of the snapshot
@@ -9107,6 +11188,17 @@ components:
           format: uuid
       required:
         - id
+    publicCloud.storage.file.FileStorageSnapshotStatusEnum:
+      type: string
+      description: Possible statuses for a file storage snapshot, as reported by the infrastructure
+      enum:
+        - AVAILABLE
+        - CREATING
+        - DELETED
+        - DELETING
+        - ERROR
+        - ERROR_DELETING
+        - RESTORING
     publicCloud.storage.object.BucketEncryptionConfig:
       type: object
       description: Server-side encryption configuration for an S3™ compatible bucket
@@ -9345,6 +11437,20 @@ components:
         - PRIVATE
         - PUBLIC
         - STATIC
+    publicCloud.blockStorage.BackupCapabilityNameEnum:
+      type: string
+      description: Backup actions exposed through capabilities
+      enum:
+        - CREATE_VOLUME
+        - DELETE
+        - RENAME
+        - RESTORE_TO_VOLUME
+    publicCloud.blockStorage.BackupCapabilityReasonEnum:
+      type: string
+      description: Reason a backup action is currently disabled
+      enum:
+        - HAS_DEPENDENT_BACKUPS
+        - INVALID_STATUS
     publicCloud.blockStorage.BlockEncryptionKms:
       type: object
       description: Reference to a customer-owned OVH Key Management Service (OKMS) key used to encrypt a block storage volume with a customer-managed key (CMK)
@@ -9360,6 +11466,41 @@ components:
       required:
         - domainId
         - serviceKeyId
+    publicCloud.blockStorage.SnapshotCapabilityNameEnum:
+      type: string
+      description: Snapshot actions exposed through capabilities
+      enum:
+        - CREATE_VOLUME
+        - DELETE
+        - RENAME
+    publicCloud.blockStorage.SnapshotCapabilityReasonEnum:
+      type: string
+      description: Reason a snapshot action is currently disabled
+      enum:
+        - HAS_DEPENDENT_VOLUMES
+        - INVALID_STATUS
+    publicCloud.blockStorage.VolumeCapabilityNameEnum:
+      type: string
+      description: Volume actions exposed through capabilities
+      enum:
+        - ATTACH
+        - CREATE_BACKUP
+        - CREATE_SNAPSHOT
+        - DELETE
+        - DETACH
+        - EXTEND
+        - RENAME
+        - RETYPE
+    publicCloud.blockStorage.VolumeCapabilityReasonEnum:
+      type: string
+      description: Reason a volume action is currently disabled
+      enum:
+        - ATTACH_LIMIT_REACHED
+        - HAS_DEPENDENT_SNAPSHOTS
+        - INVALID_STATUS
+        - NEEDS_DETACH
+        - NOT_ATTACHED
+        - UNSUPPORTED_VOLUME_TYPE
     publicCloud.storage.file.FileStorageCapabilityEnum:
       type: string
       description: Action availability flags computed from the file storage status
@@ -9375,6 +11516,19 @@ components:
       description: Reason a file storage action is currently disabled
       enum:
         - HAS_DEPENDENT_SNAPSHOTS
+        - INVALID_STATUS
+    publicCloud.storage.file.FileStorageSnapshotCapabilityNameEnum:
+      type: string
+      description: File storage snapshot actions exposed through capabilities
+      enum:
+        - CREATE_FILE_STORAGE
+        - DELETE
+        - EDIT
+    publicCloud.storage.file.FileStorageSnapshotCapabilityReasonEnum:
+      type: string
+      description: Reason a file storage snapshot action is currently disabled
+      enum:
+        - HAS_DEPENDENT_SHARES
         - INVALID_STATUS
     publicCloud.storage.object.BucketEncryptionAlgorithmEnum:
       type: string
@@ -9471,6 +11625,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/publicCloud.storage.object.Bucket'
+    GetBucketMultipartUploadsResponse:
+      type: object
+      properties:
+        bucket_multipart_uploads:
+          type: array
+          items:
+            $ref: '#/components/schemas/publicCloud.storage.object.MultipartUpload'
     GetBucketObjectsResponse:
       type: object
       properties:
@@ -9478,6 +11639,20 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/publicCloud.storage.object.S3Object'
+    GetBucketObjectMultipartUploadsResponse:
+      type: object
+      properties:
+        bucket_object_multipart_uploads:
+          type: array
+          items:
+            $ref: '#/components/schemas/publicCloud.storage.object.MultipartUpload'
+    GetBucketObjectVersionsResponse:
+      type: object
+      properties:
+        bucket_object_versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/publicCloud.storage.object.S3ObjectVersion'
     GetBucketReplicationDestinationsResponse:
       type: object
       properties:
@@ -9556,7 +11731,7 @@ components:
             openAPIDocKey: '200'
           request:
             nativeCasing: camel
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -9573,11 +11748,11 @@ components:
           - $ref: '#/components/x-stackQL-resources/block_backups/methods/list'
         insert:
           - $ref: '#/components/x-stackQL-resources/block_backups/methods/create'
-        update:
-          - $ref: '#/components/x-stackQL-resources/block_backups/methods/update'
+        update: []
         delete:
           - $ref: '#/components/x-stackQL-resources/block_backups/methods/delete'
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/block_backups/methods/replace'
     block_snapshots:
       id: ovh.public_cloud_storage.block_snapshots
       name: block_snapshots
@@ -9627,7 +11802,7 @@ components:
             openAPIDocKey: '200'
           request:
             nativeCasing: camel
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -9644,11 +11819,11 @@ components:
           - $ref: '#/components/x-stackQL-resources/block_snapshots/methods/list'
         insert:
           - $ref: '#/components/x-stackQL-resources/block_snapshots/methods/create'
-        update:
-          - $ref: '#/components/x-stackQL-resources/block_snapshots/methods/update'
+        update: []
         delete:
           - $ref: '#/components/x-stackQL-resources/block_snapshots/methods/delete'
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/block_snapshots/methods/replace'
     block_volumes:
       id: ovh.public_cloud_storage.block_volumes
       name: block_volumes
@@ -9703,6 +11878,17 @@ components:
             requestBodyTranslate:
               algorithm: naive
           operation:
+            $ref: '#/paths/~1storage~1block~1volume~1{id}/patch'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        replace:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
             $ref: '#/paths/~1storage~1block~1volume~1{id}/put'
           response:
             mediaType: application/json
@@ -9730,7 +11916,8 @@ components:
           - $ref: '#/components/x-stackQL-resources/block_volumes/methods/update'
         delete:
           - $ref: '#/components/x-stackQL-resources/block_volumes/methods/delete'
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/block_volumes/methods/replace'
     file_networks:
       id: ovh.public_cloud_storage.file_networks
       name: file_networks
@@ -9844,6 +12031,17 @@ components:
             requestBodyTranslate:
               algorithm: naive
           operation:
+            $ref: '#/paths/~1storage~1file~1share~1{fileStorageId}/patch'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        replace:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
             $ref: '#/paths/~1storage~1file~1share~1{fileStorageId}/put'
           response:
             mediaType: application/json
@@ -9860,7 +12058,8 @@ components:
           - $ref: '#/components/x-stackQL-resources/file_shares/methods/update'
         delete:
           - $ref: '#/components/x-stackQL-resources/file_shares/methods/delete'
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/file_shares/methods/replace'
     file_share_acls:
       id: ovh.public_cloud_storage.file_share_acls
       name: file_share_acls
@@ -9969,7 +12168,7 @@ components:
             openAPIDocKey: '200'
           request:
             nativeCasing: camel
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -9986,11 +12185,11 @@ components:
           - $ref: '#/components/x-stackQL-resources/file_snapshots/methods/list'
         insert:
           - $ref: '#/components/x-stackQL-resources/file_snapshots/methods/create'
-        update:
-          - $ref: '#/components/x-stackQL-resources/file_snapshots/methods/update'
+        update: []
         delete:
           - $ref: '#/components/x-stackQL-resources/file_snapshots/methods/delete'
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/file_snapshots/methods/replace'
     object_buckets:
       id: ovh.public_cloud_storage.object_buckets
       name: object_buckets
@@ -10040,7 +12239,7 @@ components:
             openAPIDocKey: '200'
           request:
             nativeCasing: camel
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -10079,11 +12278,11 @@ components:
           - $ref: '#/components/x-stackQL-resources/object_buckets/methods/list'
         insert:
           - $ref: '#/components/x-stackQL-resources/object_buckets/methods/create'
-        update:
-          - $ref: '#/components/x-stackQL-resources/object_buckets/methods/update'
+        update: []
         delete:
           - $ref: '#/components/x-stackQL-resources/object_buckets/methods/delete'
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/object_buckets/methods/replace'
     object_bucket_lifecycles:
       id: ovh.public_cloud_storage.object_bucket_lifecycles
       name: object_bucket_lifecycles
@@ -10097,7 +12296,7 @@ components:
             openAPIDocKey: '200'
           request:
             nativeCasing: camel
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -10112,8 +12311,58 @@ components:
         select:
           - $ref: '#/components/x-stackQL-resources/object_bucket_lifecycles/methods/get'
         insert: []
-        update:
-          - $ref: '#/components/x-stackQL-resources/object_bucket_lifecycles/methods/update'
+        update: []
+        delete: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/object_bucket_lifecycles/methods/replace'
+    object_bucket_multipart_uploads:
+      id: ovh.public_cloud_storage.object_bucket_multipart_uploads
+      name: object_bucket_multipart_uploads
+      title: Object Bucket Multipart Uploads
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1storage~1object~1bucket~1{bucketName}~1multipartUpload/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.bucket_multipart_uploads
+            overrideMediaType: application/json
+            schema_override:
+              $ref: '#/components/schemas/GetBucketMultipartUploadsResponse'
+            transform:
+              body: |-
+                {{- $wrapped := printf "{\"bucket_multipart_uploads\":%s}" . -}}
+                {{- $wrapped -}}
+              type: golang_template_text_v0.3.0
+          request:
+            nativeCasing: camel
+        create:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1storage~1object~1bucket~1{bucketName}~1multipartUpload/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        get:
+          operation:
+            $ref: '#/paths/~1storage~1object~1bucket~1{bucketName}~1multipartUpload~1{id}/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/object_bucket_multipart_uploads/methods/get'
+          - $ref: '#/components/x-stackQL-resources/object_bucket_multipart_uploads/methods/list'
+        insert:
+          - $ref: '#/components/x-stackQL-resources/object_bucket_multipart_uploads/methods/create'
+        update: []
         delete: []
         replace: []
     object_bucket_objects:
@@ -10154,7 +12403,7 @@ components:
             openAPIDocKey: '200'
           request:
             nativeCasing: camel
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -10165,16 +12414,164 @@ components:
             openAPIDocKey: '200'
           request:
             nativeCasing: camel
+        copy:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1storage~1object~1bucket~1{bucketName}~1object~1{key}~1copy/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        restore:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1storage~1object~1bucket~1{bucketName}~1object~1{key}~1restore/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
       sqlVerbs:
         select:
           - $ref: '#/components/x-stackQL-resources/object_bucket_objects/methods/get'
           - $ref: '#/components/x-stackQL-resources/object_bucket_objects/methods/list'
         insert: []
-        update:
-          - $ref: '#/components/x-stackQL-resources/object_bucket_objects/methods/update'
+        update: []
         delete:
           - $ref: '#/components/x-stackQL-resources/object_bucket_objects/methods/delete'
+        replace:
+          - $ref: '#/components/x-stackQL-resources/object_bucket_objects/methods/replace'
+    object_bucket_object_multipart_uploads:
+      id: ovh.public_cloud_storage.object_bucket_object_multipart_uploads
+      name: object_bucket_object_multipart_uploads
+      title: Object Bucket Object Multipart Uploads
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1storage~1object~1bucket~1{bucketName}~1object~1{key}~1multipartUpload/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.bucket_object_multipart_uploads
+            overrideMediaType: application/json
+            schema_override:
+              $ref: '#/components/schemas/GetBucketObjectMultipartUploadsResponse'
+            transform:
+              body: |-
+                {{- $wrapped := printf "{\"bucket_object_multipart_uploads\":%s}" . -}}
+                {{- $wrapped -}}
+              type: golang_template_text_v0.3.0
+          request:
+            nativeCasing: camel
+        delete:
+          operation:
+            $ref: '#/paths/~1storage~1object~1bucket~1{bucketName}~1object~1{key}~1multipartUpload~1{id}/delete'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        get:
+          operation:
+            $ref: '#/paths/~1storage~1object~1bucket~1{bucketName}~1object~1{key}~1multipartUpload~1{id}/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/object_bucket_object_multipart_uploads/methods/get'
+          - $ref: '#/components/x-stackQL-resources/object_bucket_object_multipart_uploads/methods/list'
+        insert: []
+        update: []
+        delete:
+          - $ref: '#/components/x-stackQL-resources/object_bucket_object_multipart_uploads/methods/delete'
         replace: []
+    object_bucket_object_multipart_upload_parts:
+      id: ovh.public_cloud_storage.object_bucket_object_multipart_upload_parts
+      name: object_bucket_object_multipart_upload_parts
+      title: Object Bucket Object Multipart Upload Parts
+      methods:
+        get:
+          operation:
+            $ref: '#/paths/~1storage~1object~1bucket~1{bucketName}~1object~1{key}~1multipartUpload~1{id}~1parts/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/object_bucket_object_multipart_upload_parts/methods/get'
+        insert: []
+        update: []
+        delete: []
+        replace: []
+    object_bucket_object_versions:
+      id: ovh.public_cloud_storage.object_bucket_object_versions
+      name: object_bucket_object_versions
+      title: Object Bucket Object Versions
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1storage~1object~1bucket~1{bucketName}~1object~1{key}~1version/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.bucket_object_versions
+            overrideMediaType: application/json
+            schema_override:
+              $ref: '#/components/schemas/GetBucketObjectVersionsResponse'
+            transform:
+              body: |-
+                {{- $wrapped := printf "{\"bucket_object_versions\":%s}" . -}}
+                {{- $wrapped -}}
+              type: golang_template_text_v0.3.0
+          request:
+            nativeCasing: camel
+        delete:
+          operation:
+            $ref: '#/paths/~1storage~1object~1bucket~1{bucketName}~1object~1{key}~1version~1{versionId}/delete'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        get:
+          operation:
+            $ref: '#/paths/~1storage~1object~1bucket~1{bucketName}~1object~1{key}~1version~1{versionId}/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        replace:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1storage~1object~1bucket~1{bucketName}~1object~1{key}~1version~1{versionId}/put'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/object_bucket_object_versions/methods/get'
+          - $ref: '#/components/x-stackQL-resources/object_bucket_object_versions/methods/list'
+        insert: []
+        update: []
+        delete:
+          - $ref: '#/components/x-stackQL-resources/object_bucket_object_versions/methods/delete'
+        replace:
+          - $ref: '#/components/x-stackQL-resources/object_bucket_object_versions/methods/replace'
     object_bucket_replications:
       id: ovh.public_cloud_storage.object_bucket_replications
       name: object_bucket_replications
@@ -10188,7 +12585,7 @@ components:
             openAPIDocKey: '200'
           request:
             nativeCasing: camel
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -10203,10 +12600,10 @@ components:
         select:
           - $ref: '#/components/x-stackQL-resources/object_bucket_replications/methods/get'
         insert: []
-        update:
-          - $ref: '#/components/x-stackQL-resources/object_bucket_replications/methods/update'
+        update: []
         delete: []
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/object_bucket_replications/methods/replace'
     object_bucket_replication_destinations:
       id: ovh.public_cloud_storage.object_bucket_replication_destinations
       name: object_bucket_replication_destinations
@@ -10332,7 +12729,7 @@ components:
             openAPIDocKey: '200'
           request:
             nativeCasing: camel
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -10360,11 +12757,11 @@ components:
           - $ref: '#/components/x-stackQL-resources/swift_containers/methods/list'
         insert:
           - $ref: '#/components/x-stackQL-resources/swift_containers/methods/create'
-        update:
-          - $ref: '#/components/x-stackQL-resources/swift_containers/methods/update'
+        update: []
         delete:
           - $ref: '#/components/x-stackQL-resources/swift_containers/methods/delete'
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/swift_containers/methods/replace'
     swift_container_objects:
       id: ovh.public_cloud_storage.swift_container_objects
       name: swift_container_objects

@@ -41,7 +41,13 @@ paths:
       deprecated: true
       description: This endpoint is deprecated - use the deploy endpoint. Creates a function and adds it to the specified project.
       operationId: v1-create-a-function
-      parameters: []
+      parameters:
+        - name: source_sha256
+          required: false
+          in: query
+          schema:
+            example: 44c691990518d25498f0fd80cf6631ecf2b58eb9c5eb2a087dd1688f2904dac7
+            type: string
       requestBody:
         required: true
         content:
@@ -54,11 +60,15 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/FunctionResponse'
+                $ref: '#/components/schemas/FunctionResponse_Output'
         '401':
           description: Unauthorized
         '402':
           description: Maximum number of functions reached for Plan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanGateErrorBody'
         '403':
           description: Forbidden action
         '429':
@@ -94,11 +104,15 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/BulkUpdateFunctionResponse'
+                $ref: '#/components/schemas/BulkUpdateFunctionResponse_Output'
         '401':
           description: Unauthorized
         '402':
           description: Maximum number of functions reached for Plan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanGateErrorBody'
         '403':
           description: Forbidden action
         '429':
@@ -114,6 +128,34 @@ paths:
         - name: 'OAuth scope: edge_functions:write'
           position: after
       x-endpoint-owners:
+        - functions
+      x-fga-permissions:
+        - - edge_functions_write
+      x-oauth-scope: edge_functions:write
+    delete:
+      operationId: v1-delete-all-functions
+      parameters: []
+      responses:
+        '204':
+          description: ''
+        '401':
+          description: Unauthorized
+        '403':
+          description: Forbidden action
+        '429':
+          description: Rate limit exceeded
+        '500':
+          description: Failed to delete project's functions
+      security:
+        - bearer: []
+      summary: Deletes all Edge Functions from a project
+      tags:
+        - Edge Functions
+      x-badges:
+        - name: 'OAuth scope: edge_functions:write'
+          position: after
+      x-endpoint-owners:
+        - support-tooling
         - functions
       x-fga-permissions:
         - - edge_functions_write
@@ -136,6 +178,18 @@ paths:
           schema:
             example: false
             type: string
+        - name: forceBundle
+          required: false
+          in: query
+          description: |-
+            forces bundle generation regardless of source changes
+
+            Truthy values: `true`, `1`, `yes`, `on`, `y`, `enabled`
+
+            Falsy values: `false`, `0`, `no`, `off`, `n`, `disabled`
+          schema:
+            example: false
+            type: string
       requestBody:
         required: true
         content:
@@ -148,11 +202,15 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/DeployFunctionResponse'
+                $ref: '#/components/schemas/DeployFunctionResponse_Output'
         '401':
           description: Unauthorized
         '402':
           description: Maximum number of functions reached for Plan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanGateErrorBody'
         '403':
           description: Forbidden action
         '429':
@@ -191,7 +249,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/FunctionSlugResponse'
+                $ref: '#/components/schemas/FunctionSlugResponse_Output'
         '401':
           description: Unauthorized
         '403':
@@ -225,19 +283,25 @@ paths:
             pattern: ^[A-Za-z0-9_-]+$
             example: hello-world
             type: string
+        - name: source_sha256
+          required: false
+          in: query
+          schema:
+            example: 44c691990518d25498f0fd80cf6631ecf2b58eb9c5eb2a087dd1688f2904dac7
+            type: string
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/V1UpdateFunctionBody'
+              $ref: '#/components/schemas/V1UpdateFunctionBodyJson'
       responses:
         '200':
           description: ''
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/FunctionResponse'
+                $ref: '#/components/schemas/FunctionSlugResponse_Output'
         '401':
           description: Unauthorized
         '403':
@@ -338,7 +402,7 @@ paths:
       x-oauth-scope: edge_functions:read
 components:
   schemas:
-    FunctionResponse:
+    FunctionResponse_Output:
       type: object
       properties:
         id:
@@ -377,6 +441,8 @@ components:
           type: string
         ezbr_sha256:
           type: string
+        source_sha256:
+          type: string
       required:
         - id
         - slug
@@ -406,6 +472,32 @@ components:
         name: Hello World
         body: Deno.serve(() => new Response('Hello, world!'))
         verify_jwt: true
+    PlanGateErrorBody:
+      type: object
+      properties:
+        message:
+          type: string
+          description: Human-readable explanation of the plan gate
+        error:
+          description: Present on entitlement denials. Other errors with this status code (validation, billing state) carry only message.
+          type: object
+          properties:
+            code:
+              type: string
+              description: Machine-readable marker for plan-gated denials
+              enum:
+                - entitlement_required
+            feature:
+              type: string
+              description: Entitlement feature key that failed the check
+            upgrade_url:
+              description: 'Dashboard URL where the feature can be unlocked: the organization billing page, or the project add-ons page when a per-project add-on is missing. Present when the organization or project is resolvable'
+              type: string
+          required:
+            - code
+            - feature
+      required:
+        - message
     BulkUpdateFunctionBody:
       type: array
       items:
@@ -443,6 +535,8 @@ components:
             type: string
           ezbr_sha256:
             type: string
+          source_sha256:
+            type: string
         required:
           - id
           - slug
@@ -457,7 +551,7 @@ components:
           version: 2
           verify_jwt: true
           entrypoint_path: index.ts
-    BulkUpdateFunctionResponse:
+    BulkUpdateFunctionResponse_Output:
       type: object
       properties:
         functions:
@@ -500,6 +594,8 @@ components:
               import_map_path:
                 type: string
               ezbr_sha256:
+                type: string
+              source_sha256:
                 type: string
             required:
               - id
@@ -546,7 +642,7 @@ components:
           entrypoint_path: index.ts
           verify_jwt: true
           name: Hello World
-    DeployFunctionResponse:
+    DeployFunctionResponse_Output:
       type: object
       properties:
         id:
@@ -584,6 +680,8 @@ components:
         import_map_path:
           type: string
         ezbr_sha256:
+          type: string
+        source_sha256:
           type: string
       required:
         - id
@@ -591,7 +689,7 @@ components:
         - name
         - status
         - version
-    FunctionSlugResponse:
+    FunctionSlugResponse_Output:
       type: object
       properties:
         id:
@@ -629,6 +727,8 @@ components:
         import_map_path:
           type: string
         ezbr_sha256:
+          type: string
+        source_sha256:
           type: string
       required:
         - id
@@ -638,7 +738,39 @@ components:
         - version
         - created_at
         - updated_at
-    V1UpdateFunctionBody:
+    V1UpdateFunctionBodyEszip:
+      type: string
+      format: binary
+      description: |+
+        Raw Brotli-compressed ESZIP binary file.
+
+        **Validation requirements** - The file must start with the four magic bytes `EZBR` (hex: `45 5A 42 52`).
+        - The `ezbr_sha256` query parameter must contain the SHA-256 hash of the uploaded ESZIP payload.
+
+        **Example**
+        ```javascript
+        import { readFile } from 'node:fs/promises';
+        import { brotliCompress } from 'node:zlib';
+        import { promisify } from 'node:util';
+        import { createHash } from 'node:crypto';
+
+        const compress = promisify(brotliCompress);
+        const marker = Buffer.from('EZBR', 'ascii');
+
+        const file = await readFile('./function.eszip');
+        const compressed = await compress(file);
+
+        const payload = Buffer.concat([marker, compressed]);
+
+        const ezbr_sha256 = createHash('sha256')
+          .update(payload)
+          .digest('hex');
+
+        console.log(ezbr_sha256);
+        ```
+
+      example: Binary Brotli-compressed ESZIP file
+    V1UpdateFunctionBodyJson:
       type: object
       properties:
         name:
@@ -660,7 +792,7 @@ components:
         v1_list_all_functions:
           type: array
           items:
-            $ref: '#/components/schemas/FunctionResponse'
+            $ref: '#/components/schemas/FunctionResponse_Output'
   x-stackQL-resources:
     edge_functions:
       id: supabase.functions.edge_functions
@@ -691,6 +823,12 @@ components:
           response:
             mediaType: application/json
             openAPIDocKey: '201'
+        delete_all:
+          operation:
+            $ref: '#/paths/~1functions/delete'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '204'
         get:
           operation:
             $ref: '#/paths/~1functions~1{function_slug}/get'

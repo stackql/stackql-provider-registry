@@ -31,6 +31,7 @@ paths:
         - $ref: '#/components/parameters/query'
         - $ref: '#/components/parameters/offset_total'
         - $ref: '#/components/parameters/team_ids'
+        - $ref: '#/components/parameters/schedule_v3_user_id'
       responses:
         '200':
           description: Schedules retrieved successfully
@@ -201,8 +202,9 @@ paths:
         >
         > An upgrade tool for existing schedules is coming soon; your legacy schedules will keep working in the meantime. [Learn more](https://support.pagerduty.com/main/docs/shift-based-schedules-api-upgrade-examples).
 
-        Update schedule metadata (name, description, time zone). All fields are
-        optional — only provided fields are updated.
+        Update schedule metadata (name, description, time zone). `time_zone`
+        is required; `name` and `description` are optional and keep their
+        current values when omitted.
 
         To modify rotations or events, use their respective endpoints.
 
@@ -362,6 +364,8 @@ paths:
         Retrieve custom shifts for a schedule within a time range.
 
         **`since` and `until` are required.**
+
+        Returns every custom shift that overlaps the window.
       operationId: listCustomShifts
       parameters:
         - $ref: '#/components/parameters/schedule_v3_id'
@@ -369,8 +373,6 @@ paths:
         - $ref: '#/components/parameters/schedule_v3_until_required'
         - $ref: '#/components/parameters/schedule_v3_time_zone'
         - $ref: '#/components/parameters/schedule_v3_overflow'
-        - $ref: '#/components/parameters/schedule_v3_limit'
-        - $ref: '#/components/parameters/schedule_v3_offset'
       responses:
         '200':
           description: Custom shifts retrieved successfully
@@ -385,20 +387,11 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/CustomShift'
-                  limit:
-                    type: integer
-                  offset:
-                    type: integer
-                  more:
-                    type: boolean
               examples:
                 response:
                   summary: Example response
                   value:
                     custom_shifts: []
-                    limit: 25
-                    offset: 0
-                    more: false
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -556,6 +549,7 @@ paths:
               $ref: '#/components/schemas/UpdateCustomShiftRequest'
             example:
               custom_shift:
+                type: custom_shift
                 start_time: '2025-03-15T10:00:00Z'
                 end_time: '2025-03-15T18:00:00Z'
                 assignments:
@@ -652,6 +646,8 @@ paths:
         Retrieve overrides for a schedule within a time range.
 
         **`since` and `until` are required.**
+
+        Returns every override that overlaps the window.
       operationId: listOverrides
       parameters:
         - $ref: '#/components/parameters/schedule_v3_id'
@@ -659,8 +655,6 @@ paths:
         - $ref: '#/components/parameters/schedule_v3_until_required'
         - $ref: '#/components/parameters/schedule_v3_time_zone'
         - $ref: '#/components/parameters/schedule_v3_overflow'
-        - $ref: '#/components/parameters/schedule_v3_limit'
-        - $ref: '#/components/parameters/schedule_v3_offset'
       responses:
         '200':
           description: Overrides retrieved successfully
@@ -675,20 +669,11 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/OverrideShift'
-                  limit:
-                    type: integer
-                  offset:
-                    type: integer
-                  more:
-                    type: boolean
               examples:
                 response:
                   summary: Example response
                   value:
                     overrides: []
-                    limit: 25
-                    offset: 0
-                    more: false
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -832,6 +817,8 @@ paths:
         > An upgrade tool for existing schedules is coming soon; your legacy schedules will keep working in the meantime. [Learn more](https://support.pagerduty.com/main/docs/shift-based-schedules-api-upgrade-examples).
 
         Update an existing override.
+
+        Once the override has started, only `end_time` can be changed.
       operationId: updateOverride
       parameters:
         - $ref: '#/components/parameters/schedule_v3_id'
@@ -844,8 +831,12 @@ paths:
               $ref: '#/components/schemas/UpdateOverrideRequest'
             example:
               override:
+                type: override_shift
                 start_time: '2025-03-15T10:00:00Z'
                 end_time: '2025-03-15T18:00:00Z'
+                overridden_member:
+                  type: user_member
+                  user_id: PUSER123
                 overriding_member:
                   type: user_member
                   user_id: PUSER789
@@ -929,7 +920,7 @@ paths:
       operationId: listRotations
       parameters:
         - $ref: '#/components/parameters/schedule_v3_id'
-        - $ref: '#/components/parameters/schedule_v3_limit'
+        - $ref: '#/components/parameters/schedule_v3_limit_rotations_events'
         - $ref: '#/components/parameters/schedule_v3_offset'
       responses:
         '200':
@@ -1036,8 +1027,6 @@ paths:
       parameters:
         - $ref: '#/components/parameters/schedule_v3_id'
         - $ref: '#/components/parameters/schedule_v3_rotation_id'
-        - $ref: '#/components/parameters/schedule_v3_since'
-        - $ref: '#/components/parameters/schedule_v3_until'
       responses:
         '200':
           description: Rotation retrieved successfully
@@ -1118,7 +1107,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/schedule_v3_id'
         - $ref: '#/components/parameters/schedule_v3_rotation_id'
-        - $ref: '#/components/parameters/schedule_v3_limit'
+        - $ref: '#/components/parameters/schedule_v3_limit_rotations_events'
         - $ref: '#/components/parameters/schedule_v3_offset'
       responses:
         '200':
@@ -1272,8 +1261,6 @@ paths:
         - $ref: '#/components/parameters/schedule_v3_id'
         - $ref: '#/components/parameters/schedule_v3_rotation_id'
         - $ref: '#/components/parameters/schedule_v3_event_id'
-        - $ref: '#/components/parameters/schedule_v3_since'
-        - $ref: '#/components/parameters/schedule_v3_until'
       responses:
         '200':
           description: Event retrieved successfully
@@ -1333,14 +1320,47 @@ paths:
             examples:
               extendActive:
                 summary: Extend an active event's end date
+                description: |
+                  Send the full event. Only `effective_until` differs from
+                  the current values.
                 value:
                   event:
+                    name: Weekly On-Call
+                    start_time:
+                      date_time: '2025-03-03T09:00:00Z'
+                      time_zone: America/New_York
+                    end_time:
+                      date_time: '2025-03-10T09:00:00Z'
+                      time_zone: America/New_York
+                    effective_since: '2025-03-03T00:00:00Z'
                     effective_until: '2025-09-01T00:00:00Z'
+                    recurrence:
+                      - RRULE:FREQ=WEEKLY
+                    assignment_strategy:
+                      type: rotating_member_assignment_strategy
+                      shifts_per_member: 1
+                      members:
+                        - type: user_member
+                          user_id: PUSER123
+                        - type: user_member
+                          user_id: PUSER456
               updateFuture:
                 summary: Update a future event
+                description: |
+                  Send the full event. `name` and `assignment_strategy`
+                  differ from the current values.
                 value:
                   event:
                     name: Updated Weekly On-Call
+                    start_time:
+                      date_time: '2025-10-06T09:00:00Z'
+                      time_zone: America/New_York
+                    end_time:
+                      date_time: '2025-10-13T09:00:00Z'
+                      time_zone: America/New_York
+                    effective_since: '2025-10-06T00:00:00Z'
+                    recurrence:
+                      - RRULE:FREQ=WEEKLY
                     assignment_strategy:
                       type: rotating_member_assignment_strategy
                       shifts_per_member: 1
@@ -1548,6 +1568,11 @@ components:
       properties:
         schedule:
           type: object
+          description: |
+            `time_zone` is required. `name` and `description` are
+            optional; an omitted field keeps its current value.
+          required:
+            - time_zone
           properties:
             name:
               type: string
@@ -1561,6 +1586,21 @@ components:
               type: string
               maxLength: 1024
               example: Updated description
+            teams:
+              type: array
+              description: Teams to associate with this schedule
+              items:
+                type: object
+                required:
+                  - id
+                  - type
+                properties:
+                  id:
+                    type: string
+                  type:
+                    type: string
+                    enum:
+                      - team_reference
     AuditRecordResponseSchema:
       type: object
       properties:
@@ -1674,9 +1714,21 @@ components:
         custom_shift:
           type: object
           description: |
+            The request replaces the full custom shift. Send every required
+            field, even the fields that do not change.
+
             If the shift has already started,
             only `end_time` can be modified.
+          required:
+            - type
+            - start_time
+            - end_time
+            - assignments
           properties:
+            type:
+              type: string
+              enum:
+                - custom_shift
             start_time:
               type: string
               format: date-time
@@ -1755,7 +1807,6 @@ components:
           items:
             type: object
             required:
-              - type
               - start_time
               - end_time
               - overridden_member
@@ -1765,6 +1816,7 @@ components:
                 type: string
                 enum:
                   - override_shift
+                description: Optional.
               rotation_id:
                 type: string
                 description: Mutually exclusive with custom_shift_id
@@ -1774,6 +1826,9 @@ components:
               start_time:
                 type: string
                 format: date-time
+                description: |
+                  Must be within one year from now. A value in the past is set
+                  to the current time.
               end_time:
                 type: string
                 format: date-time
@@ -1783,18 +1838,33 @@ components:
                 $ref: '#/components/schemas/ShiftMember'
     UpdateOverrideRequest:
       type: object
+      description: |
+        The request replaces the full override. Send every required field,
+        even the fields that do not change. An omitted `overridden_member`
+        is cleared.
       required:
         - override
       properties:
         override:
           type: object
+          required:
+            - type
+            - start_time
+            - end_time
+            - overriding_member
           properties:
+            type:
+              type: string
+              enum:
+                - override_shift
             start_time:
               type: string
               format: date-time
             end_time:
               type: string
               format: date-time
+            overridden_member:
+              $ref: '#/components/schemas/ShiftMember'
             overriding_member:
               $ref: '#/components/schemas/ShiftMember'
     Rotation:
@@ -1916,7 +1986,8 @@ components:
               format: date-time
               description: |
                 When this event starts producing shifts. Values in the past are
-                clamped to the current time.
+                clamped to the current time. Can be at most 12 months in the
+                future.
             effective_until:
               type: string
               format: date-time
@@ -1929,6 +2000,8 @@ components:
               description: |
                 RFC 5545 recurrence rules. Must be an array containing exactly
                 one RRULE, zero or more EXDATE, and zero or more RDATE.
+
+                The RRULE can repeat at most once per hour.
 
                 **UI editor constraints:** The shift-based schedule editor can
                 only load an event when the RRULE satisfies all of the following:
@@ -1951,7 +2024,11 @@ components:
     UpdateEventRequest:
       type: object
       description: |
-        Which fields can be updated depends on the
+        The request replaces the full event. Send every required field,
+        even the fields that do not change. Get the current values with
+        `GET /v3/schedules/{id}/rotations/{rotation_id}/events/{event_id}`.
+
+        Which fields can be changed depends on the
         event's current state:
         - Active events (already started): only `effective_until` can be changed
         - Future events: all fields can be changed
@@ -1961,6 +2038,13 @@ components:
       properties:
         event:
           type: object
+          required:
+            - name
+            - start_time
+            - end_time
+            - effective_since
+            - recurrence
+            - assignment_strategy
           properties:
             name:
               type: string
@@ -1972,6 +2056,8 @@ components:
             effective_since:
               type: string
               format: date-time
+              description: |
+                Can be at most 12 months in the future.
             effective_until:
               type: string
               format: date-time
@@ -1983,6 +2069,8 @@ components:
               description: |
                 RFC 5545 recurrence rules. Must be an array containing exactly
                 one RRULE, zero or more EXDATE, and zero or more RDATE.
+
+                The RRULE can repeat at most once per hour.
 
                 **UI editor constraints:** The shift-based schedule editor can
                 only load an event when the RRULE satisfies all of the following:
@@ -2409,6 +2497,8 @@ components:
             consecutive shift occurrences each member covers before the
             next member takes over.
 
+            Must be omitted (or null) for `every_member_assignment_strategy`.
+
             **UI editor constraint:** When `recurrence` uses `FREQ=WEEKLY`,
             `shifts_per_member` must be evenly divisible by the number of days
             listed in the RRULE `BYDAY` parameter. Events that violate this
@@ -2418,7 +2508,7 @@ components:
         members:
           type: array
           minItems: 1
-          maxItems: 20
+          maxItems: 60
           items:
             $ref: '#/components/schemas/ShiftMember'
     Reference:
@@ -2790,8 +2880,8 @@ components:
       schema:
         type: integer
         minimum: 1
-        maximum: 1000
-        default: 100
+        maximum: 100
+        default: 25
     schedule_v3_offset:
       name: offset
       in: query
@@ -2827,6 +2917,13 @@ components:
         items:
           type: string
         uniqueItems: true
+    schedule_v3_user_id:
+      name: user_id
+      in: query
+      description: Return only schedules that include this user.
+      schema:
+        type: string
+      example: PUSER123
     schedule_v3_id:
       name: id
       in: path
@@ -2838,7 +2935,9 @@ components:
     schedule_v3_since:
       name: since
       in: query
-      description: Start of time range (ISO 8601)
+      description: |
+        Start of time range (ISO 8601). Send `since` and `until` together.
+        `since` can be at most 3 years in the future.
       schema:
         type: string
         format: date-time
@@ -2846,7 +2945,10 @@ components:
     schedule_v3_until:
       name: until
       in: query
-      description: End of time range (ISO 8601)
+      description: |
+        End of time range (ISO 8601). Send `since` and `until` together.
+        `until` must be after `since`, and can be at most 3 years and 2 weeks
+        in the future.
       schema:
         type: string
         format: date-time
@@ -2873,12 +2975,14 @@ components:
       description: |
         Additional data to include in the schedule response:
         - `final_schedule`: computed on-call assignments for the time range
+        - `users`: all users referenced in the schedule
       schema:
         type: array
         items:
           type: string
           enum:
             - final_schedule
+            - users
       style: form
       explode: true
       example:
@@ -2916,7 +3020,8 @@ components:
       name: since
       in: query
       required: true
-      description: Start of time range (ISO 8601)
+      description: |
+        Start of time range (ISO 8601). Can be at most 2 years in the future.
       schema:
         type: string
         format: date-time
@@ -2925,19 +3030,13 @@ components:
       name: until
       in: query
       required: true
-      description: End of time range (ISO 8601)
+      description: |
+        End of time range (ISO 8601). Can be at most 2 years and 2 weeks in
+        the future.
       schema:
         type: string
         format: date-time
       example: '2026-06-28T23:59:59Z'
-    schedule_v3_limit:
-      name: limit
-      in: query
-      schema:
-        type: integer
-        minimum: 1
-        maximum: 100
-        default: 25
     schedule_v3_custom_shift_id:
       name: custom_shift_id
       in: path
@@ -2954,6 +3053,15 @@ components:
       schema:
         type: string
       example: AGO4642RBB5RBGG65Q6I5X34VI
+    schedule_v3_limit_rotations_events:
+      name: limit
+      in: query
+      description: Maximum number of items to return
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        default: 100
     schedule_v3_rotation_id:
       name: rotation_id
       in: path
@@ -3085,7 +3193,7 @@ components:
             queryParamPushdown:
               top:
                 paramName: limit
-                maxValue: 1000
+                maxValue: 100
         create:
           config:
             requestBodyTranslate:
@@ -3102,7 +3210,7 @@ components:
             mediaType: application/json
             openAPIDocKey: '200'
             objectKey: $.schedule
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -3123,11 +3231,11 @@ components:
           - $ref: '#/components/x-stackQL-resources/schedules/methods/list'
         insert:
           - $ref: '#/components/x-stackQL-resources/schedules/methods/create'
-        update:
-          - $ref: '#/components/x-stackQL-resources/schedules/methods/update'
+        update: []
         delete:
           - $ref: '#/components/x-stackQL-resources/schedules/methods/delete'
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/schedules/methods/replace'
     audit_records:
       id: pagerduty.schedules_v3.audit_records
       name: audit_records
@@ -3171,11 +3279,6 @@ components:
             mediaType: application/json
             openAPIDocKey: '200'
             objectKey: $.custom_shifts
-          config:
-            queryParamPushdown:
-              top:
-                paramName: limit
-                maxValue: 100
         create:
           config:
             requestBodyTranslate:
@@ -3192,7 +3295,7 @@ components:
             mediaType: application/json
             openAPIDocKey: '200'
             objectKey: $.custom_shift
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -3213,11 +3316,11 @@ components:
           - $ref: '#/components/x-stackQL-resources/custom_shifts/methods/list'
         insert:
           - $ref: '#/components/x-stackQL-resources/custom_shifts/methods/create'
-        update:
-          - $ref: '#/components/x-stackQL-resources/custom_shifts/methods/update'
+        update: []
         delete:
           - $ref: '#/components/x-stackQL-resources/custom_shifts/methods/delete'
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/custom_shifts/methods/replace'
     overrides:
       id: pagerduty.schedules_v3.overrides
       name: overrides
@@ -3230,11 +3333,6 @@ components:
             mediaType: application/json
             openAPIDocKey: '200'
             objectKey: $.overrides
-          config:
-            queryParamPushdown:
-              top:
-                paramName: limit
-                maxValue: 100
         create:
           config:
             requestBodyTranslate:
@@ -3251,7 +3349,7 @@ components:
             mediaType: application/json
             openAPIDocKey: '200'
             objectKey: $.override
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -3272,11 +3370,11 @@ components:
           - $ref: '#/components/x-stackQL-resources/overrides/methods/list'
         insert:
           - $ref: '#/components/x-stackQL-resources/overrides/methods/create'
-        update:
-          - $ref: '#/components/x-stackQL-resources/overrides/methods/update'
+        update: []
         delete:
           - $ref: '#/components/x-stackQL-resources/overrides/methods/delete'
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/overrides/methods/replace'
     rotations:
       id: pagerduty.schedules_v3.rotations
       name: rotations
@@ -3293,7 +3391,7 @@ components:
             queryParamPushdown:
               top:
                 paramName: limit
-                maxValue: 100
+                maxValue: 1000
         create:
           config:
             requestBodyTranslate:
@@ -3342,7 +3440,7 @@ components:
             queryParamPushdown:
               top:
                 paramName: limit
-                maxValue: 100
+                maxValue: 1000
         create:
           config:
             requestBodyTranslate:
@@ -3359,7 +3457,7 @@ components:
             mediaType: application/json
             openAPIDocKey: '200'
             objectKey: $.event
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -3380,11 +3478,11 @@ components:
           - $ref: '#/components/x-stackQL-resources/events/methods/list'
         insert:
           - $ref: '#/components/x-stackQL-resources/events/methods/create'
-        update:
-          - $ref: '#/components/x-stackQL-resources/events/methods/update'
+        update: []
         delete:
           - $ref: '#/components/x-stackQL-resources/events/methods/delete'
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/events/methods/replace'
 servers:
   - url: https://api.pagerduty.com
     description: PagerDuty REST API v2 (US service region). The EU service region (https://api.eu.pagerduty.com) is documented in NOTES.md - a server variable cannot carry it without becoming a required parameter on every query.

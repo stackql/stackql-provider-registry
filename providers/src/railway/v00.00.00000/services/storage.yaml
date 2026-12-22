@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Storage API
-  description: Volumes, volume instances, backups and backup schedules, point-in-time recovery, and object storage buckets with their credentials.
+  description: Volumes, volume instances, backups and backup schedules, point-in-time recovery, database password resets and rotation progress, read-only public URLs and Postgres HA cluster uptime, and object storage buckets with their credentials.
   version: v00.00.00000
 servers:
   - url: https://backboard.railway.com
@@ -22,7 +22,7 @@ paths:
           jsonPath: $.data.*
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { bucketInstanceDetails(bucketId: "{{ .bucket_id }}" environmentId: "{{ .environment_id }}") { object_count: objectCount size_bytes: sizeBytes } }'
+        query: 'query { bucketInstanceDetails(bucketId: "{{ .bucket_id }}" environmentId: "{{ .environment_id }}") { is_access_suspended: isAccessSuspended object_count: objectCount size_bytes: sizeBytes } }'
       x-stackql-protocol: graphql
       parameters:
         - name: bucket_id
@@ -64,7 +64,7 @@ paths:
           jsonPath: $.data.bucketS3Credentials[*]
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { bucketS3Credentials(bucketId: "{{ .bucket_id }}" environmentId: "{{ .environment_id }}" projectId: "{{ .project_id }}") { access_key_id: accessKeyId bucket_name: bucketName created_at: createdAt endpoint region secret_access_key: secretAccessKey url_style: urlStyle } }'
+        query: 'query { bucketS3Credentials(bucketId: "{{ .bucket_id }}" environmentId: "{{ .environment_id }}" projectId: "{{ .project_id }}" {{ if .read_only }}readOnly: {{ .read_only }} {{ end }}) { access_key_id: accessKeyId bucket_name: bucketName created_at: createdAt endpoint region secret_access_key: secretAccessKey url_style: urlStyle } }'
       x-stackql-protocol: graphql
       parameters:
         - name: bucket_id
@@ -82,6 +82,12 @@ paths:
           required: true
           schema:
             type: string
+        - name: read_only
+          in: query
+          required: false
+          description: 'Get the bucket''s read-only credentials instead: a second key that reads and lists objects and is refused every write and delete. The list is empty when the bucket has none; bucketCredentialsReset with readOnly creates them.'
+          schema:
+            type: boolean
       responses:
         '200':
           description: One row per BucketS3CompatibleCredentials.
@@ -123,12 +129,18 @@ paths:
                   type: string
                 project_id:
                   type: string
+                read_only:
+                  type: string
+                  enum:
+                    - 'true'
+                    - 'false'
+                  description: Reset the bucket's read-only credentials instead and leave its own credentials alone; only the services that reference the read-only credentials are redeployed. On a bucket that has no read-only credentials yet, this creates them in every environment of the bucket. Boolean passed as a string, for example 'true'.
                 redeploy_dependents:
                   type: string
                   enum:
                     - 'true'
                     - 'false'
-                  description: Boolean passed as a string, for example 'true'.
+                  description: Redeploy the services whose variables reference this bucket, so they start using the new credentials. Defaults to true, because a service keeps the revoked key until it is redeployed. Pass false to redeploy them yourself. Boolean passed as a string, for example 'true'.
       responses:
         '200':
           description: The BucketS3CompatibleCredentials the mutation returns.
@@ -200,7 +212,7 @@ paths:
           strategy: page_info
           jsonPath: $.data.project.buckets.pageInfo.endCursor
           terminateOnJsonPath: $.data.project.buckets.pageInfo.hasNextPage
-        query: 'query { project(id: "{{ .project_id }}") { buckets(first: 100{{ .cursor }}) { edges { node { created_at: createdAt deleted_at: deletedAt group_id: groupId id name parent_service_id: parentServiceId project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId updated_at: updatedAt } } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { project(id: "{{ .project_id }}") { buckets(first: 100{{ .cursor }}) { edges { node { created_at: createdAt deleted_at: deletedAt group_id: groupId id name parent_service_id: parentServiceId project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId updated_at: updatedAt } } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: project_id
@@ -272,6 +284,54 @@ paths:
                     properties:
                       bucketUpdate:
                         $ref: '#/components/schemas/Bucket'
+  /graphql/v2?__resource=database_password_rotation_progress&__method=get:
+    post:
+      operationId: database_password_rotation_progress_get
+      summary: Progress of the HA password rotation running for a cluster, or null when none is
+      description: Progress of the HA password rotation running for a cluster, or null when none is. Backed by the Railway GraphQL query databasePasswordRotationProgress.
+      externalDocs:
+        description: Railway public API documentation
+        url: https://docs.railway.com/integrations/api
+      x-stackQL-graphQL:
+        id: railway.storage.database_password_rotation_progress.get
+        url: https://backboard.railway.com/graphql/v2
+        httpVerb: POST
+        responseSelection:
+          jsonPath: $.data.*
+        cursor:
+          jsonPath: $.stackql_gql_get_sentinel
+        query: 'query { databasePasswordRotationProgress(environmentId: "{{ .environment_id }}" {{ if .read_only }}readOnly: {{ .read_only }} {{ end }}serviceId: "{{ .service_id }}") { completed_members: completedMembers error member_service_id: memberServiceId member_service_name: memberServiceName phase } }'
+      x-stackql-protocol: graphql
+      parameters:
+        - name: environment_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: read_only
+          in: query
+          required: false
+          description: Report the change to the cluster's read-only credential that `databasePasswordReset` started with `readOnly`, instead of the password rotation.
+          schema:
+            type: boolean
+        - name: service_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: One DatabasePasswordRotationProgress row.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      databasePasswordRotationProgress:
+                        $ref: '#/components/schemas/DatabasePasswordRotationProgress'
   /graphql/v2?__resource=mysql_pitr_restorable_windows&__method=get:
     post:
       operationId: mysql_pitr_restorable_windows_get
@@ -342,7 +402,7 @@ paths:
                   description: Project containing the cluster (returned in payload).
                 root_service_id:
                   type: string
-                  description: Root service of the HA Postgres cluster.
+                  description: The cluster's primary service (Postgres HA or MySQL HA).
       responses:
         '200':
           description: The TemplateDeployPayload the mutation returns.
@@ -384,7 +444,7 @@ paths:
                   description: Project containing the cluster (returned in payload).
                 root_service_id:
                   type: string
-                  description: Root service of the HA Postgres cluster.
+                  description: The cluster's primary service (Postgres HA or MySQL HA).
       responses:
         '200':
           description: The TemplateDeployPayload the mutation returns.
@@ -554,6 +614,54 @@ paths:
                     properties:
                       pitrHaWorkflowProgress:
                         $ref: '#/components/schemas/PitrHaWorkflowProgress'
+  /graphql/v2?__resource=postgres_ha_cluster_uptimes&__method=get:
+    post:
+      operationId: postgres_ha_cluster_uptimes_get
+      summary: 'One Postgres HA cluster''s uptime SLI over the last N days: its row, its windows, its daily rollups'
+      description: 'One Postgres HA cluster''s uptime SLI over the last N days: its row, its windows, its daily rollups. The cluster is named by any of its member services, since an environment can hold more than one. Errors when the service is not part of a Postgres HA cluster. Backed by the Railway GraphQL query postgresHaClusterUptime.'
+      externalDocs:
+        description: Railway public API documentation
+        url: https://docs.railway.com/integrations/api
+      x-stackQL-graphQL:
+        id: railway.storage.postgres_ha_cluster_uptimes.get
+        url: https://backboard.railway.com/graphql/v2
+        httpVerb: POST
+        responseSelection:
+          jsonPath: $.data.*
+        cursor:
+          jsonPath: $.stackql_gql_get_sentinel
+        query: 'query { postgresHaClusterUptime({{ if .days }}days: {{ .days }} {{ end }}environmentId: "{{ .environment_id }}" serviceId: "{{ .service_id }}") { cluster { availability degraded_minutes: degradedMinutes down_minutes: downMinutes environment_id: environmentId environment_name: environmentName excluded_minutes: excludedMinutes last_redundancy_round: lastRedundancyRound measured_minutes: measuredMinutes platform_down_minutes: platformDownMinutes project_id: projectId project_name: projectName recent redundancy redundancy_measured_minutes: redundancyMeasuredMinutes region root_service_id: rootServiceId root_service_name: rootServiceName unknown_minutes: unknownMinutes up_minutes: upMinutes windows workspace_name: workspaceName } daily { day degraded_minutes: degradedMinutes down_minutes: downMinutes excluded_minutes: excludedMinutes measured_minutes: measuredMinutes redundancy_measured_minutes: redundancyMeasuredMinutes unknown_minutes: unknownMinutes up_minutes: upMinutes } windows { customer_initiated: customerInitiated ended_at: endedAt environment_id: environmentId environment_name: environmentName evidence failure_class: failureClass id minutes project_id: projectId project_name: projectName redundancy_class: redundancyClass root_service_id: rootServiceId sli started_at: startedAt } } }'
+      x-stackql-protocol: graphql
+      parameters:
+        - name: days
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: environment_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: service_id
+          in: path
+          required: true
+          description: Any member service of the cluster.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: One PostgresHaUptimeClusterReport row.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      postgresHaClusterUptime:
+                        $ref: '#/components/schemas/PostgresHaUptimeClusterReport'
   /graphql/v2?__resource=volume_instance_backup_schedules&__method=list:
     post:
       operationId: volume_instance_backup_schedules_list
@@ -810,6 +918,12 @@ paths:
                 - volume_instance_backup_id
                 - volume_instance_id
               properties:
+                destination:
+                  type: string
+                  enum:
+                    - IN_PLACE
+                    - NEW_SERVICE
+                  description: Where the backup is restored. Defaults to IN_PLACE.
                 replica_service_ids:
                   type: array
                   items:
@@ -842,8 +956,8 @@ paths:
   /graphql/v2?__resource=volume_instance_pitr_restore_estimates&__method=get:
     post:
       operationId: volume_instance_pitr_restore_estimates_get
-      summary: Estimated destination-volume scratch a PITR restore of this volume instance to a target would need, and whether it fits the workspace plan's max volume size
-      description: Estimated destination-volume scratch a PITR restore of this volume instance to a target would need, and whether it fits the workspace plan's max volume size. Read-only pre-check the restore dialog calls to warn before a restore that would fill the disk mid-replay; returns null when no estimate can be formed (non-pgBackRest source, incomplete archive creds, or a target before the earliest backup). Backed by the Railway GraphQL query volumeInstancePitrRestoreEstimate.
+      summary: Estimated disk space a point-in-time restore to this target needs, and whether it fits your plan's largest volume
+      description: Estimated disk space a point-in-time restore to this target needs, and whether it fits your plan's largest volume. Returns null when no estimate is available. Backed by the Railway GraphQL query volumeInstancePitrRestoreEstimate.
       externalDocs:
         description: Railway public API documentation
         url: https://docs.railway.com/integrations/api
@@ -861,7 +975,7 @@ paths:
         - name: source_repo_path
           in: query
           required: false
-          description: Multi-history picker's selected archive sub-prefix, matching the restore mutation's argument. Pass null for the source's current history.
+          description: One of the source's backup histories, as listed by the backup history picker. Pass null to use the source's current history.
           schema:
             type: string
         - name: target_timestamp
@@ -879,7 +993,7 @@ paths:
             type: string
       responses:
         '200':
-          description: 'One PitrRestoreScratchEstimate row. Estimated destination-volume scratch a PITR restore to a target needs: the base backup''s data plus every WAL segment replayed from that backup to the target (Postgres holds replayed WAL in pg_wal faster than restartpoints recycle it). A conservative over-estimate for a non-blocking pre-restore warning — not a gate.'
+          description: One PitrRestoreScratchEstimate row. Estimated disk space a point-in-time restore to a target needs, and whether it fits your plan's largest volume. A conservative estimate for the restore dialog's warning.
           content:
             application/json:
               schema:
@@ -906,7 +1020,7 @@ paths:
           jsonPath: $.data.*
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { volumeInstance(id: "{{ .id }}") { created_at: createdAt current_size_mb: currentSizeMB deleted_at: deletedAt environment { can_access: canAccess config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } environment_id: environmentId external_id: externalId id is_pending_deletion: isPendingDeletion mount_path: mountPath region service_id: serviceId size_mb: sizeMB state volume { created_at: createdAt id name project_id: projectId } volume_id: volumeId } }'
+        query: 'query { volumeInstance(id: "{{ .id }}") { created_at: createdAt current_size_mb: currentSizeMB deleted_at: deletedAt environment { can_access: canAccess clearance_caching_turned_off: clearanceCachingTurnedOff clearance_default: clearanceDefault clearance_default_updated_at: clearanceDefaultUpdatedAt clearance_propagated_at: clearancePropagatedAt clearance_propagation_error: clearancePropagationError config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId source_environment_name: sourceEnvironmentName unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } environment_id: environmentId external_id: externalId id is_pending_deletion: isPendingDeletion mount_path: mountPath region service_id: serviceId size_mb: sizeMB state volume { created_at: createdAt id name project_id: projectId } volume_id: volumeId } }'
       x-stackql-protocol: graphql
       parameters:
         - name: id
@@ -945,7 +1059,7 @@ paths:
           strategy: page_info
           jsonPath: $.data.environment.volumeInstances.pageInfo.endCursor
           terminateOnJsonPath: $.data.environment.volumeInstances.pageInfo.hasNextPage
-        query: 'query { environment(id: "{{ .environment_id }}" {{ if .project_id }}projectId: "{{ .project_id }}" {{ end }}) { volumeInstances(first: 100{{ .cursor }}) { edges { node { created_at: createdAt current_size_mb: currentSizeMB deleted_at: deletedAt environment { can_access: canAccess config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } environment_id: environmentId external_id: externalId id is_pending_deletion: isPendingDeletion mount_path: mountPath region service_id: serviceId size_mb: sizeMB state volume { created_at: createdAt id name project_id: projectId } volume_id: volumeId } } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { environment(id: "{{ .environment_id }}" {{ if .project_id }}projectId: "{{ .project_id }}" {{ end }}) { volumeInstances(first: 100{{ .cursor }}) { edges { node { created_at: createdAt current_size_mb: currentSizeMB deleted_at: deletedAt environment { can_access: canAccess clearance_caching_turned_off: clearanceCachingTurnedOff clearance_default: clearanceDefault clearance_default_updated_at: clearanceDefaultUpdatedAt clearance_propagated_at: clearancePropagatedAt clearance_propagation_error: clearancePropagationError config_etag: configEtag created_at: createdAt deleted_at: deletedAt id is_ephemeral: isEphemeral name project_id: projectId source_environment_name: sourceEnvironmentName unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } environment_id: environmentId external_id: externalId id is_pending_deletion: isPendingDeletion mount_path: mountPath region service_id: serviceId size_mb: sizeMB state volume { created_at: createdAt id name project_id: projectId } volume_id: volumeId } } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: environment_id
@@ -1010,7 +1124,7 @@ paths:
                   description: Optional name for the new restored service. Defaults to '<source>-restored-YYYYMMDD-HHMM'.
                 source_repo_path:
                   type: string
-                  description: Opaque identifier for one archive history, from the multi-history picker when the source bucket holds more than one. It scopes both the restore-window pre-check and the restored fork's archive source, treating the selected history as frozen. Pass null to restore the source's current history.
+                  description: One of the source's backup histories, as listed by the backup history picker. Pass null to use the source's current history.
                 target_timestamp:
                   type: string
                   format: date-time
@@ -1184,7 +1298,7 @@ paths:
           strategy: page_info
           jsonPath: $.data.project.volumes.pageInfo.endCursor
           terminateOnJsonPath: $.data.project.volumes.pageInfo.hasNextPage
-        query: 'query { project(id: "{{ .project_id }}") { volumes(first: 100{{ .cursor }}) { edges { node { created_at: createdAt id name project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId } } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { project(id: "{{ .project_id }}") { volumes(first: 100{{ .cursor }}) { edges { node { created_at: createdAt id name project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId } } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: project_id
@@ -1319,6 +1433,9 @@ components:
               type: string
             bot_pr_environments:
               type: boolean
+            clearance_default_for_new_environments:
+              type: boolean
+              description: Whether environments created from now on start with Railway Authentication protecting services that have no setting of their own. Existing environments keep their own default.
             created_at:
               type: string
               format: date-time
@@ -1335,13 +1452,22 @@ components:
               items:
                 type: string
                 enum:
+                  - BUCKET_FORKS
+                  - INBOUND_HOOKS
+                  - LEGACY_CONFIG_AS_CODE
+                  - OTEL_METRICS
                   - PLACEHOLDER
                   - RBS_VOLUMES
+                  - TRACING_AUTO_INSTRUMENTATION
+                  - VERIFIERS
+                  - VM_CONFORMANCE_PROJECT
             focused_pr_environments:
               type: boolean
             id:
               type: string
             is_public:
+              type: boolean
+            is_scratchpad:
               type: boolean
             is_temp_project:
               type: boolean
@@ -1361,12 +1487,6 @@ components:
                 - hobby
                 - pro
                 - trial
-            tracing_enabled:
-              type: boolean
-              description: Whether the project's services are traced by default. A service can override it with its own tracingEnabled.
-            tracing_sample_rate:
-              type: number
-              description: Fraction of client-facing requests the edge traces, 0..1. Null uses Railway's default.
             updated_at:
               type: string
               format: date-time
@@ -1388,6 +1508,9 @@ components:
     BucketInstanceDetails:
       type: object
       properties:
+        is_access_suspended:
+          type: boolean
+          description: 'True while every request to this bucket is refused because its workspace is suspended: a cancelled or unpaid subscription, a hard usage limit reached, or trial or plan credit used up. Null when it cannot be told.'
         object_count:
           type: string
         size_bytes:
@@ -1422,6 +1545,21 @@ components:
         result:
           type: boolean
           description: Value returned by the clearPitrHaWorkflowProgress mutation (Boolean!)
+    DatabasePasswordRotationProgress:
+      type: object
+      properties:
+        completed_members:
+          type: array
+          items:
+            type: string
+        error:
+          type: string
+        member_service_id:
+          type: string
+        member_service_name:
+          type: string
+        phase:
+          type: string
     MysqlPitrRestorableWindow:
       type: object
       properties:
@@ -1570,6 +1708,114 @@ components:
           type: integer
         wal_mb:
           type: integer
+    PostgresHaUptimeClusterReport:
+      type: object
+      properties:
+        cluster:
+          type: object
+          properties:
+            availability:
+              type: number
+            degraded_minutes:
+              type: integer
+            down_minutes:
+              type: integer
+            environment_id:
+              type: string
+            environment_name:
+              type: string
+            excluded_minutes:
+              type: integer
+            last_redundancy_round:
+              type: string
+              description: 'The last local probe round''s redundancy reading, as JSON: the verdict, its class, the reading''s counts (expected/healthy replicas, etcd, HAProxy) and every member''s probe outcome and role. Null until a round has run for the cluster.'
+            measured_minutes:
+              type: integer
+            platform_down_minutes:
+              type: integer
+            project_id:
+              type: string
+            project_name:
+              type: string
+            recent:
+              type: string
+            redundancy:
+              type: number
+            redundancy_measured_minutes:
+              type: integer
+            region:
+              type: string
+            root_service_id:
+              type: string
+              description: The cluster's root Postgres service.
+            root_service_name:
+              type: string
+            unknown_minutes:
+              type: integer
+            up_minutes:
+              type: integer
+            windows:
+              type: integer
+            workspace_name:
+              type: string
+          description: PostgresHaUptimeCluster object
+        daily:
+          type: array
+          items:
+            type: object
+            properties:
+              day:
+                type: string
+              degraded_minutes:
+                type: integer
+              down_minutes:
+                type: integer
+              excluded_minutes:
+                type: integer
+              measured_minutes:
+                type: integer
+              redundancy_measured_minutes:
+                type: integer
+              unknown_minutes:
+                type: integer
+              up_minutes:
+                type: integer
+          description: List of PostgresHaUptimeDay objects
+        windows:
+          type: array
+          items:
+            type: object
+            properties:
+              customer_initiated:
+                type: boolean
+              ended_at:
+                type: string
+              environment_id:
+                type: string
+              environment_name:
+                type: string
+              evidence:
+                type: string
+              failure_class:
+                type: string
+              id:
+                type: string
+              minutes:
+                type: integer
+              project_id:
+                type: string
+              project_name:
+                type: string
+              redundancy_class:
+                type: string
+              root_service_id:
+                type: string
+                description: The cluster's root Postgres service.
+              sli:
+                type: string
+              started_at:
+                type: string
+          description: List of PostgresHaUptimeWindow objects
     TemplateDeployPayload:
       type: object
       properties:
@@ -1596,6 +1842,9 @@ components:
               type: string
             bot_pr_environments:
               type: boolean
+            clearance_default_for_new_environments:
+              type: boolean
+              description: Whether environments created from now on start with Railway Authentication protecting services that have no setting of their own. Existing environments keep their own default.
             created_at:
               type: string
               format: date-time
@@ -1612,13 +1861,22 @@ components:
               items:
                 type: string
                 enum:
+                  - BUCKET_FORKS
+                  - INBOUND_HOOKS
+                  - LEGACY_CONFIG_AS_CODE
+                  - OTEL_METRICS
                   - PLACEHOLDER
                   - RBS_VOLUMES
+                  - TRACING_AUTO_INSTRUMENTATION
+                  - VERIFIERS
+                  - VM_CONFORMANCE_PROJECT
             focused_pr_environments:
               type: boolean
             id:
               type: string
             is_public:
+              type: boolean
+            is_scratchpad:
               type: boolean
             is_temp_project:
               type: boolean
@@ -1638,12 +1896,6 @@ components:
                 - hobby
                 - pro
                 - trial
-            tracing_enabled:
-              type: boolean
-              description: Whether the project's services are traced by default. A service can override it with its own tracingEnabled.
-            tracing_sample_rate:
-              type: number
-              description: Fraction of client-facing requests the edge traces, 0..1. Null uses Railway's default.
             updated_at:
               type: string
               format: date-time
@@ -1681,6 +1933,23 @@ components:
           properties:
             can_access:
               type: boolean
+            clearance_caching_turned_off:
+              type: array
+              items:
+                type: string
+              description: Services whose edge caching was turned off when the Railway Authentication default last turned on.
+            clearance_default:
+              type: boolean
+              description: Whether Railway Authentication protects this environment's services that have no setting of their own.
+            clearance_default_updated_at:
+              type: string
+              format: date-time
+            clearance_propagated_at:
+              type: string
+              format: date-time
+              description: When the current Railway Authentication default last finished reaching every service that inherits it.
+            clearance_propagation_error:
+              type: string
             config_etag:
               type: string
               description: Opaque snapshot token of the environment's IaC-relevant config. Echo it back as baseConfigEtag on environmentApplyChangeSet for optimistic concurrency.
@@ -1698,6 +1967,9 @@ components:
               type: string
             project_id:
               type: string
+            source_environment_name:
+              type: string
+              description: Name of the environment this one was copied from. A project token can read this on its own environment. It does not grant access to the source environment.
             unmerged_changes_count:
               type: integer
             updated_at:
@@ -1878,7 +2150,7 @@ components:
             mediaType: application/json
             transform:
               type: golang_template_json_v0.3.0
-              body: '{"query":"mutation($bucket_id: String!, $environment_id: String!, $project_id: String!, $redeploy_dependents: Boolean) { bucketCredentialsReset(bucketId: $bucket_id, environmentId: $environment_id, projectId: $project_id, redeployDependents: $redeploy_dependents) { access_key_id: accessKeyId bucket_name: bucketName created_at: createdAt endpoint region secret_access_key: secretAccessKey url_style: urlStyle } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "bucket_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"bucket_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "environment_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"environment_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "project_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"project_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "redeploy_dependents" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"redeploy_dependents":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- "" }} }}'
+              body: '{"query":"mutation($bucket_id: String!, $environment_id: String!, $project_id: String!, $read_only: Boolean, $redeploy_dependents: Boolean) { bucketCredentialsReset(bucketId: $bucket_id, environmentId: $environment_id, projectId: $project_id, readOnly: $read_only, redeployDependents: $redeploy_dependents) { access_key_id: accessKeyId bucket_name: bucketName created_at: createdAt endpoint region secret_access_key: secretAccessKey url_style: urlStyle } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "bucket_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"bucket_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "environment_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"environment_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "project_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"project_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "read_only" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"read_only":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "redeploy_dependents" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"redeploy_dependents":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- "" }} }}'
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1912,7 +2184,7 @@ components:
             mediaType: application/json
             transform:
               type: golang_template_json_v0.3.0
-              body: '{"query":"mutation($environment_id: String, $name: String, $project_id: String!) { bucketCreate(input: { environmentId: $environment_id, name: $name, projectId: $project_id }) { created_at: createdAt deleted_at: deletedAt group_id: groupId id name parent_service_id: parentServiceId project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId updated_at: updatedAt } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "environment_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"environment_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "project_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"project_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+              body: '{"query":"mutation($environment_id: String, $name: String, $project_id: String!) { bucketCreate(input: { environmentId: $environment_id, name: $name, projectId: $project_id }) { created_at: createdAt deleted_at: deletedAt group_id: groupId id name parent_service_id: parentServiceId project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId updated_at: updatedAt } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "environment_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"environment_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "project_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"project_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1945,7 +2217,7 @@ components:
             mediaType: application/json
             transform:
               type: golang_template_json_v0.3.0
-              body: '{"query":"mutation($id: String!, $name: String!) { bucketUpdate(id: $id, input: { name: $name }) { created_at: createdAt deleted_at: deletedAt group_id: groupId id name parent_service_id: parentServiceId project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId updated_at: updatedAt } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+              body: '{"query":"mutation($id: String!, $name: String!) { bucketUpdate(id: $id, input: { name: $name }) { created_at: createdAt deleted_at: deletedAt group_id: groupId id name parent_service_id: parentServiceId project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId updated_at: updatedAt } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1962,6 +2234,26 @@ components:
           - $ref: '#/components/x-stackQL-resources/buckets/methods/create'
         update:
           - $ref: '#/components/x-stackQL-resources/buckets/methods/update'
+        delete: []
+        replace: []
+    database_password_rotation_progress:
+      id: railway.storage.database_password_rotation_progress
+      name: database_password_rotation_progress
+      title: Database Password Rotation Progress
+      methods:
+        get:
+          operation:
+            $ref: '#/paths/~1graphql~1v2?__resource=database_password_rotation_progress&__method=get/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.data.databasePasswordRotationProgress
+          x-stackql-protocol: graphql
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/database_password_rotation_progress/methods/get'
+        insert: []
+        update: []
         delete: []
         replace: []
     mysql_pitr_restorable_windows:
@@ -2112,6 +2404,26 @@ components:
         update: []
         delete: []
         replace: []
+    postgres_ha_cluster_uptimes:
+      id: railway.storage.postgres_ha_cluster_uptimes
+      name: postgres_ha_cluster_uptimes
+      title: Postgres Ha Cluster Uptimes
+      methods:
+        get:
+          operation:
+            $ref: '#/paths/~1graphql~1v2?__resource=postgres_ha_cluster_uptimes&__method=get/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.data.postgresHaClusterUptime
+          x-stackql-protocol: graphql
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/postgres_ha_cluster_uptimes/methods/get'
+        insert: []
+        update: []
+        delete: []
+        replace: []
     volume_instance_backup_schedules:
       id: railway.storage.volume_instance_backup_schedules
       name: volume_instance_backup_schedules
@@ -2246,7 +2558,7 @@ components:
             mediaType: application/json
             transform:
               type: golang_template_json_v0.3.0
-              body: '{"query":"mutation($replica_service_ids: [String!], $volume_instance_backup_id: String!, $volume_instance_id: String!, $wipe_service_ids: [String!]) { volumeInstanceBackupRestore(replicaServiceIds: $replica_service_ids, volumeInstanceBackupId: $volume_instance_backup_id, volumeInstanceId: $volume_instance_id, wipeServiceIds: $wipe_service_ids) { archive_continuity_unverified_reason: archiveContinuityUnverifiedReason archive_continuity_verified: archiveContinuityVerified workflow_id: workflowId } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "replica_service_ids" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"replica_service_ids":{{ if eq (kindOf $v) "string" }}{{ $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "volume_instance_backup_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"volume_instance_backup_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "volume_instance_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"volume_instance_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "wipe_service_ids" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"wipe_service_ids":{{ if eq (kindOf $v) "string" }}{{ $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- "" }} }}'
+              body: '{"query":"mutation($destination: VolumeInstanceBackupRestoreDestination, $replica_service_ids: [String!], $volume_instance_backup_id: String!, $volume_instance_id: String!, $wipe_service_ids: [String!]) { volumeInstanceBackupRestore(destination: $destination, replicaServiceIds: $replica_service_ids, volumeInstanceBackupId: $volume_instance_backup_id, volumeInstanceId: $volume_instance_id, wipeServiceIds: $wipe_service_ids) { archive_continuity_unverified_reason: archiveContinuityUnverifiedReason archive_continuity_verified: archiveContinuityVerified workflow_id: workflowId } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "destination" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"destination":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "replica_service_ids" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"replica_service_ids":{{ if eq (kindOf $v) "string" }}{{ $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "volume_instance_backup_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"volume_instance_backup_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "volume_instance_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"volume_instance_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "wipe_service_ids" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"wipe_service_ids":{{ if eq (kindOf $v) "string" }}{{ $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- "" }} }}'
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2379,7 +2691,7 @@ components:
             mediaType: application/json
             transform:
               type: golang_template_json_v0.3.0
-              body: '{"query":"mutation($environment_id: String, $mount_path: String!, $project_id: String!, $region: String, $service_id: String) { volumeCreate(input: { environmentId: $environment_id, mountPath: $mount_path, projectId: $project_id, region: $region, serviceId: $service_id }) { created_at: createdAt id name project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "environment_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"environment_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "mount_path" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"mount_path":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "project_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"project_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "region" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"region":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "service_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"service_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+              body: '{"query":"mutation($environment_id: String, $mount_path: String!, $project_id: String!, $region: String, $service_id: String) { volumeCreate(input: { environmentId: $environment_id, mountPath: $mount_path, projectId: $project_id, region: $region, serviceId: $service_id }) { created_at: createdAt id name project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "environment_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"environment_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "mount_path" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"mount_path":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "project_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"project_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "region" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"region":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "service_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"service_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -2434,7 +2746,7 @@ components:
             mediaType: application/json
             transform:
               type: golang_template_json_v0.3.0
-              body: '{"query":"mutation($name: String, $volume_id: String!) { volumeUpdate(input: { name: $name }, volumeId: $volume_id) { created_at: createdAt id name project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType tracing_enabled: tracingEnabled tracing_sample_rate: tracingSampleRate updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "volume_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"volume_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+              body: '{"query":"mutation($name: String, $volume_id: String!) { volumeUpdate(input: { name: $name }, volumeId: $volume_id) { created_at: createdAt id name project { base_environment_id: baseEnvironmentId bot_pr_environments: botPrEnvironments clearance_default_for_new_environments: clearanceDefaultForNewEnvironments created_at: createdAt deleted_at: deletedAt description expired_at: expiredAt feature_flags: featureFlags focused_pr_environments: focusedPrEnvironments id is_public: isPublic is_scratchpad: isScratchpad is_temp_project: isTempProject name pr_deploys: prDeploys primary_environment_id: primaryEnvironmentId subscription_plan_limit: subscriptionPlanLimit subscription_type: subscriptionType updated_at: updatedAt viewer_role: viewerRole workspace_id: workspaceId } project_id: projectId } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "volume_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"volume_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
           response:
             mediaType: application/json
             openAPIDocKey: '200'

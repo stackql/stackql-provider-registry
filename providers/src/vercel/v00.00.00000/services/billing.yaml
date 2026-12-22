@@ -6,7 +6,7 @@ info:
 paths:
   /v1/billing/charges:
     get:
-      description: 'Returns the billing charge data in FOCUS v1.3 JSONL format for a specified Vercel team, within a date range specified by `from` and `to` query parameters. Supports 1-day granularity with a maximum date range of 1 year. The response is streamed as newline-delimited JSON (JSONL) and can be optionally compressed with gzip if the `Accept-Encoding: gzip` header is provided. This is only available for Owner, Member, Developer, Security, Billing, and Enterprise Viewer roles for the supplied team.'
+      description: 'Returns the billing charge data in FOCUS v1.3 JSONL format for a specified Vercel team, within a date range specified by `from` and `to` query parameters. Supports 1-day granularity with a maximum date range of 1 year. Each charge covers one day starting at midnight in America/Los_Angeles, so `ChargePeriodStart` is 08:00 UTC in winter and 07:00 UTC in summer. The response is streamed as newline-delimited JSON (JSONL) and can be optionally compressed with gzip if the `Accept-Encoding: gzip` header is provided. Returns 200 with an empty body if a paid team or organization has no recorded charges in the requested range. If you expected charges, check the team (`teamId` or `slug`) or organization (`orgId`) you selected. `SkuId` is the stable product ID. For unmapped items, it is derived from the item identifier. Days with no cost and no usage for a product are omitted. `ServiceCategory` is the closest FOCUS service category, and `x_ServiceCategory` is the Vercel product category. `BillingAccountId` and `BillingAccountName` are the account that is invoiced: the organization for a team in an organization with Enterprise teams, otherwise the team. `SubAccountId` and `SubAccountName` are the team. With `orgId` instead of a team, returns a row per team and product in an organization with Enterprise teams, plus Organization (unallocated) rows for spend no single team used; this requires the OrgAdmin or OrgViewer role. A team in such an organization, including the one that holds its subscription, gets only its own rows. Those rows are not split by region or project, and `x_CostAttribution` marks how cost was split between teams. This is only available for Owner, Member, Developer, Security, Billing, and Enterprise Viewer roles for the supplied team. Requests are rate limited per team; the `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` response headers report the current limit. Returns a 503 with a `Retry-After` header, in seconds, when billing data is temporarily unavailable. The error code is `billing_data_rate_limited` when the billing provider is rate limiting requests and `billing_data_unavailable` when it is unreachable or failing. Retry after the given delay.'
       operationId: listBillingCharges
       security:
         - bearerToken: []
@@ -15,19 +15,37 @@ paths:
         - billing
       responses:
         '200':
-          description: ''
+          description: One FOCUS charge per line as JSONL, or an empty body if no charges match.
           content:
             application/jsonl:
               schema:
                 properties:
                   BilledCost:
                     type: number
-                    description: Charge amount serving as the basis for invoicing
+                    description: 'Charge amount serving as the basis for invoicing: the part of the charge not covered by commitment credits'
+                    example: 2.5
+                  BillingAccountId:
+                    type: string
+                    description: 'The account that is invoiced: the organization ID for a team in an organization with Enterprise teams, otherwise the team ID.'
+                    example: team_nLlpyC6REAqxydlFKbrMDlud
+                  BillingAccountName:
+                    type: string
+                    description: Name of the invoiced organization or team
+                    example: Acme
                   BillingCurrency:
                     type: string
                     enum:
                       - USD
                     description: Currency used for billing (ISO 4217)
+                    example: USD
+                  BillingPeriodEnd:
+                    type: string
+                    description: Exclusive end of the invoice period the charge falls in (ISO 8601 UTC)
+                    example: '2025-02-01T08:00:00.000Z'
+                  BillingPeriodStart:
+                    type: string
+                    description: Inclusive start of the invoice period the charge falls in (ISO 8601 UTC). Monthly periods stepped from the billed team's current billing period, or calendar months in America/Los_Angeles when it has none.
+                    example: '2025-01-01T08:00:00.000Z'
                   ChargeCategory:
                     type: string
                     enum:
@@ -36,33 +54,107 @@ paths:
                       - Purchase
                       - Tax
                       - Usage
-                    description: Classification of the charge
-                  ChargePeriodStart:
+                    description: Classification of the charge. `Usage` for measured consumption; `Purchase` for flat-fee or licensed charges without a consumption unit.
+                    example: Usage
+                  ChargeClass:
+                    nullable: true
                     type: string
-                    description: Inclusive start of the charge period (ISO 8601 UTC)
+                    enum:
+                      - Correction
+                      - null
+                    description: '`Correction` marks a row that corrects a previously invoiced billing period. No row does, so this is always null.'
+                    example: null
+                  ChargeDescription:
+                    type: string
+                    description: Short description of the charge. The service name.
+                    example: Edge Requests
                   ChargePeriodEnd:
                     type: string
                     description: Exclusive end of the charge period (ISO 8601 UTC) - Required in v1.3
+                    example: '2025-01-02T08:00:00.000Z'
+                  ChargePeriodStart:
+                    type: string
+                    description: Inclusive start of the charge period (ISO 8601 UTC). Each period is one day starting at midnight in America/Los_Angeles, so 08:00 UTC in winter and 07:00 UTC in summer.
+                    example: '2025-01-01T08:00:00.000Z'
                   ConsumedQuantity:
                     nullable: true
                     type: number
-                    description: Volume of resource consumed. Null when a charge does not involve measurable consumption quantity.
+                    description: Volume of resource consumed. Null when ChargeCategory is not `Usage`; always paired with a non-null ConsumedUnit.
+                    example: 6250000
                   ConsumedUnit:
                     nullable: true
                     type: string
                     description: Unit of measurement for consumed quantity. Null when the charge is not measured in units.
+                    example: Requests
+                  ContractedCost:
+                    type: number
+                    description: Cost of the charge at the contracted price, before commitment credits are applied. Equal to `EffectiveCost`.
+                    example: 12.5
                   EffectiveCost:
                     type: number
-                    description: Amortized cost representation including discounts, pre-commitment credit purchase amount, etc.
+                    description: Cost of the charge including the portion covered by commitment credits
+                    example: 12.5
+                  HostProviderName:
+                    type: string
+                    enum:
+                      - Vercel
+                    description: Always `Vercel`
+                    example: Vercel
+                  InvoiceIssuerName:
+                    type: string
+                    enum:
+                      - Vercel
+                    description: Always `Vercel`
+                    example: Vercel
+                  ListCost:
+                    type: number
+                    description: Cost of the charge before commitment credits are applied. Equal to `EffectiveCost`, since no separate list price is published per charge.
+                    example: 12.5
+                  PricingCategory:
+                    type: string
+                    enum:
+                      - Committed
+                      - Dynamic
+                      - Other
+                      - Standard
+                    description: '`Committed` when commitment credits cover the charge, `Other` when part or all of it is billed instead, such as overage beyond the commitment, and `Standard` for teams without a commitment.'
+                    example: Other
+                  PricingCurrency:
+                    type: string
+                    enum:
+                      - USD
+                    description: Pricing currency (ISO 4217). Always `USD`, including when `PricingUnit` is `MIUs`.
+                    example: USD
+                  PricingQuantity:
+                    type: number
+                    description: Gross cost of the charge before commitment credits are applied, in `PricingUnit`
+                    example: 12.5
+                  PricingUnit:
+                    type: string
+                    description: 'Unit of `PricingQuantity`: `USD`, or `MIUs` for Enterprise contracts priced in Managed Infrastructure Units'
+                    example: USD
+                  ProviderName:
+                    type: string
+                    enum:
+                      - Vercel
+                    description: Always `Vercel`. Deprecated in FOCUS v1.3 but still required.
+                    example: Vercel
+                  PublisherName:
+                    type: string
+                    enum:
+                      - Vercel
+                    description: Always `Vercel`. Deprecated in FOCUS v1.3 but still required.
+                    example: Vercel
                   RegionId:
+                    nullable: true
                     type: string
-                    description: Provider-assigned region identifier
+                    description: Provider-assigned region identifier. Null when the charge is not split by region.
+                    example: iad1
                   RegionName:
+                    nullable: true
                     type: string
-                    description: Display name for the region
-                  ServiceName:
-                    type: string
-                    description: Display name for the service/product
+                    description: Display name for the region. Null when `RegionId` is null or has no name.
+                    example: Washington, D.C., USA
                   ServiceCategory:
                     type: string
                     enum:
@@ -85,47 +177,102 @@ paths:
                       - Security
                       - Storage
                       - Web
-                    description: High-level category of the service
+                    description: FOCUS category of the service. `Other` for services without a closer FOCUS category. The Vercel category is in `x_ServiceCategory`.
+                    example: Networking
+                  ServiceName:
+                    type: string
+                    description: Display name for the service/product
+                    example: Edge Requests
                   ServiceProviderName:
                     type: string
                     description: Entity making the resource/service available for purchase (v1.3)
+                    example: Vercel
+                  SkuId:
+                    type: string
+                    description: Stable identifier for the charged product or item
+                    example: prod_01jvt9p8hmecssvt0bbmvc9wan
+                  SkuPriceId:
+                    type: string
+                    description: Identifier for the price applied to the charge. Equal to `SkuId`, which FOCUS allows.
+                    example: prod_01jvt9p8hmecssvt0bbmvc9wan
+                  SubAccountId:
+                    nullable: true
+                    type: string
+                    description: Vercel team the charge belongs to. Null on an org root's Organization (unallocated) rows, which no single team used.
+                    example: team_nLlpyC6REAqxydlFKbrMDlud
+                  SubAccountName:
+                    nullable: true
+                    type: string
+                    description: Team name, or `Organization (unallocated)`
+                    example: Acme
+                  SubAccountType:
+                    nullable: true
+                    type: string
+                    enum:
+                      - Team
+                      - null
+                    description: '`Team`, or null on Organization (unallocated) rows'
+                    example: Team
                   Tags:
                     additionalProperties:
                       type: string
                     type: object
                     description: Charge metadata including the Vercel ProjectId and ProjectName information
-                  PricingCategory:
+                    example:
+                      ProjectId: prj_12HKQaOmR5t5Uy6vdcQsNIiZgHGB
+                      ProjectName: my-app
+                  x_CostAttribution:
+                    nullable: true
                     type: string
                     enum:
-                      - Committed
-                      - Dynamic
-                      - Other
-                      - Standard
-                    description: Pricing model used for the charge.
-                  PricingCurrency:
+                      - calibrated_estimate
+                      - uncalibrated_estimate
+                      - null
+                    description: How the row's cost was split between teams. `uncalibrated_estimate` divides billed usage by each team's usage share; `calibrated_estimate` also scales each team to its rated cycle subtotal. Null on rows not split between teams. Product and day totals are billed amounts either way.
+                    example: null
+                  x_ServiceCategory:
+                    nullable: true
                     type: string
-                    enum:
-                      - USD
-                  PricingQuantity:
-                    type: number
-                  PricingUnit:
-                    type: string
+                    description: Vercel product category, such as `Vercel Functions`. Null when the product has none.
+                    example: Vercel Delivery Network
                 required:
                   - BilledCost
+                  - BillingAccountId
+                  - BillingAccountName
                   - BillingCurrency
+                  - BillingPeriodEnd
+                  - BillingPeriodStart
                   - ChargeCategory
+                  - ChargeClass
+                  - ChargeDescription
                   - ChargePeriodEnd
                   - ChargePeriodStart
                   - ConsumedQuantity
                   - ConsumedUnit
+                  - ContractedCost
                   - EffectiveCost
+                  - HostProviderName
+                  - InvoiceIssuerName
+                  - ListCost
                   - PricingCategory
                   - PricingCurrency
                   - PricingQuantity
                   - PricingUnit
+                  - ProviderName
+                  - PublisherName
+                  - RegionId
+                  - RegionName
+                  - ServiceCategory
                   - ServiceName
                   - ServiceProviderName
+                  - SkuId
+                  - SkuPriceId
+                  - SubAccountId
+                  - SubAccountName
+                  - SubAccountType
                   - Tags
+                  - x_CostAttribution
+                  - x_ServiceCategory
                 type: object
                 description: Extension of the base schema for Focus charges. Includes pricing information for all customers.
         '400':
@@ -133,15 +280,17 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
         '404':
           description: ''
         '410':
           description: ''
+        '429':
+          description: Too many requests for this team. Retry after the time in the `X-RateLimit-Reset` header.
         '500':
-          description: ''
+          description: An internal error occurred. Retry with backoff.
         '503':
-          description: ''
+          description: The service or its billing data is temporarily unavailable. Retry with backoff, after the `Retry-After` header when it is present.
       parameters:
         - name: from
           description: Inclusive start of the date range as an ISO 8601 date-time string in UTC.
@@ -159,6 +308,14 @@ paths:
             type: string
             description: Exclusive end of the date range as an ISO 8601 date-time string in UTC.
             example: '2025-01-31T00:00:00.000Z'
+        - name: orgId
+          description: The Organization identifier. Returns charges for every team in the organization, split by team, instead of a single team. Cannot be combined with `teamId` or `slug`. Requires the OrgAdmin or OrgViewer role.
+          in: query
+          required: false
+          schema:
+            type: string
+            description: The Organization identifier. Returns charges for every team in the organization, split by team, instead of a single team. Cannot be combined with `teamId` or `slug`. Requires the OrgAdmin or OrgViewer role.
+            example: org_123
         - description: The Team identifier to perform the request on behalf of.
           in: query
           name: teamId
@@ -180,102 +337,9 @@ paths:
               --header 'Authorization: Bearer <token>' \
               --header 'Accept-Encoding: gzip' \
               --compressed
-  /v1/billing/contract-commitments:
-    get:
-      description: Returns commitment allocations per contract period in FOCUS v1.3 JSONL format for a specified Vercel team. The response is streamed as newline-delimited JSON (JSONL). This endpoint is only applicable to Enterprise Vercel customers. An empty response is returned for non-Enterprise (Pro/Flex) customers.
-      operationId: listContractCommitments
-      security:
-        - bearerToken: []
-      summary: List FOCUS contract commitments
-      tags:
-        - billing
-      responses:
-        '200':
-          description: ''
-          content:
-            application/jsonl:
-              schema:
-                properties:
-                  ContractCommitmentCategory:
-                    type: string
-                    enum:
-                      - Spend
-                      - Usage
-                    description: Highest-level classification of the contract commitment. 'Spend' for Pro ($20/month), 'Usage' for Enterprise (MIU allocation).
-                  ContractCommitmentCost:
-                    type: number
-                    description: 'Monetary value of the contract commitment (in BillingCurrency). Required when ContractCommitmentCategory is ''Spend''. For Pro: 20 (USD)'
-                  ContractCommitmentDescription:
-                    type: string
-                    description: Self-contained summary of the contract commitment's terms
-                  ContractCommitmentId:
-                    type: string
-                    description: Unique identifier for a single contract term within a contract. Maps to specific commitment period or allocation ID.
-                  ContractCommitmentPeriodStart:
-                    type: string
-                    description: Inclusive start of the commitment term period (ISO 8601 UTC)
-                  ContractCommitmentPeriodEnd:
-                    type: string
-                    description: Exclusive end of the commitment term period (ISO 8601 UTC)
-                  ContractCommitmentQuantity:
-                    type: number
-                    description: 'Amount associated with the commitment (in ContractCommitmentUnit). Required when ContractCommitmentCategory is ''Usage''. For Enterprise: MIU allocation amount.'
-                  ContractCommitmentType:
-                    type: string
-                    description: Service-provider-assigned name identifying the commitment type. 'Pro' or 'Enterprise' for Vercel.
-                  ContractCommitmentUnit:
-                    type: string
-                    description: Measurement unit for ContractCommitmentQuantity. 'MIUs' for Enterprise, 'USD' for Pro spend commitments.
-                  ContractId:
-                    type: string
-                    description: Service-provider-assigned identifier for a contract. Maps to Orb Subscription ID for Vercel.
-                  ContractPeriodStart:
-                    type: string
-                    description: Inclusive start of the overall contract period (ISO 8601 UTC)
-                  ContractPeriodEnd:
-                    type: string
-                    description: Exclusive end of the overall contract period (ISO 8601 UTC)
-                  BillingCurrency:
-                    type: string
-                required:
-                  - BillingCurrency
-                  - ContractCommitmentCategory
-                  - ContractCommitmentId
-                  - ContractCommitmentPeriodEnd
-                  - ContractCommitmentPeriodStart
-                  - ContractCommitmentType
-                  - ContractCommitmentUnit
-                  - ContractId
-                  - ContractPeriodEnd
-                  - ContractPeriodStart
-                type: object
-                description: 'Contract commitment information describing terms within a contract. New in FOCUS v1.3 - tracks commitment terms separate from cost/usage rows. For Vercel: - Pro: $20 monthly spend commitment - Enterprise: MIU allocation per period (usage commitment)'
-        '400':
-          description: ''
-        '401':
-          description: The request is not authorized.
-        '403':
-          description: You do not have permission to access this resource.
-        '404':
-          description: ''
-        '410':
-          description: ''
-      parameters:
-        - description: The Team identifier to perform the request on behalf of.
-          in: query
-          name: teamId
-          schema:
-            type: string
-            example: team_1a2b3c4d5e6f7g8h9i0j1k2l
-        - description: The Team slug to perform the request on behalf of.
-          in: query
-          name: slug
-          schema:
-            type: string
-            example: my-team-url-slug
   /v1/billing/buy:
     post:
-      description: Purchases credits for a Vercel team using the default payment method on file. The purchase is charged immediately via Stripe invoice. Supported credit types are `v0`, `gateway`, and `agent`. The `amount` field specifies the number of credits to purchase and must be a positive integer. An optional `source` query parameter can be provided to identify the caller. Defaults to `api` if not specified. This is only available for Owner, Member, Developer, Security, and Billing roles for the supplied team.
+      description: Purchases credits for a Vercel team using the default payment method on file. The purchase is charged immediately via Stripe invoice. Supported credit types are `v0`, `gateway`, and `agent`. The `amount` field specifies the number of credits to purchase and must be a positive integer. An optional `source` query parameter can be provided to identify the caller. Defaults to `api` if not specified. This is only available for Owner, Member, Developer, Security, and Billing roles for the supplied team. Pro subscription purchases additionally require permission to update the team's plan, and AI Gateway credit purchases require permission to create AI Gateway credits.
       operationId: buyCredits
       security:
         - bearerToken: []
@@ -295,9 +359,6 @@ paths:
                     type: string
                   purchaseIntent:
                     properties:
-                      id:
-                        type: string
-                        description: The unique ID of a Purchase Intent. Uses the format `pur_*`
                       configuration:
                         oneOf:
                           - properties:
@@ -384,17 +445,6 @@ paths:
                           - properties:
                               options:
                                 properties:
-                                  effectiveDate:
-                                    oneOf:
-                                      - type: string
-                                        description: The effective date of the plan change (opaque JSON object)
-                                      - type: string
-                                        enum:
-                                          - end_of_subscription_term
-                                          - immediate
-                                  orbSubscriptionId:
-                                    type: string
-                                    description: The ID of the Orb subscription to change
                                   alignBillingWithPlanChangeDate:
                                     type: boolean
                                     enum:
@@ -404,9 +454,20 @@ paths:
                                   couponRedemptionCode:
                                     type: string
                                     description: The coupon redemption code to apply to the plan change
+                                  effectiveDate:
+                                    oneOf:
+                                      - type: string
+                                        description: The effective date of the plan change (opaque JSON object)
+                                      - type: string
+                                        enum:
+                                          - end_of_subscription_term
+                                          - immediate
                                   externalPlanId:
                                     type: string
                                     description: The ID of the external plan to change to
+                                  orbSubscriptionId:
+                                    type: string
+                                    description: The ID of the Orb subscription to change
                                   replacePrices:
                                     items:
                                       properties:
@@ -447,8 +508,35 @@ paths:
                             description: The configuration for a credit purchase
                           - properties:
                               options:
-                                type: string
-                                description: (opaque JSON object)
+                                properties:
+                                  add:
+                                    items: {}
+                                    type: array
+                                    description: The price intervals to add to the subscription
+                                  addAdjustments:
+                                    items: {}
+                                    type: array
+                                    description: The adjustment intervals to add to the subscription
+                                  allowInvoiceCreditOrVoid:
+                                    type: boolean
+                                    enum:
+                                      - false
+                                      - true
+                                    description: Whether to allow invoice credit or void
+                                  edit:
+                                    items: {}
+                                    type: array
+                                    description: The price intervals to edit on the subscription
+                                  editAdjustments:
+                                    items: {}
+                                    type: array
+                                    description: The adjustment intervals to edit on the subscription
+                                  orbSubscriptionId:
+                                    type: string
+                                    description: The ID of the Orb subscription to modify price intervals for
+                                required:
+                                  - orbSubscriptionId
+                                type: object
                               output:
                                 properties:
                                   pendingSubscriptionChangeId:
@@ -470,9 +558,6 @@ paths:
                           - properties:
                               options:
                                 properties:
-                                  externalPlanId:
-                                    type: string
-                                    description: The external plan ID of the Orb plan to subscribe to
                                   addPrices:
                                     items:
                                       oneOf:
@@ -497,6 +582,9 @@ paths:
                                   couponRedemptionCode:
                                     type: string
                                     description: The coupon redemption code to apply to the subscription
+                                  externalPlanId:
+                                    type: string
+                                    description: The external plan ID of the Orb plan to subscribe to
                                   initialPhaseOrder:
                                     type: number
                                     description: The initial phase order to use for the subscription
@@ -562,53 +650,38 @@ paths:
                           - properties:
                               options:
                                 properties:
-                                  orbCustomerId:
-                                    type: string
-                                    description: The ID of the Orb customer to create
-                                  orbExternalCustomerId:
-                                    type: string
-                                    description: The external ID of the Orb customer to create
-                                  orbExternalPlanId:
-                                    type: string
-                                    description: The external ID of the Orb plan to create
-                                  orbPlanId:
-                                    type: string
-                                    description: The ID of the Orb plan to create
-                                  orbSubscriptionId:
-                                    type: string
-                                    description: The ID of the Orb subscription to create
                                   lineItems:
                                     items:
                                       properties:
-                                        id:
-                                          type: string
-                                          description: The ID of the line item
                                         description:
                                           type: string
                                           description: The description of the line item
+                                        id:
+                                          type: string
+                                          description: The ID of the line item
+                                        metadata:
+                                          additionalProperties:
+                                            type: string
+                                          type: object
+                                          description: Optional metadata for the line item
                                         name:
                                           type: string
                                           description: The name of the line item
+                                        productAlias:
+                                          type: string
+                                          description: The alias of the product being purchased
                                         productId:
                                           type: string
                                           description: The ID of the product being purchased
                                         quantity:
                                           type: string
                                           description: The quantity of the line item
-                                        unitAmount:
-                                          type: string
-                                          description: The unit amount of the line item
-                                        metadata:
-                                          additionalProperties:
-                                            type: string
-                                          type: object
-                                          description: Optional metadata for the line item
-                                        productAlias:
-                                          type: string
-                                          description: The alias of the product being purchased
                                         refund:
                                           type: string
                                           description: The amount of the line item that has been refunded
+                                        unitAmount:
+                                          type: string
+                                          description: The unit amount of the line item
                                       required:
                                         - description
                                         - id
@@ -620,9 +693,24 @@ paths:
                                       description: The line items that make up the Purchase Intent.
                                     type: array
                                     description: The line items that make up the Purchase Intent.
+                                  orbCustomerId:
+                                    type: string
+                                    description: The ID of the Orb customer to create
+                                  orbExternalCustomerId:
+                                    type: string
+                                    description: The external ID of the Orb customer to create
+                                  orbExternalPlanId:
+                                    type: string
+                                    description: The external ID of the Orb plan to create
                                   orbPendingSubscriptionChangeId:
                                     type: string
                                     description: The ID of the pending subscription change
+                                  orbPlanId:
+                                    type: string
+                                    description: The ID of the Orb plan to create
+                                  orbSubscriptionId:
+                                    type: string
+                                    description: The ID of the Orb subscription to create
                                 required:
                                   - orbCustomerId
                                   - orbExternalCustomerId
@@ -648,79 +736,205 @@ paths:
                             description: The configuration for a credit purchase
                           - properties:
                               options:
-                                properties:
-                                  planId:
-                                    type: string
-                                    description: The ID of the plan to subscribe to
-                                  fromPlan:
-                                    properties:
-                                      currentCycleEndDate:
-                                        type: string
-                                        description: The end of the current plan billing cycle
-                                      orbSubscriptionId:
-                                        type: string
-                                        description: The Orb subscription ID currently active for the owner on the source plan
+                                oneOf:
+                                  - properties:
+                                      fromPlan:
+                                        properties:
+                                          additionalSubscriptions:
+                                            items:
+                                              properties:
+                                                currentCycleEndDate:
+                                                  type: string
+                                                  description: The end of the additional source subscription billing cycle
+                                                orbSubscriptionId:
+                                                  type: string
+                                                  description: The additional source Orb subscription ID
+                                                planId:
+                                                  type: string
+                                                  description: The ID of the plan assigned to the additional source subscription
+                                              required:
+                                                - currentCycleEndDate
+                                                - orbSubscriptionId
+                                                - planId
+                                              type: object
+                                              description: Additional source subscriptions replaced by this purchase
+                                            type: array
+                                            description: Additional source subscriptions replaced by this purchase
+                                          currentCycleEndDate:
+                                            type: string
+                                            description: The end of the current plan billing cycle
+                                          orbSubscriptionId:
+                                            type: string
+                                            description: The Orb subscription ID currently active for the owner on the source plan
+                                          planId:
+                                            type: string
+                                            description: The ID of the plan currently assigned
+                                          planItemPrices:
+                                            items:
+                                              properties:
+                                                planItemId:
+                                                  type: string
+                                                  description: The ID of the plan item to set the price for
+                                                price:
+                                                  properties:
+                                                    model:
+                                                      type: string
+                                                      enum:
+                                                        - unit
+                                                    unitAmount:
+                                                      type: string
+                                                      description: The non-negative per-unit USD amount, with at most two decimal places
+                                                  required:
+                                                    - model
+                                                    - unitAmount
+                                                  type: object
+                                                  description: The absolute price that replaces the plan item price, after any rate variant
+                                              required:
+                                                - planItemId
+                                                - price
+                                              type: object
+                                              description: The current plan item price overrides
+                                            type: array
+                                            description: The current plan item price overrides
+                                          planItemQuantities:
+                                            items:
+                                              properties:
+                                                planItemId:
+                                                  type: string
+                                                  description: The ID of the current plan item to set the quantity for
+                                                quantity:
+                                                  type: number
+                                                  description: The nonnegative integer quantity for the current plan item
+                                                resourceIds:
+                                                  items:
+                                                    type: string
+                                                  type: array
+                                                  description: The resource IDs associated with the current plan item quantity
+                                              required:
+                                                - planItemId
+                                                - quantity
+                                              type: object
+                                              description: The current plan item quantities
+                                            type: array
+                                            description: The current plan item quantities
+                                          rateVariantKey:
+                                            type: string
+                                            description: The rate variant currently assigned
+                                        required:
+                                          - currentCycleEndDate
+                                          - orbSubscriptionId
+                                          - planId
+                                        type: object
+                                        description: The current plan being replaced by this purchase
                                       planId:
                                         type: string
-                                        description: The ID of the plan currently assigned
+                                        description: The ID of the plan to subscribe to
+                                      planItemPrices:
+                                        items:
+                                          properties:
+                                            planItemId:
+                                              type: string
+                                              description: The ID of the plan item to set the price for
+                                            price:
+                                              properties:
+                                                model:
+                                                  type: string
+                                                  enum:
+                                                    - unit
+                                                unitAmount:
+                                                  type: string
+                                                  description: The non-negative per-unit USD amount, with at most two decimal places
+                                              required:
+                                                - model
+                                                - unitAmount
+                                              type: object
+                                              description: The absolute price that replaces the plan item price, after any rate variant
+                                          required:
+                                            - planItemId
+                                            - price
+                                          type: object
+                                          description: The plan item prices to set for the subscription, independent of quantities
+                                        type: array
+                                        description: The plan item prices to set for the subscription, independent of quantities
                                       planItemQuantities:
                                         items:
                                           properties:
                                             planItemId:
                                               type: string
-                                              description: The ID of the current plan item to set the quantity for
+                                              description: The ID of the plan item to set the quantity for
                                             quantity:
                                               type: number
-                                              description: The nonnegative integer quantity for the current plan item
+                                              description: The nonnegative integer quantity for the plan item
                                             resourceIds:
                                               items:
                                                 type: string
                                               type: array
-                                              description: The resource IDs associated with the current plan item quantity
+                                              description: The resource IDs to associate with the plan item quantity
                                           required:
                                             - planItemId
                                             - quantity
                                           type: object
-                                          description: The current plan item quantities
+                                          description: The plan item quantities to set for the subscription
                                         type: array
-                                        description: The current plan item quantities
+                                        description: The plan item quantities to set for the subscription
                                       rateVariantKey:
                                         type: string
-                                        description: The rate variant currently assigned
+                                        description: The rate variant key to apply to the subscription
+                                      transition:
+                                        properties:
+                                          type:
+                                            type: string
+                                            enum:
+                                              - restart_cycle
+                                        required:
+                                          - type
+                                        type: object
+                                        description: Replacement billing-cycle policy. Defaults to restart_cycle.
                                     required:
-                                      - currentCycleEndDate
-                                      - orbSubscriptionId
                                       - planId
                                     type: object
-                                    description: The current plan being replaced by this purchase
-                                  planItemQuantities:
-                                    items:
-                                      properties:
-                                        planItemId:
-                                          type: string
-                                          description: The ID of the plan item to set the quantity for
-                                        quantity:
-                                          type: number
-                                          description: The nonnegative integer quantity for the plan item
-                                        resourceIds:
-                                          items:
+                                    description: Restart-cycle purchase options
+                                  - properties:
+                                      fromPlan:
+                                        properties:
+                                          orbSubscriptionId:
                                             type: string
-                                          type: array
-                                          description: The resource IDs to associate with the plan item quantity
-                                      required:
-                                        - planItemId
-                                        - quantity
-                                      type: object
-                                      description: The plan item quantities to set for the subscription
-                                    type: array
-                                    description: The plan item quantities to set for the subscription
-                                  rateVariantKey:
-                                    type: string
-                                    description: The rate variant key to apply to the subscription
-                                required:
-                                  - planId
-                                type: object
-                                description: Purchase configuration specific options
+                                            description: The owned active source subscription recorded by Copper
+                                        required:
+                                          - orbSubscriptionId
+                                        type: object
+                                      planId:
+                                        type: string
+                                        description: The destination plan
+                                      planItemQuantities:
+                                        items:
+                                          properties:
+                                            planItemId:
+                                              type: string
+                                            quantity:
+                                              type: number
+                                          required:
+                                            - planItemId
+                                            - quantity
+                                          type: object
+                                          description: Destination-only licensed quantities; shared quantities come from Copper
+                                        type: array
+                                        description: Destination-only licensed quantities; shared quantities come from Copper
+                                      transition:
+                                        properties:
+                                          type:
+                                            type: string
+                                            enum:
+                                              - preserve_source_cycle
+                                        required:
+                                          - type
+                                        type: object
+                                    required:
+                                      - fromPlan
+                                      - planId
+                                      - transition
+                                    type: object
+                                    description: Restart-cycle purchase options
                               output:
                                 properties:
                                   planChangeId:
@@ -746,63 +960,8 @@ paths:
                           - miu
                           - usd
                         description: The currency for the purchase intent
-                      ownerId:
-                        type: string
-                        description: The ID of the owner of the Purchase Intent.
-                      provider:
-                        properties:
-                          resourceId:
-                            type: string
-                            description: Provider resource id
-                          type:
-                            type: string
-                            enum:
-                              - apple_in_app_purchase
-                              - orb_ledger
-                              - stripe_elements
-                              - stripe_hosted
-                              - stripe_invoice_deferred
-                              - stripe_invoice_elements
-                              - stripe_invoice_immediate
-                              - tackle_aws_marketplace
-                            description: The type of the purchase provider
-                          currencyConversionRate:
-                            type: string
-                            description: The currency conversion rate used by the provider
-                          stripeSharedPaymentTokenUsed:
-                            type: boolean
-                            enum:
-                              - false
-                              - true
-                            description: Whether a Stripe Shared Payment Token was used for this purchase. Only applicable when type is stripe_invoice_immediate.
-                        required:
-                          - resourceId
-                          - type
-                        type: object
-                      status:
-                        type: string
-                        enum:
-                          - failed
-                          - pending
-                          - succeeded
-                        description: The status of the Purchase Intent.
-                      subtotal:
-                        type: string
-                        description: The subtotal of the Purchase Intent.
-                      tax:
-                        type: string
-                        description: The tax due on the Purchase Intent.
-                      total:
-                        type: string
-                        description: The total balance due on the Purchase Intent.
-                      updatedAt:
-                        type: string
-                        description: The datetime when the Purchase Intent was last updated.
                       dispute:
                         properties:
-                          id:
-                            type: string
-                            description: The unique ID of the dispute entity.
                           amount:
                             type: string
                             description: The disputed amount.
@@ -812,6 +971,9 @@ paths:
                           currency:
                             type: string
                             description: The dispute currency.
+                          id:
+                            type: string
+                            description: The unique ID of the dispute entity.
                           providerId:
                             type: string
                             description: The external provider dispute ID (e.g. Stripe dispute ID).
@@ -836,38 +998,41 @@ paths:
                           - updatedAt
                         type: object
                         description: The dispute details, if any.
+                      id:
+                        type: string
+                        description: The unique ID of a Purchase Intent. Uses the format `pur_*`
                       lineItems:
                         items:
                           properties:
-                            id:
-                              type: string
-                              description: The ID of the line item
                             description:
                               type: string
                               description: The description of the line item
+                            id:
+                              type: string
+                              description: The ID of the line item
+                            metadata:
+                              additionalProperties:
+                                type: string
+                              type: object
+                              description: Optional metadata for the line item
                             name:
                               type: string
                               description: The name of the line item
+                            productAlias:
+                              type: string
+                              description: The alias of the product being purchased
                             productId:
                               type: string
                               description: The ID of the product being purchased
                             quantity:
                               type: string
                               description: The quantity of the line item
-                            unitAmount:
-                              type: string
-                              description: The unit amount of the line item
-                            metadata:
-                              additionalProperties:
-                                type: string
-                              type: object
-                              description: Optional metadata for the line item
-                            productAlias:
-                              type: string
-                              description: The alias of the product being purchased
                             refund:
                               type: string
                               description: The amount of the line item that has been refunded
+                            unitAmount:
+                              type: string
+                              description: The unit amount of the line item
                           required:
                             - description
                             - id
@@ -884,12 +1049,64 @@ paths:
                           type: string
                         type: object
                         description: Optional metadata associated with the purchase intent
+                      ownerId:
+                        type: string
+                        description: The ID of the owner of the Purchase Intent.
+                      provider:
+                        properties:
+                          currencyConversionRate:
+                            type: string
+                            description: The currency conversion rate used by the provider
+                          resourceId:
+                            type: string
+                            description: Provider resource id
+                          stripeSharedPaymentTokenUsed:
+                            type: boolean
+                            enum:
+                              - false
+                              - true
+                            description: Whether a Stripe Shared Payment Token was used for this purchase. Only applicable when type is stripe_invoice_immediate.
+                          type:
+                            type: string
+                            enum:
+                              - apple_in_app_purchase
+                              - orb_ledger
+                              - stripe_elements
+                              - stripe_hosted
+                              - stripe_invoice_deferred
+                              - stripe_invoice_elements
+                              - stripe_invoice_immediate
+                              - tackle_aws_marketplace
+                            description: The type of the purchase provider
+                        required:
+                          - resourceId
+                          - type
+                        type: object
                       refund:
                         type: string
                         description: The amount of the purchase intent that has been refunded
                       returnUrl:
                         type: string
                         description: The URL to redirect to after the purchase is complete
+                      status:
+                        type: string
+                        enum:
+                          - failed
+                          - pending
+                          - succeeded
+                        description: The status of the Purchase Intent.
+                      subtotal:
+                        type: string
+                        description: The subtotal of the Purchase Intent.
+                      tax:
+                        type: string
+                        description: The tax due on the Purchase Intent.
+                      total:
+                        type: string
+                        description: The total balance due on the Purchase Intent.
+                      updatedAt:
+                        type: string
+                        description: The datetime when the Purchase Intent was last updated.
                     required:
                       - configuration
                       - createdAt
@@ -903,12 +1120,8 @@ paths:
                       - total
                       - updatedAt
                     type: object
-                    description: The created purchase intent
                   orbSubscriptionIntent:
                     properties:
-                      id:
-                        type: string
-                        description: The ID of the Orb subscription intent with the format `orbsubint_`.
                       configuration:
                         oneOf:
                           - properties:
@@ -920,39 +1133,23 @@ paths:
                                   quantity:
                                     type: number
                                     description: The quantity to set for the plan item.
-                                  resourceIds:
-                                    items:
-                                      type: string
-                                    type: array
-                                    description: The resource IDs for the plan item. Only set if SKU requires resource entitlements.
                                 required:
                                   - productAlias
                                   - quantity
                                 type: object
-                                description: Configuration input options for setting plan item quantity.
                               output:
                                 properties:
-                                  effectiveBehavior:
-                                    type: string
-                                    enum:
-                                      - end_of_term
-                                      - immediate
-                                    description: When the subscription change should take effect.
-                                  orbPriceId:
-                                    type: string
-                                    description: The Orb price ID for the subscription item being modified.
-                                  pricingSource:
-                                    type: string
-                                    enum:
-                                      - copper
-                                      - orb
-                                    description: The source used as the authoritative price for this intent.
-                                  productId:
-                                    type: string
-                                    description: The product ID associated with this intent.
                                   changedResources:
                                     items:
                                       properties:
+                                        addedResourceIds:
+                                          items:
+                                            type: string
+                                          type: array
+                                          description: Resource IDs that were added.
+                                        effectiveAt:
+                                          type: string
+                                          description: When this resource change should take effect for downstream consumers.
                                         productAlias:
                                           type: string
                                           description: The alias of the product that was changed.
@@ -962,14 +1159,6 @@ paths:
                                         quantity:
                                           type: number
                                           description: The resulting quantity after this change.
-                                        addedResourceIds:
-                                          items:
-                                            type: string
-                                          type: array
-                                          description: Resource IDs that were added.
-                                        effectiveAt:
-                                          type: string
-                                          description: When this resource change should take effect for downstream consumers.
                                         removedResourceIds:
                                           items:
                                             type: string
@@ -988,14 +1177,166 @@ paths:
                                       description: Resources that were changed as part of this intent. Tracks all logical changes including the primary change and any side effects.
                                     type: array
                                     description: Resources that were changed as part of this intent. Tracks all logical changes including the primary change and any side effects.
+                                  customerTimezone:
+                                    type: string
+                                    description: The Orb customer's timezone when the intent was created. Omitted for legacy intents.
+                                  effectiveBehavior:
+                                    type: string
+                                    enum:
+                                      - end_of_term
+                                      - immediate
+                                    description: When the subscription change should take effect.
                                   metadata:
                                     additionalProperties:
                                       type: string
                                     type: object
                                     description: Optional metadata associated with the intent to update the Orb subscription with.
+                                  orbPriceId:
+                                    type: string
+                                    description: The Orb price ID for the subscription item being modified.
                                   pendingSubscriptionChangeId:
                                     type: string
                                     description: The ID of the pending subscription change if there is one.
+                                  pricingSource:
+                                    type: string
+                                    enum:
+                                      - copper
+                                      - orb
+                                    description: The source used as the authoritative price for this intent.
+                                  productId:
+                                    type: string
+                                    description: The product ID associated with this intent.
+                                  referenceBillingPeriod:
+                                    properties:
+                                      endDate:
+                                        type: string
+                                        description: The exclusive end of the reference billing period.
+                                      startDate:
+                                        type: string
+                                        description: The inclusive start of the reference billing period.
+                                    required:
+                                      - endDate
+                                      - startDate
+                                    type: object
+                                    description: The canonical reference-product billing period at intent creation. Omitted for historical intents.
+                                required:
+                                  - effectiveBehavior
+                                  - orbPriceId
+                                  - pricingSource
+                                  - productId
+                                type: object
+                                description: Output returned after configuring an OrbSubscriptionIntent.
+                              type:
+                                type: string
+                                enum:
+                                  - set_plan_item_quantity
+                            required:
+                              - options
+                              - output
+                              - type
+                            type: object
+                            description: Configuration for the Orb subscription intent.
+                          - properties:
+                              options:
+                                properties:
+                                  productAlias:
+                                    type: string
+                                    description: The alias of the product to set quantity for.
+                                  quantity:
+                                    type: number
+                                    description: The quantity to set for the plan item.
+                                  resourceIds:
+                                    items:
+                                      type: string
+                                    type: array
+                                required:
+                                  - productAlias
+                                  - quantity
+                                  - resourceIds
+                                type: object
+                                description: Configuration input options for setting plan item quantity.
+                              output:
+                                properties:
+                                  changedResources:
+                                    items:
+                                      properties:
+                                        addedResourceIds:
+                                          items:
+                                            type: string
+                                          type: array
+                                          description: Resource IDs that were added.
+                                        effectiveAt:
+                                          type: string
+                                          description: When this resource change should take effect for downstream consumers.
+                                        productAlias:
+                                          type: string
+                                          description: The alias of the product that was changed.
+                                        productId:
+                                          type: string
+                                          description: The ID of the product that was changed.
+                                        quantity:
+                                          type: number
+                                          description: The resulting quantity after this change.
+                                        removedResourceIds:
+                                          items:
+                                            type: string
+                                          type: array
+                                          description: Resource IDs that were removed.
+                                        resourceIds:
+                                          items:
+                                            type: string
+                                          type: array
+                                          description: The full set of resource IDs after the change.
+                                      required:
+                                        - productAlias
+                                        - productId
+                                        - quantity
+                                      type: object
+                                      description: Resources that were changed as part of this intent. Tracks all logical changes including the primary change and any side effects.
+                                    type: array
+                                    description: Resources that were changed as part of this intent. Tracks all logical changes including the primary change and any side effects.
+                                  customerTimezone:
+                                    type: string
+                                    description: The Orb customer's timezone when the intent was created. Omitted for legacy intents.
+                                  effectiveBehavior:
+                                    type: string
+                                    enum:
+                                      - end_of_term
+                                      - immediate
+                                    description: When the subscription change should take effect.
+                                  metadata:
+                                    additionalProperties:
+                                      type: string
+                                    type: object
+                                    description: Optional metadata associated with the intent to update the Orb subscription with.
+                                  orbPriceId:
+                                    type: string
+                                    description: The Orb price ID for the subscription item being modified.
+                                  pendingSubscriptionChangeId:
+                                    type: string
+                                    description: The ID of the pending subscription change if there is one.
+                                  pricingSource:
+                                    type: string
+                                    enum:
+                                      - copper
+                                      - orb
+                                    description: The source used as the authoritative price for this intent.
+                                  productId:
+                                    type: string
+                                    description: The product ID associated with this intent.
+                                  referenceBillingPeriod:
+                                    properties:
+                                      endDate:
+                                        type: string
+                                        description: The exclusive end of the reference billing period.
+                                      startDate:
+                                        type: string
+                                        description: The inclusive start of the reference billing period.
+                                    required:
+                                      - endDate
+                                      - startDate
+                                    type: object
+                                    description: The canonical reference-product billing period at intent creation. Omitted for historical intents.
                                 required:
                                   - effectiveBehavior
                                   - orbPriceId
@@ -1031,27 +1372,17 @@ paths:
                                 description: Configuration input options for increasing plan item quantity.
                               output:
                                 properties:
-                                  effectiveBehavior:
-                                    type: string
-                                    enum:
-                                      - end_of_term
-                                      - immediate
-                                    description: When the subscription change should take effect.
-                                  orbPriceId:
-                                    type: string
-                                    description: The Orb price ID for the subscription item being modified.
-                                  pricingSource:
-                                    type: string
-                                    enum:
-                                      - copper
-                                      - orb
-                                    description: The source used as the authoritative price for this intent.
-                                  productId:
-                                    type: string
-                                    description: The product ID associated with this intent.
                                   changedResources:
                                     items:
                                       properties:
+                                        addedResourceIds:
+                                          items:
+                                            type: string
+                                          type: array
+                                          description: Resource IDs that were added.
+                                        effectiveAt:
+                                          type: string
+                                          description: When this resource change should take effect for downstream consumers.
                                         productAlias:
                                           type: string
                                           description: The alias of the product that was changed.
@@ -1061,14 +1392,6 @@ paths:
                                         quantity:
                                           type: number
                                           description: The resulting quantity after this change.
-                                        addedResourceIds:
-                                          items:
-                                            type: string
-                                          type: array
-                                          description: Resource IDs that were added.
-                                        effectiveAt:
-                                          type: string
-                                          description: When this resource change should take effect for downstream consumers.
                                         removedResourceIds:
                                           items:
                                             type: string
@@ -1087,14 +1410,48 @@ paths:
                                       description: Resources that were changed as part of this intent. Tracks all logical changes including the primary change and any side effects.
                                     type: array
                                     description: Resources that were changed as part of this intent. Tracks all logical changes including the primary change and any side effects.
+                                  customerTimezone:
+                                    type: string
+                                    description: The Orb customer's timezone when the intent was created. Omitted for legacy intents.
+                                  effectiveBehavior:
+                                    type: string
+                                    enum:
+                                      - end_of_term
+                                      - immediate
+                                    description: When the subscription change should take effect.
                                   metadata:
                                     additionalProperties:
                                       type: string
                                     type: object
                                     description: Optional metadata associated with the intent to update the Orb subscription with.
+                                  orbPriceId:
+                                    type: string
+                                    description: The Orb price ID for the subscription item being modified.
                                   pendingSubscriptionChangeId:
                                     type: string
                                     description: The ID of the pending subscription change if there is one.
+                                  pricingSource:
+                                    type: string
+                                    enum:
+                                      - copper
+                                      - orb
+                                    description: The source used as the authoritative price for this intent.
+                                  productId:
+                                    type: string
+                                    description: The product ID associated with this intent.
+                                  referenceBillingPeriod:
+                                    properties:
+                                      endDate:
+                                        type: string
+                                        description: The exclusive end of the reference billing period.
+                                      startDate:
+                                        type: string
+                                        description: The inclusive start of the reference billing period.
+                                    required:
+                                      - endDate
+                                      - startDate
+                                    type: object
+                                    description: The canonical reference-product billing period at intent creation. Omitted for historical intents.
                                 required:
                                   - effectiveBehavior
                                   - orbPriceId
@@ -1130,27 +1487,17 @@ paths:
                                 description: Configuration input options for decreasing plan item quantity.
                               output:
                                 properties:
-                                  effectiveBehavior:
-                                    type: string
-                                    enum:
-                                      - end_of_term
-                                      - immediate
-                                    description: When the subscription change should take effect.
-                                  orbPriceId:
-                                    type: string
-                                    description: The Orb price ID for the subscription item being modified.
-                                  pricingSource:
-                                    type: string
-                                    enum:
-                                      - copper
-                                      - orb
-                                    description: The source used as the authoritative price for this intent.
-                                  productId:
-                                    type: string
-                                    description: The product ID associated with this intent.
                                   changedResources:
                                     items:
                                       properties:
+                                        addedResourceIds:
+                                          items:
+                                            type: string
+                                          type: array
+                                          description: Resource IDs that were added.
+                                        effectiveAt:
+                                          type: string
+                                          description: When this resource change should take effect for downstream consumers.
                                         productAlias:
                                           type: string
                                           description: The alias of the product that was changed.
@@ -1160,14 +1507,6 @@ paths:
                                         quantity:
                                           type: number
                                           description: The resulting quantity after this change.
-                                        addedResourceIds:
-                                          items:
-                                            type: string
-                                          type: array
-                                          description: Resource IDs that were added.
-                                        effectiveAt:
-                                          type: string
-                                          description: When this resource change should take effect for downstream consumers.
                                         removedResourceIds:
                                           items:
                                             type: string
@@ -1186,14 +1525,48 @@ paths:
                                       description: Resources that were changed as part of this intent. Tracks all logical changes including the primary change and any side effects.
                                     type: array
                                     description: Resources that were changed as part of this intent. Tracks all logical changes including the primary change and any side effects.
+                                  customerTimezone:
+                                    type: string
+                                    description: The Orb customer's timezone when the intent was created. Omitted for legacy intents.
+                                  effectiveBehavior:
+                                    type: string
+                                    enum:
+                                      - end_of_term
+                                      - immediate
+                                    description: When the subscription change should take effect.
                                   metadata:
                                     additionalProperties:
                                       type: string
                                     type: object
                                     description: Optional metadata associated with the intent to update the Orb subscription with.
+                                  orbPriceId:
+                                    type: string
+                                    description: The Orb price ID for the subscription item being modified.
                                   pendingSubscriptionChangeId:
                                     type: string
                                     description: The ID of the pending subscription change if there is one.
+                                  pricingSource:
+                                    type: string
+                                    enum:
+                                      - copper
+                                      - orb
+                                    description: The source used as the authoritative price for this intent.
+                                  productId:
+                                    type: string
+                                    description: The product ID associated with this intent.
+                                  referenceBillingPeriod:
+                                    properties:
+                                      endDate:
+                                        type: string
+                                        description: The exclusive end of the reference billing period.
+                                      startDate:
+                                        type: string
+                                        description: The inclusive start of the reference billing period.
+                                    required:
+                                      - endDate
+                                      - startDate
+                                    type: object
+                                    description: The canonical reference-product billing period at intent creation. Omitted for historical intents.
                                 required:
                                   - effectiveBehavior
                                   - orbPriceId
@@ -1235,27 +1608,17 @@ paths:
                                 description: Configuration input options for adjusting plan item quantity.
                               output:
                                 properties:
-                                  effectiveBehavior:
-                                    type: string
-                                    enum:
-                                      - end_of_term
-                                      - immediate
-                                    description: When the subscription change should take effect.
-                                  orbPriceId:
-                                    type: string
-                                    description: The Orb price ID for the subscription item being modified.
-                                  pricingSource:
-                                    type: string
-                                    enum:
-                                      - copper
-                                      - orb
-                                    description: The source used as the authoritative price for this intent.
-                                  productId:
-                                    type: string
-                                    description: The product ID associated with this intent.
                                   changedResources:
                                     items:
                                       properties:
+                                        addedResourceIds:
+                                          items:
+                                            type: string
+                                          type: array
+                                          description: Resource IDs that were added.
+                                        effectiveAt:
+                                          type: string
+                                          description: When this resource change should take effect for downstream consumers.
                                         productAlias:
                                           type: string
                                           description: The alias of the product that was changed.
@@ -1265,14 +1628,6 @@ paths:
                                         quantity:
                                           type: number
                                           description: The resulting quantity after this change.
-                                        addedResourceIds:
-                                          items:
-                                            type: string
-                                          type: array
-                                          description: Resource IDs that were added.
-                                        effectiveAt:
-                                          type: string
-                                          description: When this resource change should take effect for downstream consumers.
                                         removedResourceIds:
                                           items:
                                             type: string
@@ -1291,14 +1646,48 @@ paths:
                                       description: Resources that were changed as part of this intent. Tracks all logical changes including the primary change and any side effects.
                                     type: array
                                     description: Resources that were changed as part of this intent. Tracks all logical changes including the primary change and any side effects.
+                                  customerTimezone:
+                                    type: string
+                                    description: The Orb customer's timezone when the intent was created. Omitted for legacy intents.
+                                  effectiveBehavior:
+                                    type: string
+                                    enum:
+                                      - end_of_term
+                                      - immediate
+                                    description: When the subscription change should take effect.
                                   metadata:
                                     additionalProperties:
                                       type: string
                                     type: object
                                     description: Optional metadata associated with the intent to update the Orb subscription with.
+                                  orbPriceId:
+                                    type: string
+                                    description: The Orb price ID for the subscription item being modified.
                                   pendingSubscriptionChangeId:
                                     type: string
                                     description: The ID of the pending subscription change if there is one.
+                                  pricingSource:
+                                    type: string
+                                    enum:
+                                      - copper
+                                      - orb
+                                    description: The source used as the authoritative price for this intent.
+                                  productId:
+                                    type: string
+                                    description: The product ID associated with this intent.
+                                  referenceBillingPeriod:
+                                    properties:
+                                      endDate:
+                                        type: string
+                                        description: The exclusive end of the reference billing period.
+                                      startDate:
+                                        type: string
+                                        description: The inclusive start of the reference billing period.
+                                    required:
+                                      - endDate
+                                      - startDate
+                                    type: object
+                                    description: The canonical reference-product billing period at intent creation. Omitted for historical intents.
                                 required:
                                   - effectiveBehavior
                                   - orbPriceId
@@ -1319,6 +1708,9 @@ paths:
                       createdAt:
                         type: string
                         description: The ISO 8601 date-time that the intent was created.
+                      id:
+                        type: string
+                        description: The ID of the Orb subscription intent with the format `orbsubint_`.
                       orbSubscriptionId:
                         type: string
                         description: The Orb subscription ID this intent is associated with.
@@ -1371,6 +1763,9 @@ paths:
                       ownerId:
                         type: string
                         description: The owner ID for this intent (e.g., team or user ID).
+                      purchaseIntentId:
+                        type: string
+                        description: Optional purchase intent ID if this is associated with a purchase.
                       status:
                         type: string
                         enum:
@@ -1381,9 +1776,6 @@ paths:
                       updatedAt:
                         type: string
                         description: The ISO 8601 date-time that the intent was last updated.
-                      purchaseIntentId:
-                        type: string
-                        description: Optional purchase intent ID if this is associated with a purchase.
                     required:
                       - configuration
                       - createdAt
@@ -1407,7 +1799,7 @@ paths:
         '402':
           description: ''
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
         '404':
           description: ''
         '409':
@@ -1415,6 +1807,8 @@ paths:
         '410':
           description: ''
         '500':
+          description: ''
+        '503':
           description: ''
       parameters:
         - name: source
@@ -1501,33 +1895,6 @@ components:
       sqlVerbs:
         select:
           - $ref: '#/components/x-stackQL-resources/charges/methods/list'
-        insert: []
-        update: []
-        delete: []
-        replace: []
-    contract_commitments:
-      id: vercel.billing.contract_commitments
-      name: contract_commitments
-      title: Contract Commitments
-      methods:
-        list:
-          operation:
-            $ref: '#/paths/~1v1~1billing~1contract-commitments/get'
-          response:
-            mediaType: text/plain
-            openAPIDocKey: '200'
-            overrideMediaType: application/json
-            schema_override:
-              $ref: '#/components/schemas/StackqlTextResponse'
-            objectKey: $.items
-            transform:
-              type: golang_template_text_v0.3.0
-              body: '{"items":[{"contents": {{ toJson . }}}]}'
-          request:
-            nativeCasing: camel
-      sqlVerbs:
-        select:
-          - $ref: '#/components/x-stackQL-resources/contract_commitments/methods/list'
         insert: []
         update: []
         delete: []

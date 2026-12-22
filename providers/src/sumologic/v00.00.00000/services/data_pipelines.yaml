@@ -1,0 +1,1910 @@
+openapi: 3.0.0
+info:
+  title: Sumo Logic Data Pipelines API
+  description: 'Data pipelines: pipeline definitions, drafts, publishing, enable and disable, ordering, validation, test runs and pipeline metrics.'
+  version: 1.0.0
+paths:
+  /v1/pipelines:
+    get:
+      tags:
+        - dataPipelineManagement
+      summary: Get a list of all data pipelines.
+      description: Returns all data pipelines for the customer, ordered by their execution order.
+      operationId: listDataPipelines
+      parameters: []
+      responses:
+        '200':
+          description: A list of all data pipelines.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineListResponse'
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      tags:
+        - dataPipelineManagement
+      summary: Create a new data pipeline.
+      description: Create a new data pipeline with the specified processor groups. The pipeline order is assigned automatically by the system and the new pipeline is appended at the last position in the execution sequence. Use the reorder API to change the pipeline order after creation.
+      operationId: createDataPipeline
+      parameters: []
+      requestBody:
+        description: Information about the new data pipeline.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineCreateRequest'
+            example:
+              name: my-log-pipeline
+              description: Parse and enrich nginx access logs
+              pipelineType: route_based
+              isEnabled: true
+              routeExpression: _sourceCategory=prod/nginx
+              nodes:
+                - nodeType: source
+                  name: Routing Expression
+                  outputs:
+                    - target: Parse Nginx
+                - nodeType: processing_group
+                  name: Parse Nginx
+                  isEnabled: true
+                  processors:
+                    - processorType: REGEX_PARSE
+                      name: extract-fields
+                      order: 1
+                      isEnabled: true
+                      config:
+                        fieldToParseFrom: _raw
+                        regexPattern: (?<clientip>[\d.]+) .* \[(?<timestamp>[^\]]+)\]
+                  outputs:
+                    - target: Sumo Logic
+                - nodeType: destination
+                  name: Sumo Logic
+        required: true
+      responses:
+        '201':
+          description: The data pipeline has been created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineDetails'
+              example:
+                id: '0000000000000004'
+                customerId: '0000000000000001'
+                name: my-log-pipeline
+                description: Parse and enrich nginx access logs
+                pipelineType: route_based
+                isEnabled: true
+                routeExpression: _sourceCategory=prod/nginx
+                order: 1
+                version: 0
+                state: draft
+                createdAt: 2024-06-01T12:00:00.000Z
+                createdByUserId: 00000000000000CC
+                modifiedAt: 2024-06-01T12:00:00.000Z
+                modifiedByUserId: 00000000000000CC
+                fieldStorageRulesCreated: []
+                nodes:
+                  - nodeType: source
+                    name: Routing Expression
+                    outputs:
+                      - target: Parse Nginx
+                  - nodeType: processing_group
+                    name: Parse Nginx
+                    filterExpression: null
+                    isEnabled: true
+                    processors:
+                      - processorType: REGEX_PARSE
+                        name: extract-fields
+                        order: 1
+                        isEnabled: true
+                        config:
+                          fieldToParseFrom: _raw
+                          regexPattern: (?<clientip>[\d.]+) .* \[(?<timestamp>[^\]]+)\]
+                    outputs:
+                      - target: Sumo Logic
+                  - nodeType: destination
+                    name: Sumo Logic
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/pipelines/metrics:
+    get:
+      tags:
+        - dataPipelineManagement
+      summary: Get volume metrics for all data pipelines.
+      description: Returns summary and per-pipeline volume metrics for your organization, including disabled and unpublished pipelines, in execution order. Requires ViewPipelines permission. Metrics are approximate and recent values may change. Allow at least 20 seconds between requests.
+      operationId: listDataPipelineMetrics
+      parameters:
+        - name: range
+          in: query
+          description: Time range ending at endTime. Supported values are 1m, 5m, 1h, and 24h. Defaults to 24h.
+          required: false
+          schema:
+            type: string
+            default: 24h
+        - name: endTime
+          in: query
+          description: End of the time range as an RFC 3339 timestamp with seconds and a time zone, such as 2026-09-30T12:00:00Z. Defaults to the current time and is rounded down to the start of the minute. Must not be in the future. The entire time range must fall within the past 48 hours.
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Summary and per-pipeline metrics for the returned time range.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineMetricsListResponse'
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/pipelines/validate:
+    post:
+      tags:
+        - dataPipelineManagement
+      summary: Validate pipeline metadata, processing group nodes, or router nodes.
+      description: Validates pipeline metadata (name uniqueness, route expression), processing group nodes (filter expression, processors), and/or router nodes (route condition expressions, route structure) without persisting anything. Always returns HTTP 200 with validation results. All fields in the request are optional — any omitted field or section is not validated and will only be checked at publish time.
+      operationId: validateDataPipeline
+      parameters: []
+      requestBody:
+        description: Pipeline sections to validate.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineValidateRequest'
+            example:
+              pipelineId: 00000000AB123456
+              metadata:
+                name: Production Logs Pipeline
+                routeExpression: _sourceCategory=prod/nginx/*
+              nodes:
+                - name: Parse Nginx
+                  type: processing_group
+                  isEnabled: true
+                  processors:
+                    - processorType: REGEX_PARSE
+                      name: extract-fields
+                      order: 1
+                      isEnabled: true
+                      config:
+                        fieldToParseFrom: _raw
+                        regexPattern: (?<clientip>[\d.]+)
+        required: true
+      responses:
+        '200':
+          description: Validation completed. Check isValid and errors for results.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineValidateResponse'
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/pipelines/{pipelineId}:
+    get:
+      tags:
+        - dataPipelineManagement
+      summary: Get a data pipeline by ID.
+      description: Returns the full details of a data pipeline, including all processor groups and processors.
+      operationId: getDataPipeline
+      parameters:
+        - name: pipelineId
+          in: path
+          description: Identifier of the data pipeline to retrieve.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The data pipeline was found and returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineDetails'
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      tags:
+        - dataPipelineManagement
+      summary: Update a data pipeline.
+      description: Updates an existing data pipeline. The full pipeline definition must be provided. The request is saved as the pipeline's draft and replaces the previous draft; the published version is not changed until the pipeline is published. Nodes and processors are identified by name. Their ids are optional, are stored in the draft as sent, and have no effect until publish. Pipeline order cannot be changed via this API.
+      operationId: updateDataPipeline
+      parameters:
+        - name: pipelineId
+          in: path
+          description: Identifier of the data pipeline to update.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        description: Updated pipeline definition.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineUpdateRequest'
+            example:
+              name: my-updated-pipeline
+              description: Updated description
+              pipelineType: route_based
+              isEnabled: true
+              routeExpression: _sourceCategory=prod/nginx
+              version: 1
+              nodes:
+                - nodeType: source
+                  name: Routing Expression
+                  id: 00000000AB123001
+                  outputs:
+                    - target: Parse Nginx
+                - nodeType: processing_group
+                  name: Parse Nginx
+                  id: 00000000AB123002
+                  isEnabled: true
+                  processors:
+                    - processorType: REGEX_PARSE
+                      id: 00000000AB123010
+                      name: extract-fields
+                      order: 1
+                      isEnabled: true
+                      config:
+                        fieldToParseFrom: _raw
+                        regexPattern: (?<clientip>[\d.]+)
+                  outputs:
+                    - target: Sumo Logic
+                - nodeType: destination
+                  name: Sumo Logic
+                  id: 00000000AB123003
+        required: true
+      responses:
+        '200':
+          description: The data pipeline was successfully updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineDetails'
+              example:
+                id: '0000000000000003'
+                customerId: '0000000000000001'
+                name: my-updated-pipeline
+                description: Updated description
+                pipelineType: route_based
+                isEnabled: false
+                routeExpression: _sourceCategory=prod/nginx
+                order: 3
+                version: 2
+                state: draft
+                createdAt: 2026-09-30T14:38:47.532Z
+                modifiedAt: 2026-10-01T09:32:21.866Z
+                createdByUserId: 00000000000000CC
+                modifiedByUserId: 00000000000000CC
+                fieldStorageRulesCreated: []
+                nodes:
+                  - id: null
+                    nodeType: source
+                    name: Routing Expression
+                    outputs:
+                      - target: Parse Nginx
+                  - id: null
+                    nodeType: processing_group
+                    name: Parse Nginx
+                    filterExpression: null
+                    isEnabled: true
+                    processors:
+                      - id: null
+                        processorType: REGEX_PARSE
+                        name: extract-fields
+                        order: 1
+                        isEnabled: true
+                        config:
+                          fieldToParseFrom: _raw
+                          regexPattern: (?<clientip>[\d.]+)
+                    outputs:
+                      - target: Sumo Logic
+                  - id: null
+                    nodeType: destination
+                    name: Sumo Logic
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags:
+        - dataPipelineManagement
+      summary: Delete a data pipeline.
+      description: Deletes an existing data pipeline. The order of remaining pipelines is automatically compacted after deletion.
+      operationId: deleteDataPipeline
+      parameters:
+        - name: pipelineId
+          in: path
+          description: Identifier of the data pipeline to delete.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The pipeline was deleted. Returns the remaining pipelines in updated order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineListResponse'
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/pipelines/reorder:
+    post:
+      tags:
+        - dataPipelineManagement
+      summary: Reorder data pipelines.
+      description: Sets the execution order of all data pipelines by providing the complete final ordered list. Every existing pipeline must be included in the request.
+      operationId: reorderDataPipelines
+      parameters:
+        - name: movedPipelineId
+          in: query
+          description: Identifier of the pipeline that was moved in the list.
+          required: false
+          schema:
+            type: string
+            example: 00000000HX546
+      requestBody:
+        description: The complete ordered list of all pipelines with their new order values.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineReorderRequest'
+            example:
+              pipelines:
+                - id: 00000000AB123456
+                  order: 1
+                - id: 00000000AB123789
+                  order: 2
+        required: true
+      responses:
+        '200':
+          description: Pipelines reordered successfully. Returns the updated list in new order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineListResponse'
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/pipelines/{pipelineId}/enable:
+    patch:
+      tags:
+        - dataPipelineManagement
+      summary: Enable a data pipeline.
+      description: Enables an existing data pipeline so it actively processes log messages.
+      operationId: enableDataPipeline
+      parameters:
+        - name: pipelineId
+          in: path
+          description: Identifier of the data pipeline to enable.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The data pipeline was successfully enabled.
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/pipelines/{pipelineId}/disable:
+    patch:
+      tags:
+        - dataPipelineManagement
+      summary: Disable a data pipeline.
+      description: Disables an existing data pipeline so it stops processing log messages.
+      operationId: disableDataPipeline
+      parameters:
+        - name: pipelineId
+          in: path
+          description: Identifier of the data pipeline to disable.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The data pipeline was successfully disabled.
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/pipelines/{pipelineId}/publish:
+    post:
+      tags:
+        - dataPipelineManagement
+      summary: Publish a draft pipeline.
+      description: Promotes the current draft version of a pipeline to published status. Runs full validation (including graph integrity checks) before publishing. On first publish, the pipeline is automatically enabled.
+      operationId: publishDataPipeline
+      parameters:
+        - name: pipelineId
+          in: path
+          description: Identifier of the data pipeline to publish.
+          required: true
+          schema:
+            type: string
+        - name: autoCreateFieldStorageRules
+          in: query
+          description: When true (default), automatically creates Field Storage Rules for all fields extracted by the pipeline's processors. Set to false to skip automatic creation (e.g. UI cherry-picking flows).
+          required: false
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: The draft was successfully published.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineDetails'
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/pipelines/{pipelineId}/draft:
+    delete:
+      tags:
+        - dataPipelineManagement
+      summary: Discard the draft version of a pipeline.
+      description: If the pipeline has never been published (draft-only), the entire pipeline is deleted and remaining pipelines are reordered. If a published version exists, only the draft is discarded and the pipeline reverts to published state.
+      operationId: discardDraftPipeline
+      parameters:
+        - name: pipelineId
+          in: path
+          description: Identifier of the data pipeline whose draft should be discarded.
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The draft was discarded. Returns the remaining pipelines in updated order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineListResponse'
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/pipelines/{pipelineId}/metadata:
+    patch:
+      tags:
+        - dataPipelineManagement
+      summary: Update pipeline metadata.
+      description: Updates the name and/or description of a pipeline regardless of its state (draft, published, or published_with_draft). At least one field must be provided. If the pipeline has a draft, the draft blob is also updated.
+      operationId: updatePipelineMetadata
+      parameters:
+        - name: pipelineId
+          in: path
+          description: Identifier of the data pipeline to update.
+          required: true
+          schema:
+            type: string
+      requestBody:
+        description: The metadata fields to update.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineMetadataUpdateRequest'
+            example:
+              name: renamed-pipeline
+              description: Updated pipeline description.
+        required: true
+      responses:
+        '200':
+          description: The pipeline metadata was successfully updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineDetails'
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/pipelines/test:
+    post:
+      tags:
+        - dataPipelineManagement
+      summary: Test a data pipeline against sample data.
+      description: Executes sample data through a pipeline configuration (draft or published) and returns per-processing-group and per-processor transformation results. The pipeline configuration is validated before execution.
+      operationId: sampleTestDataPipeline
+      parameters: []
+      requestBody:
+        description: Pipeline configuration and sample data to test.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelineSampleTestRequest'
+            example:
+              pipeline:
+                name: my-log-pipeline
+                pipelineType: route_based
+                routeExpression: _sourceCategory=prod/nginx
+                nodes:
+                  - nodeType: source
+                    name: Routing Expression
+                    outputs:
+                      - target: Parse Nginx
+                  - nodeType: processing_group
+                    name: Parse Nginx
+                    isEnabled: true
+                    processors:
+                      - processorType: REGEX_PARSE
+                        name: extract-fields
+                        order: 1
+                        isEnabled: true
+                        config:
+                          fieldToParseFrom: _raw
+                          regexPattern: (?<clientip>[\d.]+) .* \[(?<timestamp>[^\]]+)\]
+                    outputs:
+                      - target: Sumo Logic
+                  - nodeType: destination
+                    name: Sumo Logic
+              sampleData: 192.168.1.1 - - [01/Jun/2024:12:00:00 +0000] "GET /api/health HTTP/1.1" 200
+              metadataFields:
+                _sourceCategory: prod/nginx
+        required: true
+      responses:
+        '200':
+          description: Test execution completed successfully.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineSampleTestResponse'
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    PipelineListResponse:
+      required:
+        - pipelines
+      type: object
+      properties:
+        pipelines:
+          type: array
+          description: List of data pipelines ordered by their execution order.
+          items:
+            $ref: '#/components/schemas/PipelineSummary'
+      description: A list of data pipelines.
+    ErrorResponse:
+      required:
+        - errors
+        - id
+      type: object
+      properties:
+        id:
+          type: string
+          description: An identifier for the error; this is unique to the specific API request.
+          example: IUUQI-DGH5I-TJ045
+        errors:
+          type: array
+          description: A list of one or more causes of the error.
+          example:
+            - code: auth:password_too_short
+              message: Your password was too short.
+            - code: auth:password_character_classes
+              message: Your password did not contain any non-alphanumeric characters
+          items:
+            $ref: '#/components/schemas/ErrorDescription'
+    PipelineCreateRequest:
+      required:
+        - name
+        - nodes
+        - pipelineType
+      type: object
+      properties:
+        name:
+          maxLength: 128
+          minLength: 1
+          type: string
+          description: Name of the data pipeline.
+          example: default-log-pipeline
+        description:
+          maxLength: 1024
+          type: string
+          description: Optional description of the data pipeline.
+          example: Handles log parsing and transformations.
+        pipelineType:
+          type: string
+          description: |-
+            Determines which log messages this pipeline applies to. Valid values:
+              1) route_based  - Applies to messages matching routeExpression.
+          example: route_based
+          enum:
+            - route_based
+        isEnabled:
+          type: boolean
+          description: Whether the pipeline is active upon creation. Defaults to true.
+          default: true
+        routeExpression:
+          type: string
+          description: Sumo Logic query expression used to filter messages. Required when pipelineType is route_based, must be omitted otherwise.
+          example: _sourceCategory=receiver
+        nodes:
+          type: array
+          description: List of pipeline nodes. Defines the nodes in the pipeline graph. Each node carries an outputs array defining its outgoing connections.
+          items:
+            $ref: '#/components/schemas/NodeDefinition'
+      description: Request body for creating a pipeline. Provide nodes with outputs to define the pipeline graph.
+    PipelineDetails:
+      description: Full pipeline details including system-assigned metadata and nodes.
+      required:
+        - createdAt
+        - createdByUserId
+        - customerId
+        - id
+        - isEnabled
+        - modifiedAt
+        - modifiedByUserId
+        - name
+        - order
+        - pipelineType
+        - version
+        - nodes
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique identifier of the data pipeline.
+          example: 00000000HX546
+        customerId:
+          type: string
+          description: Identifier of the customer who owns this pipeline.
+          example: 00000000HX123
+        name:
+          type: string
+          description: Name of the data pipeline.
+          example: default-log-pipeline
+        description:
+          type: string
+          description: Description of the data pipeline.
+          example: Handles default log ingestion and processing.
+        pipelineType:
+          type: string
+          description: Pipeline applicability type.
+          example: route_based
+          enum:
+            - route_based
+        isEnabled:
+          type: boolean
+          description: Whether this pipeline is currently active.
+          example: true
+        routeExpression:
+          type: string
+          description: Filter expression. Present only when pipelineType is route_based.
+          example: _sourceCategory=receiver
+        order:
+          type: integer
+          description: Execution order of this pipeline relative to others of the same type.
+          format: int32
+          example: 1
+        version:
+          type: integer
+          description: Optimistic locking version, incremented on each update.
+          format: int64
+          example: 1
+        createdAt:
+          type: string
+          description: Creation timestamp in UTC.
+          format: date-time
+        modifiedAt:
+          type: string
+          description: Last updated timestamp in UTC.
+          format: date-time
+        createdByUserId:
+          type: string
+          description: Identifier of the user who created the pipeline.
+          example: 00000000HX546
+        modifiedByUserId:
+          type: string
+          description: Identifier of the user who last updated the pipeline.
+          example: 00000000HX546
+        state:
+          type: string
+          description: Pipeline state indicating draft/publish status. 'draft' means never published, 'published' means live with no pending edits, 'published_with_draft' means live with a pending draft edit.
+          example: published
+          enum:
+            - draft
+            - published
+            - published_with_draft
+        health:
+          $ref: '#/components/schemas/PipelineHealthStatus'
+        nodes:
+          type: array
+          description: List of pipeline nodes with resolved details.
+          items:
+            $ref: '#/components/schemas/NodeResponse'
+        fieldStorageRulesCreated:
+          type: array
+          description: Field Storage Rules created as a side effect of this request. Excludes built-in fields and already-existing rules.
+          items:
+            $ref: '#/components/schemas/FieldStorageRuleCreated'
+    PipelineMetricsListResponse:
+      required:
+        - interval
+        - orgId
+        - pipelines
+        - summary
+      type: object
+      properties:
+        orgId:
+          type: string
+          description: Hexadecimal identifier of your organization.
+        interval:
+          $ref: '#/components/schemas/PipelineMetricsInterval'
+        summary:
+          $ref: '#/components/schemas/PipelineMetricsSummary'
+        pipelines:
+          type: array
+          description: Metrics for all current pipelines in execution order, including disabled and unpublished pipelines. Empty if no pipelines exist.
+          items:
+            $ref: '#/components/schemas/PipelineMetricEntry'
+    PipelineValidateRequest:
+      type: object
+      properties:
+        pipelineId:
+          type: string
+          description: ID of an existing pipeline. Used to exclude the pipeline itself from name-uniqueness checks during updates.
+          example: 00000000HX546
+        metadata:
+          type: object
+          properties:
+            name:
+              type: string
+              description: Proposed pipeline name to check for uniqueness.
+              example: Production Logs Pipeline
+            routeExpression:
+              type: string
+              description: Proposed routing expression to validate.
+              example: _sourceCategory=prod/nginx/*
+          description: Pipeline-level metadata to validate.
+        nodes:
+          type: array
+          description: List of nodes to validate. Supports processing_group, router, source and destination node types. Each node is validated independently.
+          items:
+            required:
+              - name
+              - type
+            type: object
+            properties:
+              name:
+                type: string
+                description: Name of the node.
+                example: Log Normalization
+              type:
+                type: string
+                description: Type of the node.
+                example: processing_group
+                enum:
+                  - processing_group
+                  - router
+                  - source
+                  - destination
+              routingExpression:
+                type: string
+                description: Routing expression to validate (source only).
+                example: _sourceCategory=prod/nginx/*
+              filterExpression:
+                type: string
+                description: Optional filter expression (processing_group only).
+                example: _sourceCategory=prod/app/*
+              isEnabled:
+                type: boolean
+                description: Whether this node is active. Defaults to true.
+                default: true
+              processors:
+                type: array
+                description: List of processors to validate (processing_group only).
+                items:
+                  $ref: '#/components/schemas/Processor'
+              outputs:
+                type: array
+                description: Output connections from this node (router only). Each conditional output's condition expression is validated.
+                items:
+                  $ref: '#/components/schemas/NodeOutputDefinition'
+      description: Request body for pre-save validation. All fields are optional — any missing field or section is not validated and the request can still pass. Missing fields will only be validated at publish time.
+    PipelineValidateResponse:
+      required:
+        - errors
+        - isValid
+      type: object
+      properties:
+        isValid:
+          type: boolean
+          description: True if no validation errors were found.
+          example: false
+        errors:
+          type: array
+          description: List of validation errors. Empty when isValid is true.
+          items:
+            $ref: '#/components/schemas/PipelineValidationError'
+      description: Validation result. Always returned with HTTP 200.
+    PipelineUpdateRequest:
+      description: Request body for updating a pipeline. Extends PipelineCreateRequest with the optimistic locking version to prevent lost updates from concurrent modifications.
+      required:
+        - name
+        - nodes
+        - pipelineType
+        - version
+      type: object
+      properties:
+        name:
+          maxLength: 128
+          minLength: 1
+          type: string
+          description: Name of the data pipeline.
+          example: default-log-pipeline
+        description:
+          maxLength: 1024
+          type: string
+          description: Optional description of the data pipeline.
+          example: Handles log parsing and transformations.
+        pipelineType:
+          type: string
+          description: |-
+            Determines which log messages this pipeline applies to. Valid values:
+              1) route_based  - Applies to messages matching routeExpression.
+          example: route_based
+          enum:
+            - route_based
+        isEnabled:
+          type: boolean
+          description: Whether the pipeline is active upon creation. Defaults to true.
+          default: true
+        routeExpression:
+          type: string
+          description: Sumo Logic query expression used to filter messages. Required when pipelineType is route_based, must be omitted otherwise.
+          example: _sourceCategory=receiver
+        nodes:
+          type: array
+          description: List of pipeline nodes. Defines the nodes in the pipeline graph. Each node carries an outputs array defining its outgoing connections.
+          items:
+            $ref: '#/components/schemas/NodeDefinition'
+        version:
+          type: integer
+          description: Version from the last GET response. The server rejects the update with 409 Conflict if this does not match the current version.
+          format: int64
+          example: 3
+    PipelineReorderRequest:
+      required:
+        - pipelines
+      type: object
+      properties:
+        pipelines:
+          minItems: 1
+          type: array
+          description: Complete list of all pipelines with their desired order values.
+          items:
+            $ref: '#/components/schemas/PipelineReorderItem'
+      description: Request body for reordering pipelines. Must include every existing pipeline for the customer; any missing pipeline is an error.
+    PipelineMetadataUpdateRequest:
+      type: object
+      properties:
+        name:
+          maxLength: 128
+          minLength: 1
+          type: string
+          description: The new name for the pipeline.
+          example: renamed-pipeline
+        description:
+          maxLength: 1024
+          type: string
+          description: The new description for the pipeline.
+          example: Updated pipeline description.
+      description: Request body for updating pipeline metadata. At least one field must be provided.
+    PipelineSampleTestRequest:
+      required:
+        - pipeline
+        - sampleData
+      type: object
+      properties:
+        pipeline:
+          $ref: '#/components/schemas/PipelineCreateRequest'
+        sampleData:
+          type: string
+          description: Raw sample data to test against the pipeline.
+          example: timestamp=2024-01-01 level=INFO message=hello world
+        messageSeparator:
+          type: string
+          description: 'Separator used to split the raw sample data into individual messages. Only the following values are accepted: (empty) (no splitting, treat entire input as single message), \\n (newline), \\r\\n (CRLF), --- (triple dash), \\| (pipe), (?<=\\})(?=\\{) (JSON boundary), (?=\\d{4}-\\d{2}-\\d{2}[T ]) (ISO timestamp), (?=\\w{3}\\s+\\d+\\s+\\d{2}:\\d{2}:\\d{2}) (syslog timestamp). Defaults to newline (\\n) if not provided -> mentioning default as \n because java gen code will convert this to \\n. Any other value returns 400 Bad Request.'
+          example: \\n
+          default: \n
+        metadataFields:
+          maxProperties: 1000
+          type: object
+          additionalProperties:
+            type: string
+          description: User-provided metadata fields to attach to each message before pipeline processing. These simulate metadata that would normally be extracted in production.
+          example:
+            _sourceCategory: prod/app
+            _source: my-source
+      description: Request body for testing a pipeline against sample data. Contains the full pipeline configuration and the sample data to execute.
+    PipelineSampleTestResponse:
+      required:
+        - messages
+      type: object
+      properties:
+        messages:
+          type: array
+          description: Per-message execution results, one entry per input message.
+          items:
+            $ref: '#/components/schemas/MessageSampleTestResult'
+      description: Results of executing sample data through a pipeline.
+    PipelineSummary:
+      required:
+        - createdAt
+        - createdByUserId
+        - customerId
+        - id
+        - isEnabled
+        - modifiedAt
+        - modifiedByUserId
+        - name
+        - order
+        - pipelineType
+        - version
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique identifier of the data pipeline.
+          example: 00000000HX546
+        customerId:
+          type: string
+          description: Identifier of the customer who owns this pipeline.
+          example: 00000000HX123
+        name:
+          type: string
+          description: Name of the data pipeline.
+          example: default-log-pipeline
+        description:
+          type: string
+          description: Description of the data pipeline.
+          example: Handles default log ingestion and processing.
+        pipelineType:
+          type: string
+          description: Pipeline applicability type.
+          example: route_based
+          enum:
+            - route_based
+        isEnabled:
+          type: boolean
+          description: Whether this pipeline is currently active.
+          example: true
+        routeExpression:
+          type: string
+          description: Filter expression. Present only when pipelineType is route_based.
+          example: _sourceCategory=receiver
+        order:
+          type: integer
+          description: Execution order of this pipeline relative to others of the same type.
+          format: int32
+          example: 1
+        version:
+          type: integer
+          description: Optimistic locking version, incremented on each update.
+          format: int64
+          example: 1
+        createdAt:
+          type: string
+          description: Creation timestamp in UTC.
+          format: date-time
+        modifiedAt:
+          type: string
+          description: Last updated timestamp in UTC.
+          format: date-time
+        createdByUserId:
+          type: string
+          description: Identifier of the user who created the pipeline.
+          example: 00000000HX546
+        modifiedByUserId:
+          type: string
+          description: Identifier of the user who last updated the pipeline.
+          example: 00000000HX546
+        state:
+          type: string
+          description: Pipeline state indicating draft/publish status. 'draft' means never published, 'published' means live with no pending edits, 'published_with_draft' means live with a pending draft edit.
+          example: published
+          enum:
+            - draft
+            - published
+            - published_with_draft
+        health:
+          $ref: '#/components/schemas/PipelineHealthStatus'
+      description: Pipeline metadata returned in list responses. Does not include processor group details.
+    ErrorDescription:
+      required:
+        - code
+        - message
+      type: object
+      properties:
+        code:
+          type: string
+          description: An error code describing the type of error.
+          example: auth:password_too_short
+        message:
+          type: string
+          description: A short English-language description of the error.
+          example: Your password was too short.
+        detail:
+          type: string
+          description: An optional fuller English-language description of the error.
+          example: Your password was 5 characters long, the minimum length is 12 characters. See http://example.com/password for more information.
+        meta:
+          type: string
+          description: An optional list of metadata about the error. (opaque JSON object)
+          example:
+            minLength: 12
+            actualLength: 5
+    NodeDefinition:
+      required:
+        - name
+        - nodeType
+      type: object
+      properties:
+        id:
+          type: string
+          description: Identifier of an existing node. Omit for new nodes.
+          example: 0000000GHJK5678
+        name:
+          maxLength: 128
+          minLength: 1
+          type: string
+          description: Name of the node. Must be unique within the pipeline.
+          example: Log Normalization
+        nodeType:
+          type: string
+          description: Type of the node. processing_group has processors; router branches via output conditions; source is the pipeline entry point; destination is where logs are delivered.
+          example: processing_group
+          enum:
+            - processing_group
+            - router
+            - source
+            - destination
+      description: A pipeline node definition. The nodeType discriminator determines the subtype.
+      discriminator:
+        propertyName: nodeType
+        mapping:
+          processing_group: '#/components/schemas/ProcessingGroupNodeDefinition'
+          router: '#/components/schemas/RouterNodeDefinition'
+          source: '#/components/schemas/SourceNodeDefinition'
+          destination: '#/components/schemas/DestinationNodeDefinition'
+    NodeResponse:
+      required:
+        - name
+        - nodeType
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique identifier of the node. Always present for published nodes. In a draft, present only if it was sent when the draft was saved. The presence of an id does not mean the node is published; use the pipeline `state` instead.
+          example: 0000000GHJK5678
+        name:
+          type: string
+          description: Name of the node.
+          example: Log Normalization
+        nodeType:
+          type: string
+          description: Type of the node.
+          enum:
+            - processing_group
+            - router
+            - source
+            - destination
+      description: A pipeline node returned by the server, including system-assigned id.
+      discriminator:
+        propertyName: nodeType
+        mapping:
+          processing_group: '#/components/schemas/ProcessingGroupNodeResponse'
+          router: '#/components/schemas/RouterNodeResponse'
+          source: '#/components/schemas/SourceNodeResponse'
+          destination: '#/components/schemas/DestinationNodeResponse'
+    FieldStorageRuleCreated:
+      required:
+        - fieldName
+      type: object
+      properties:
+        fieldName:
+          type: string
+          description: Name of the field for which a storage rule was created.
+      description: A Field Storage Rule that was created during pipeline creation or update.
+    PipelineMetricsInterval:
+      required:
+        - endTime
+        - startTime
+      type: object
+      properties:
+        startTime:
+          type: string
+          description: Start of the time range, included in the results, as an RFC 3339 timestamp in UTC.
+        endTime:
+          type: string
+          description: End of the time range, excluded from the results, as an RFC 3339 timestamp in UTC.
+      description: Time range used for all metrics, rounded down to whole UTC minutes.
+    PipelineMetricsSummary:
+      required:
+        - status
+        - volume
+      type: object
+      properties:
+        status:
+          $ref: '#/components/schemas/PipelineMetricsStatus'
+        volume:
+          type: object
+          description: Combined volume metrics, or null when the status is no_data or unavailable.
+          nullable: true
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+          required:
+            - inputBytes
+            - inputBytesPerSecond
+            - inputEventsPerSecond
+            - outputBytes
+            - outputBytesPerSecond
+            - outputEventsPerSecond
+            - reductionBytes
+            - reductionPercent
+            - spanSeconds
+            - successRatePercent
+          properties:
+            inputBytes:
+              type: string
+              description: Total size of logs entering the pipeline, in bytes, as a decimal integer string.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            outputBytes:
+              type: string
+              description: Total size of logs leaving the pipeline, in bytes, as a decimal integer string.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            reductionBytes:
+              type: string
+              description: Decrease in log size, in bytes. Negative values indicate an increase.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            reductionPercent:
+              type: number
+              description: Decrease in log size as a percentage of input size. Negative values indicate an increase.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            spanSeconds:
+              type: integer
+              description: Duration covered by the metrics, in seconds, from the first to the last minute with data, including any gaps. Used for all per-second rates; may be shorter than the requested time range.
+              format: int64
+            inputBytesPerSecond:
+              type: number
+              description: Average bytes entering the pipeline per second over spanSeconds.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            outputBytesPerSecond:
+              type: number
+              description: Average bytes leaving the pipeline per second over spanSeconds.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            inputEventsPerSecond:
+              type: number
+              description: Average number of logs entering the pipeline per second over spanSeconds.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            outputEventsPerSecond:
+              type: number
+              description: Average number of logs leaving the pipeline per second over spanSeconds, excluding dropped logs.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            successRatePercent:
+              type: number
+              description: Percentage of input logs without a reported processing failure. Dropped logs are not counted as failures.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+      description: Combined metrics for all current pipelines. Unavailable if metrics cannot be retrieved for any pipeline. Pipelines with no data do not affect the totals.
+    PipelineMetricEntry:
+      required:
+        - pipelineId
+        - status
+        - volume
+      type: object
+      properties:
+        pipelineId:
+          type: string
+          description: Hexadecimal identifier of the pipeline.
+        status:
+          $ref: '#/components/schemas/PipelineMetricsStatus'
+        volume:
+          type: object
+          description: Pipeline volume metrics, or null when the status is no_data or unavailable.
+          nullable: true
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+          required:
+            - inputBytes
+            - inputBytesPerSecond
+            - inputEventsPerSecond
+            - outputBytes
+            - outputBytesPerSecond
+            - outputEventsPerSecond
+            - reductionBytes
+            - reductionPercent
+            - spanSeconds
+            - successRatePercent
+          properties:
+            inputBytes:
+              type: string
+              description: Total size of logs entering the pipeline, in bytes, as a decimal integer string.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            outputBytes:
+              type: string
+              description: Total size of logs leaving the pipeline, in bytes, as a decimal integer string.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            reductionBytes:
+              type: string
+              description: Decrease in log size, in bytes. Negative values indicate an increase.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            reductionPercent:
+              type: number
+              description: Decrease in log size as a percentage of input size. Negative values indicate an increase.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            spanSeconds:
+              type: integer
+              description: Duration covered by the metrics, in seconds, from the first to the last minute with data, including any gaps. Used for all per-second rates; may be shorter than the requested time range.
+              format: int64
+            inputBytesPerSecond:
+              type: number
+              description: Average bytes entering the pipeline per second over spanSeconds.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            outputBytesPerSecond:
+              type: number
+              description: Average bytes leaving the pipeline per second over spanSeconds.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            inputEventsPerSecond:
+              type: number
+              description: Average number of logs entering the pipeline per second over spanSeconds.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            outputEventsPerSecond:
+              type: number
+              description: Average number of logs leaving the pipeline per second over spanSeconds, excluding dropped logs.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+            successRatePercent:
+              type: number
+              description: Percentage of input logs without a reported processing failure. Dropped logs are not counted as failures.
+              nullable: true
+              x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+    Processor:
+      required:
+        - isEnabled
+        - name
+        - order
+        - processorType
+      type: object
+      properties:
+        id:
+          type: string
+          description: Identifier of an existing processor. When provided in an update request, the processor is updated. When omitted, a new processor is created.
+          example: 00000000HX5457
+        name:
+          maxLength: 128
+          minLength: 1
+          type: string
+          description: Name of the processor.
+          example: json-parser-1
+        processorType:
+          pattern: ^(JSON_PARSE|ADD_FIELDS|ANCHOR_PARSE|REGEX_PARSE|SIEM_FORWARDING|NORMALIZE_VALUES|DROP_FIELDS|REPLACE_PATTERN|SUMO_QUERY|STRING_UTILS|SAMPLING|CONCATENATE|DELIMITED_PARSE|CASE|XML_PARSE|KEY_VALUE_PARSE|STRIP_ATTRIBUTES|LOOKUP_TABLE)$
+          type: string
+          description: |-
+            Type of the processor. Valid values:
+              1) JSON_PARSE        - Parses JSON fields from a log message.
+              2) ADD_FIELDS        - Adds one or more static fields to each log message.
+              3) ANCHOR_PARSE      - Parses field values using anchor/wildcard statements.
+              4) REGEX_PARSE       - Parses field values using RE2 regular expressions.
+              5) SIEM_FORWARDING   - Forwards matching logs to Sumo SIEM with a selected parser.
+              6) NORMALIZE_VALUES  - Normalizes field values to uppercase or lowercase.
+              7) DROP_FIELDS        - Removes named fields from a log record.
+              8) REPLACE_PATTERN   - Replaces or hashes matched patterns in a field.
+              9) SUMO_QUERY        - Extracts fields from log messages using Sumo Logic query expressions.
+              10) LOOKUP_TABLE     - Enriches a log message with columns of a matching lookup table row.
+          x-pattern-message: 'Must be one of: `JSON_PARSE`, `ADD_FIELDS`, `ANCHOR_PARSE`, `REGEX_PARSE`, `SIEM_FORWARDING`, `NORMALIZE_VALUES`, `DROP_FIELDS`, `REPLACE_PATTERN`, `SUMO_QUERY`, `STRING_UTILS`, `SAMPLING`, `CONCATENATE`, `DELIMITED_PARSE`, `CASE`, `XML_PARSE`, `KEY_VALUE_PARSE`, `STRIP_ATTRIBUTES`, `LOOKUP_TABLE`.'
+        order:
+          type: integer
+          description: Ordering of this processor within its processor group.
+          format: int32
+          example: 1
+        isEnabled:
+          type: boolean
+          description: Whether this processor is active.
+          example: true
+      discriminator:
+        propertyName: processorType
+        mapping:
+          JSON_PARSE: '#/components/schemas/JsonParseProcessor'
+          ADD_FIELDS: '#/components/schemas/AddFieldsProcessor'
+          ANCHOR_PARSE: '#/components/schemas/AnchorParseProcessor'
+          REGEX_PARSE: '#/components/schemas/RegexParseProcessor'
+          SIEM_FORWARDING: '#/components/schemas/SiemForwardingProcessor'
+          NORMALIZE_VALUES: '#/components/schemas/NormalizeValuesProcessor'
+          DROP_FIELDS: '#/components/schemas/DropFieldsProcessor'
+          REPLACE_PATTERN: '#/components/schemas/ReplacePatternProcessor'
+          SUMO_QUERY: '#/components/schemas/SumoQueryProcessor'
+          KEY_VALUE_PARSE: '#/components/schemas/KeyValueParseProcessor'
+          STRIP_ATTRIBUTES: '#/components/schemas/StripAttributesProcessor'
+    NodeOutputDefinition:
+      type: object
+      properties:
+        target:
+          type: string
+          description: Name of the target node (must match a node name in the nodes array). May be omitted or empty for draft pipelines where the output is not yet wired to a downstream node; publish will reject unconnected outputs.
+          example: Security Processing
+        condition:
+          type: string
+          description: Routing condition expression. When present on a router output, logs matching this expression follow this path. The output without a condition is the default/catch-all route.
+          example: event_category=security
+        order:
+          type: integer
+          description: Priority order for router conditional outputs. Evaluated in ascending order (first-match-wins). Not required for source, processing_group, or the router default output.
+          format: int32
+          example: 1
+      description: Defines where a node's output flows. For router nodes, conditional outputs include a condition expression and order for first-match-wins evaluation. The output without a condition is the default/catch-all route.
+    PipelineValidationError:
+      required:
+        - category
+        - code
+        - message
+      type: object
+      properties:
+        category:
+          type: string
+          description: Which part of the request produced this error.
+          example: processor
+          enum:
+            - metadata
+            - node
+            - processor
+        nodeName:
+          type: string
+          description: Name of the node containing the error (node and processor categories).
+          example: Log Normalization
+        processorName:
+          type: string
+          description: Name of the processor that caused the error (processor category only).
+          example: parse-regex-1
+        field:
+          type: string
+          description: Dot-separated field path within the category that caused the error.
+          example: config.expression
+        code:
+          type: string
+          description: Machine-readable error code.
+          example: INVALID_REGEX
+        message:
+          type: string
+          description: Human-readable error description.
+          example: Unclosed group at index 15.
+      description: A single validation error with category and context.
+    PipelineReorderItem:
+      required:
+        - id
+        - order
+      type: object
+      properties:
+        id:
+          type: string
+          description: Identifier of the data pipeline.
+          example: 00000000HX546
+        order:
+          type: integer
+          description: New execution order to assign to this pipeline.
+          format: int32
+          example: 1
+      description: Specifies the desired order for a single pipeline.
+    MessageSampleTestResult:
+      required:
+        - input
+        - messageIndex
+        - output
+        - pipelineMatched
+      type: object
+      properties:
+        messageIndex:
+          type: integer
+          description: Zero-based index of this message in the input sample data.
+          format: int32
+        input:
+          type: string
+          description: Original input message after pre-processing.
+        output:
+          type: string
+          description: Final transformed message after all pipeline processing.
+        pipelineMatched:
+          type: boolean
+          description: Deprecated, always true. Sample data testing no longer evaluates the pipeline route expression. To be removed in a follow-up.
+          deprecated: true
+          default: true
+        truncated:
+          type: boolean
+          description: Whether the output message was truncated due to exceeding the size limit.
+          default: false
+        nodeResults:
+          type: array
+          description: Per-node execution results for nodes visited during DAG traversal. Only enabled nodes that were actually visited are included.
+          items:
+            $ref: '#/components/schemas/NodeSampleTestResult'
+        edgeResults:
+          type: array
+          description: Edges traversed during DAG execution. Defines the actual path the message took through the pipeline graph.
+          items:
+            $ref: '#/components/schemas/EdgeSampleTestResult'
+      description: Execution result for a single message through the pipeline.
+    PipelineHealthStatus:
+      required:
+        - errorCount
+        - status
+        - warningCount
+      type: object
+      properties:
+        status:
+          type: string
+          description: 'Overall health: ''Error'' when one or more error incidents are active, ''Warning'' when only warning incidents are active, ''Healthy'' when no incidents exist.'
+          example: Healthy
+          enum:
+            - Healthy
+            - Warning
+            - Error
+        errorCount:
+          type: integer
+          description: Number of active health incidents with error severity for this pipeline (including node and processor level).
+          format: int32
+          example: 0
+        warningCount:
+          type: integer
+          description: Number of active health incidents with warning severity for this pipeline (including node and processor level).
+          format: int32
+          example: 0
+        events:
+          type: array
+          description: Active health incidents with details. Only populated in the pipeline detail response (GET /v1/pipelines/{id}), omitted in list responses.
+          items:
+            $ref: '#/components/schemas/PipelineHealthEvent'
+      description: Health status of a data pipeline based on active health incidents. Present on list responses (without events) and detail responses (with events).
+    PipelineMetricsStatus:
+      pattern: ^(available|no_data|unavailable)$
+      type: string
+      description: Metrics availability. available means data was found, though some values may be null. no_data means no data was recorded for the time range. unavailable means metrics could not be retrieved. Treat unrecognized statuses as unavailable.
+      x-pattern-message: 'Must be one of: available, no_data, unavailable.'
+    PipelineMetricVolume:
+      required:
+        - inputBytes
+        - inputBytesPerSecond
+        - inputEventsPerSecond
+        - outputBytes
+        - outputBytesPerSecond
+        - outputEventsPerSecond
+        - reductionBytes
+        - reductionPercent
+        - spanSeconds
+        - successRatePercent
+      type: object
+      properties:
+        inputBytes:
+          type: string
+          description: Total size of logs entering the pipeline, in bytes, as a decimal integer string.
+          nullable: true
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+        outputBytes:
+          type: string
+          description: Total size of logs leaving the pipeline, in bytes, as a decimal integer string.
+          nullable: true
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+        reductionBytes:
+          type: string
+          description: Decrease in log size, in bytes. Negative values indicate an increase.
+          nullable: true
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+        reductionPercent:
+          type: number
+          description: Decrease in log size as a percentage of input size. Negative values indicate an increase.
+          nullable: true
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+        spanSeconds:
+          type: integer
+          description: Duration covered by the metrics, in seconds, from the first to the last minute with data, including any gaps. Used for all per-second rates; may be shorter than the requested time range.
+          format: int64
+        inputBytesPerSecond:
+          type: number
+          description: Average bytes entering the pipeline per second over spanSeconds.
+          nullable: true
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+        outputBytesPerSecond:
+          type: number
+          description: Average bytes leaving the pipeline per second over spanSeconds.
+          nullable: true
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+        inputEventsPerSecond:
+          type: number
+          description: Average number of logs entering the pipeline per second over spanSeconds.
+          nullable: true
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+        outputEventsPerSecond:
+          type: number
+          description: Average number of logs leaving the pipeline per second over spanSeconds, excluding dropped logs.
+          nullable: true
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+        successRatePercent:
+          type: number
+          description: Percentage of input logs without a reported processing failure. Dropped logs are not counted as failures.
+          nullable: true
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+      description: Log volume and processing metrics. Byte sizes include log content and fields and may differ from billed or stored data sizes. Output excludes dropped logs but does not confirm delivery. Byte totals are returned as strings. Values are null when unknown or not applicable.
+      nullable: true
+    NodeSampleTestResult:
+      required:
+        - input
+        - matched
+        - nodeName
+        - nodeType
+        - output
+      type: object
+      properties:
+        nodeName:
+          type: string
+          description: Name of the pipeline node.
+        nodeType:
+          type: string
+          description: Type of the node.
+          enum:
+            - processing_group
+            - router
+        matched:
+          type: boolean
+          description: 'For processing groups: whether the filter expression matched this message. For routers: always true.'
+        input:
+          type: string
+          description: Message state before this node executed.
+        output:
+          type: string
+          description: Message state after this node executed.
+        processorResults:
+          type: array
+          description: Per-processor execution trace (only for processing_group nodes).
+          items:
+            $ref: '#/components/schemas/ProcessorSampleTestResult'
+        selectedRouteCondition:
+          type: string
+          description: 'For router nodes: the condition expression of the matched route. Null for the default/catch-all route.'
+        selectedRouteTarget:
+          type: string
+          description: 'For router nodes: name of the target node the message was routed to.'
+      description: Execution result for a single pipeline node (processing group or router). For processing groups, includes per-processor traces. For routers, includes which route was selected.
+    EdgeSampleTestResult:
+      required:
+        - edgeOrder
+        - sourceNode
+        - targetNode
+      type: object
+      properties:
+        sourceNode:
+          type: string
+          description: Name of the source node.
+        targetNode:
+          type: string
+          description: Name of the target node.
+        conditionExpression:
+          type: string
+          description: Routing condition expression (if applicable).
+        edgeOrder:
+          type: integer
+          description: Priority order of this edge.
+          format: int32
+      description: An edge traversed during sample test execution.
+    PipelineHealthEvent:
+      type: object
+      properties:
+        eventId:
+          type: string
+          description: Unique identifier of the health event.
+          example: e801dc7d-f483-46e9-bcc9-410f08f96497
+        severityLevel:
+          type: string
+          description: Severity of the incident.
+          example: Error
+          enum:
+            - Error
+            - Warning
+        resourceName:
+          type: string
+          description: Name of the affected resource (pipeline, node, or processor).
+          example: Parse Nginx Log Fields
+        resourceId:
+          type: string
+          description: 'Hexadecimal identifier of the affected resource: the pipeline, node, or processor id, as given by resourceType.'
+          example: 000000000000296D
+        nodeId:
+          type: string
+          description: Hexadecimal identifier of the processing group that contains the affected processor. Only present when resourceType is DataPipelineProcessor.
+          example: 0000000000001A2B
+        resourceType:
+          type: string
+          description: The type of resource affected by this incident.
+          example: DataPipelineProcessor
+          enum:
+            - DataPipeline
+            - DataPipelineNode
+            - DataPipelineProcessor
+        eventName:
+          type: string
+          description: Machine-readable event name identifying the tracker type.
+          example: ProcessorExecutionFailure
+        description:
+          type: string
+          description: Human-readable description of the incident.
+          example: Processor was skipped due to compilation failure
+        openSince:
+          type: string
+          description: Timestamp when the incident was first reported, in UTC.
+          format: date-time
+      description: An active health incident affecting a pipeline, node, or processor.
+    ProcessorSampleTestResult:
+      required:
+        - input
+        - output
+        - processorName
+        - processorType
+      type: object
+      properties:
+        processorName:
+          type: string
+          description: Name of the processor.
+        processorType:
+          type: string
+          description: Type of the processor.
+        input:
+          type: string
+          description: Message state before this processor executed.
+        output:
+          type: string
+          description: Message state after this processor executed.
+        messageDropped:
+          type: boolean
+          description: Whether this processor caused the message to be dropped.
+          default: false
+        errorMessage:
+          maxLength: 512
+          type: string
+          description: Why this processor was skipped. Prefixed with "Compilation failed:" when its configuration could not be compiled (e.g. an invalid regex; output equals input), or "Execution failed:" when it threw while processing this message. Processing continues with the next processor. Null or absent when the processor ran successfully.
+          nullable: true
+          example: 'Compilation failed: Unclosed group near index 7'
+      description: Execution result for a single processor.
+  x-stackQL-resources:
+    pipelines:
+      id: sumologic.data_pipelines.pipelines
+      name: pipelines
+      title: Pipelines
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1v1~1pipelines/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.pipelines
+          request:
+            nativeCasing: camel
+        create:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v1~1pipelines/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '201'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+        validate:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v1~1pipelines~1validate/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+        get:
+          operation:
+            $ref: '#/paths/~1v1~1pipelines~1{pipelineId}/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        replace:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v1~1pipelines~1{pipelineId}/put'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+        delete:
+          operation:
+            $ref: '#/paths/~1v1~1pipelines~1{pipelineId}/delete'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        reorder:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v1~1pipelines~1reorder/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+        enable:
+          operation:
+            $ref: '#/paths/~1v1~1pipelines~1{pipelineId}~1enable/patch'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        disable:
+          operation:
+            $ref: '#/paths/~1v1~1pipelines~1{pipelineId}~1disable/patch'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        publish:
+          operation:
+            $ref: '#/paths/~1v1~1pipelines~1{pipelineId}~1publish/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        discard_draft:
+          operation:
+            $ref: '#/paths/~1v1~1pipelines~1{pipelineId}~1draft/delete'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+        update_metadata:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v1~1pipelines~1{pipelineId}~1metadata/patch'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+        test:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v1~1pipelines~1test/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/pipelines/methods/get'
+          - $ref: '#/components/x-stackQL-resources/pipelines/methods/list'
+        insert:
+          - $ref: '#/components/x-stackQL-resources/pipelines/methods/create'
+        update: []
+        delete:
+          - $ref: '#/components/x-stackQL-resources/pipelines/methods/delete'
+        replace:
+          - $ref: '#/components/x-stackQL-resources/pipelines/methods/replace'
+    pipeline_metrics:
+      id: sumologic.data_pipelines.pipeline_metrics
+      name: pipeline_metrics
+      title: Pipeline Metrics
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1v1~1pipelines~1metrics/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.pipelines
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/pipeline_metrics/methods/list'
+        insert: []
+        update: []
+        delete: []
+        replace: []
+servers:
+  - url: https://api.{region}.sumologic.com/api
+    description: Sumo Logic deployment API endpoint
+    variables:
+      region:
+        description: Sumo Logic deployment (au, ca, ch, de, eu, fed, in, jp, kr, us1, us2). Resolved from the SUMOLOGIC_ENVIRONMENT environment variable when it is set (x-stackQL-envVar, the same variable the Terraform provider reads); otherwise defaults to us2. A WHERE region = '...' value always takes precedence.
+        enum:
+          - au
+          - ca
+          - ch
+          - de
+          - eu
+          - fed
+          - in
+          - jp
+          - kr
+          - us1
+          - us2
+        default: us2
+        x-stackQL-envVar: SUMOLOGIC_ENVIRONMENT
+        x-stackQL-envVarSelector:
+          default: us2
+          values:
+            us2: us2
+x-stackQL-config:
+  pagination:
+    requestToken:
+      key: token
+      location: query
+    responseToken:
+      key: next
+      location: body

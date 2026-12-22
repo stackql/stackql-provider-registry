@@ -2,7 +2,7 @@ openapi: 3.0.1
 info:
   title: Jira System
   description: 'Site-wide configuration and information: server info, application properties and global settings, application roles, license metrics, the announcement banner, audit records, time tracking, avatars, long-running tasks, issue navigator columns, classification levels, Jira expressions, app data policies, issue panel pins and agent invocation.'
-  version: 1001.0.0-SNAPSHOT-c708f3bbbb25201455fbb24169cbdc71ef7764bf
+  version: 1001.0.0-SNAPSHOT-b645a4b125af27868e93be51f0205cb9f3c1026d
   x-stackQL-sourceSpec: platform
 paths:
   /rest/api/3/agents/bulk/invoke/batch:
@@ -167,6 +167,63 @@ paths:
         - scheme: OAuth2
           scopes:
             - write:issue:jira
+            - read:issue:jira
+          state: Beta
+      x-experimental: true
+      x-atlassian-connect-scope: INACCESSIBLE
+  /rest/api/3/agents/sessions/search:
+    post:
+      deprecated: false
+      description: |-
+        Lists public summaries of the supported agent sessions on between 1 and 20 work items. Each work item is authorized and paged independently: pass a work item's nextCursor as its cursor to read its next page. A page can be empty and still return a nextCursor. A work item that is missing or not visible returns JIRA\_WORK\_ITEM\_NOT\_VISIBLE without affecting the other work items. Summaries contain no conversation content.
+
+        **[Permissions](#permissions) required:** for each work item,
+
+         *  Browse [project permission](https://support.atlassian.com/jira-cloud-administration/docs/manage-project-permissions/) in the project that contains the work item.
+         *  If [issue-level security](https://confluence.atlassian.com/x/J4lKLg) is configured, issue-level security permission to view the work item.
+      operationId: searchAgentSessions
+      parameters: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentSessionSearchRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentSessionSearchResponse'
+          description: Returned if the request is valid, including when some work items return an error.
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorCollection'
+          description: Returned if the batch is invalid.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorCollection'
+          description: Returned if authentication credentials are incorrect or missing.
+        '503':
+          description: Returned if agent sessions are temporarily unavailable.
+      security:
+        - basicAuth: []
+        - OAuth2:
+            - read:jira-work
+      summary: Search agent sessions on work items
+      tags:
+        - Agents
+      x-atlassian-oauth2-scopes:
+        - scheme: OAuth2
+          scopes:
+            - read:jira-work
+          state: Current
+        - scheme: OAuth2
+          scopes:
             - read:issue:jira
           state: Beta
       x-experimental: true
@@ -573,8 +630,10 @@ paths:
       x-atlassian-connect-scope: INACCESSIBLE
   /rest/api/3/auditing/record:
     get:
-      deprecated: false
+      deprecated: true
       description: |-
+        **Deprecated:** The Jira Audit Records API is deprecated. Use the [Workspace Events API](https://developer.atlassian.com/cloud/admin/audit-log/rest/intro/) for new integrations and migrate existing integrations to it. See the [deprecation notice](https://developer.atlassian.com/cloud/jira/platform/changelog/#CHANGE-3711) for details. Deprecation does not mean immediate removal; no removal date has been announced.
+
         Returns a list of audit records. The list can be filtered to include items:
 
          *  where each item in `filter` has at least one match in any of these fields:
@@ -1369,7 +1428,7 @@ paths:
          *  `json`: A JSON object containing custom content.
          *  `list`: A JSON list of `user`, `issue`, or `json` variable types.
 
-        This operation can be accessed anonymously.
+        This operation can be accessed anonymously. **Anonymous access is deprecated and will be removed on 7 June 2027.** After that date, anonymous requests will be rejected and requests must be authenticated. Until then, anonymous responses include `Deprecation`, `Sunset`, and `Link` headers. [More details](https://developer.atlassian.com/cloud/jira/platform/changelog/#CHANGE-3612)
 
         **[Permissions](#permissions) required**: None. However, an expression may return different results for different users depending on their permissions. For example, different users may see different comments on the same issue.  
         Permission to access Jira Software is required to access Jira Software context variables (`board` and `sprint`) or fields (for example, `issue.sprint`).
@@ -1607,6 +1666,92 @@ paths:
         - scheme: OAuth2
           scopes:
             - read:license:jira
+          state: Beta
+      x-experimental: true
+      x-atlassian-connect-scope: READ
+  /rest/api/3/issue/{issue_id_or_key}/agents/sessions/{conversation_id}/repositories:
+    get:
+      deprecated: false
+      description: |-
+        Returns verified repository choices or selection validation for the current repository question on one agent session. Use the conversation ID returned when the session was started or listed. Every read checks access to the work item, that the session is associated with this work item, that the agent is supported, that you started it, and that a supported repository action is currently pending.
+
+        **[Permissions](#permissions) required:**
+
+         *  Browse [project permission](https://support.atlassian.com/jira-cloud-administration/docs/manage-project-permissions/) in the project that contains the work item.
+         *  If [issue-level security](https://confluence.atlassian.com/x/J4lKLg) is configured, issue-level security permission to view the work item.
+         *  You started the agent session.
+
+        With no query parameters, Jira resolves verified repositories suggested by the current action and preserves their order. It does not enumerate the site catalog. Pass `repositorySearch` to find connected repositories by name among those the question accepts and that you can currently read. Before answering, pass the chosen stable ID as `selectedRepositoryId` together with its canonical name as `repositorySearch`.
+      operationId: getRepositories
+      parameters:
+        - in: path
+          name: issue_id_or_key
+          required: true
+          schema:
+            type: string
+        - in: path
+          name: conversation_id
+          required: true
+          schema:
+            type: string
+        - description: a repository name, such as `octo-org/payments-api`, to find among the connected repositories you can read. At most 200 characters.
+          in: query
+          name: repositorySearch
+          schema:
+            type: string
+        - description: the stable ID of a repository returned by a search, to validate before answering. Requires `repositorySearch` with the selected repository's name as a lookup hint.
+          in: query
+          name: selectedRepositoryId
+          schema:
+            type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentSessionRepositories'
+          description: Returned if the request is successful.
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorCollection'
+          description: Returned if the conversation ID is not a UUID, or a repository parameter is blank, malformed or combined incorrectly.
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorCollection'
+          description: Returned if authentication credentials are incorrect or missing.
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorCollection'
+          description: Returned if you did not start the session or no longer have agent or conversation access.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorCollection'
+          description: Returned if the work item is missing or not visible, the session is not active on this work item, or repository replies are disabled.
+        '503':
+          description: Returned if agent sessions are temporarily unavailable.
+      security:
+        - basicAuth: []
+        - OAuth2:
+            - read:jira-work
+      summary: Get agent session repositories
+      tags:
+        - Agents
+      x-atlassian-oauth2-scopes:
+        - scheme: OAuth2
+          scopes:
+            - read:jira-work
+          state: Current
+        - scheme: OAuth2
+          scopes:
+            - read:issue:jira
           state: Beta
       x-experimental: true
       x-atlassian-connect-scope: READ
@@ -2670,6 +2815,26 @@ components:
         - clientMutationId
         - issueIds
       type: object
+    AgentSessionSearchRequest:
+      additionalProperties: false
+      description: Work items whose agent sessions to list, each paged independently.
+      properties:
+        workItems:
+          description: Between 1 and 20 work item references. The limit applies to submitted entries, before keys and IDs that identify the same work item are combined.
+          items:
+            $ref: '#/components/schemas/AgentSessionSearchWorkItem'
+          type: array
+      type: object
+    AgentSessionSearchResponse:
+      additionalProperties: false
+      description: Agent session summaries grouped by requested work item.
+      properties:
+        workItems:
+          description: One group per visible work item, in request order, or one error per reference that failed.
+          items:
+            $ref: '#/components/schemas/AgentSessionSearchWorkItemResult'
+          type: array
+      type: object
     AnnouncementBannerConfiguration:
       additionalProperties: false
       description: Announcement banner configuration.
@@ -3475,6 +3640,47 @@ components:
       required:
         - applications
       type: object
+    AgentSessionRepositories:
+      additionalProperties: false
+      description: Verified repository choices or selection validation for one current repository action on an agent session. Does not return conversation history or the latest reply.
+      properties:
+        agent:
+          $ref: '#/components/schemas/AgentSessionRepositoriesAgent'
+        conversationId:
+          description: Canonical conversation ID.
+          format: uuid
+          type: string
+        conversationSnapshot:
+          description: 'AVAILABLE: the authorized conversation and a complete visible message page were read for the current repository action. NOT\_AVAILABLE: that history could not be projected; no repository lookup ran.'
+          enum:
+            - AVAILABLE
+            - NOT_AVAILABLE
+          type: string
+        issueId:
+          description: Numeric work item ID.
+          example: '10001'
+          type: string
+        issueKey:
+          description: Work item key.
+          example: PROJ-123
+          type: string
+        pendingInteraction:
+          $ref: '#/components/schemas/AgentSessionPendingInteraction'
+        repositorySearch:
+          $ref: '#/components/schemas/AgentSessionRepositorySearch'
+        repositorySelection:
+          $ref: '#/components/schemas/AgentSessionRepositorySelection'
+        state:
+          description: Current conversation state, for example INPUT\_REQUIRED.
+          nullable: true
+          type: string
+        stateSource:
+          description: 'CONVERSATION: state came from the current authorized conversation read. ASSOCIATION: no current conversation state was available, so public association state is shown.'
+          enum:
+            - CONVERSATION
+            - ASSOCIATION
+          type: string
+      type: object
     LicenseMetric:
       additionalProperties: false
       description: A metric that provides insight into the active licence details
@@ -3509,6 +3715,9 @@ components:
           type: string
         displayUrl:
           description: The display URL of the Jira instance.
+          type: string
+        displayUrlCSMHelpSeeker:
+          description: The display URL of the CSM support site.
           type: string
         displayUrlConfluence:
           description: The display URL of Confluence.
@@ -3743,6 +3952,45 @@ components:
             - RATE_LIMITED
             - IN_DOUBT
           type: string
+      type: object
+    AgentSessionSearchWorkItem:
+      additionalProperties: false
+      description: One work item reference with optional paging.
+      properties:
+        cursor:
+          description: The nextCursor returned for this work item by a previous call.
+          nullable: true
+          type: string
+        issueIdOrKey:
+          description: Work item key or numeric ID.
+          example: PROJ-123
+          type: string
+        limit:
+          description: Maximum associations to read for this work item, from 1 to 25. Defaults to 20.
+          format: int32
+          nullable: true
+          type: integer
+      type: object
+    AgentSessionSearchWorkItemResult:
+      additionalProperties: false
+      description: A page of session summaries, or an error, for one work item.
+      properties:
+        error:
+          $ref: '#/components/schemas/AgentSessionSearchWorkItemError'
+        issueIdOrKey:
+          description: The first spelling submitted for this work item.
+          example: PROJ-123
+          type: string
+        nextCursor:
+          description: Pass as this work item's cursor to read its next page. Absent on the final page.
+          nullable: true
+          type: string
+        sessions:
+          description: Summaries on this page. Absent when error is set; empty when this page holds no supported sessions.
+          items:
+            $ref: '#/components/schemas/AgentSessionSummary'
+          nullable: true
+          type: array
       type: object
     GroupName:
       additionalProperties: false
@@ -4276,6 +4524,99 @@ components:
         - id
         - plan
       type: object
+    AgentSessionRepositoriesAgent:
+      additionalProperties: false
+      description: The agent running the session.
+      properties:
+        agentId:
+          description: Rovo agent ID.
+          type: string
+      type: object
+    AgentSessionPendingInteraction:
+      additionalProperties: false
+      description: A current outstanding question. Identifiers come from the runtime; a write must recheck them before answering.
+      properties:
+        actionName:
+          type: string
+        canSkip:
+          type: boolean
+        invocationId:
+          type: string
+        messageId:
+          format: uuid
+          type: string
+        modelSelection:
+          $ref: '#/components/schemas/AgentSessionModelSelection'
+        prompt:
+          type: string
+        questions:
+          items:
+            $ref: '#/components/schemas/AgentSessionPendingQuestion'
+          type: array
+        repositories:
+          description: Verified repository choices. Empty means none were supplied by a verified repository lookup; it does not describe which repositories are connected.
+          items:
+            $ref: '#/components/schemas/AgentSessionRepositoryChoice'
+          type: array
+        supportedInMcp:
+          description: Whether this known input has an available native response transport. This is not write authorization.
+          type: boolean
+        supportedRepositoryHosts:
+          items:
+            type: string
+          type: array
+        surfaceId:
+          type: string
+        type:
+          enum:
+            - REPOSITORY_CHOICE
+            - QUESTION_SET
+            - A2UI_ACTION
+            - UNSUPPORTED
+          type: string
+      type: object
+    AgentSessionRepositorySearch:
+      additionalProperties: false
+      description: Outcome of a repository suggestions or name-search lookup on the dedicated repositories resource. Verified matches are returned in pendingInteraction.repositories. A search never selects a repository.
+      nullable: true
+      properties:
+        status:
+          description: 'COMPLETE: all eligible candidates in this bounded DevAI response were checked; this does not mean every connected repository was enumerated. INCOMPLETE: a provider or permission lookup failed, or a known bound was reached; only verified matches are returned, so try a narrower search. NOT\_AVAILABLE: the session has no current repository question that can be answered here; no search ran.'
+          enum:
+            - COMPLETE
+            - INCOMPLETE
+            - NOT_AVAILABLE
+          type: string
+      type: object
+    AgentSessionRepositorySelection:
+      additionalProperties: false
+      description: Validation of selectedRepositoryId against the current repository question, site and caller. Answer only when the status is ACCEPTED and the identifiers still match the question being answered.
+      nullable: true
+      properties:
+        invocationId:
+          description: Runtime invocation ID of the validated question.
+          nullable: true
+          type: string
+        messageId:
+          description: Runtime message ID of the validated question.
+          format: uuid
+          nullable: true
+          type: string
+        repository:
+          $ref: '#/components/schemas/AgentSessionRepositoryChoice'
+        status:
+          description: 'ACCEPTED: the repository is connected to this site, offered by the question and readable by you, and any SCM Write access the question requires was confirmed. DENIED: required SCM access is missing. NOT\_FOUND: the ID is not a connected repository that this question accepts. UNAVAILABLE: access could not be verified; do not answer. NOT\_AVAILABLE: the session has no current repository question that can be answered here.'
+          enum:
+            - ACCEPTED
+            - DENIED
+            - NOT_FOUND
+            - UNAVAILABLE
+            - NOT_AVAILABLE
+          type: string
+        writeAccessVerified:
+          description: Whether the question required SCM Write access and it was confirmed for this selection.
+          type: boolean
+      type: object
     HealthCheckResult:
       additionalProperties: false
       description: Jira instance health check results. Deprecated and no longer returned.
@@ -4320,6 +4661,62 @@ components:
             - SESSION_NOT_STARTED
             - IN_DOUBT
             - UNEXPECTED_ERROR
+          type: string
+      type: object
+    AgentSessionSearchWorkItemError:
+      additionalProperties: false
+      description: A per-work-item error inside an HTTP 200 response.
+      nullable: true
+      properties:
+        code:
+          description: 'JIRA\_WORK\_ITEM\_NOT\_VISIBLE: missing or not visible to the caller. INVALID\_PAGING\_OPTIONS: references to the same work item supplied different limits or cursors, or the cursor does not belong to this work item. AGENT\_SESSIONS\_UNAVAILABLE: sessions could not be read; retry later.'
+          enum:
+            - JIRA_WORK_ITEM_NOT_VISIBLE
+            - INVALID_PAGING_OPTIONS
+            - AGENT_SESSIONS_UNAVAILABLE
+          type: string
+        message:
+          description: Error message.
+          type: string
+      type: object
+    AgentSessionSummary:
+      additionalProperties: false
+      description: Public summary of one agent session on a work item. Contains no conversation content.
+      nullable: true
+      properties:
+        agentId:
+          description: Rovo agent ID.
+          nullable: true
+          type: string
+        agentName:
+          description: Agent display name.
+          nullable: true
+          type: string
+        canStop:
+          description: 'Advisory: the caller started this session and it is still running. Stopping reauthorizes when it runs.'
+          type: boolean
+        conversationId:
+          description: Canonical conversation ID, accepted by the session detail operation.
+          format: uuid
+          type: string
+        lastStateChangeAt:
+          description: When the session state last changed, in ISO-8601 format.
+          nullable: true
+          type: string
+        startedAt:
+          description: When the session started, in ISO-8601 format.
+          nullable: true
+          type: string
+        startedByAccountId:
+          description: Account ID of the user who started the session.
+          nullable: true
+          type: string
+        startedByYou:
+          description: True only when the caller started this session.
+          type: boolean
+        state:
+          description: Current session state, for example WORKING or INPUT\_REQUIRED.
+          nullable: true
           type: string
       type: object
     AssociatedItemBean:
@@ -4604,6 +5001,51 @@ components:
         jql:
           $ref: '#/components/schemas/JExpEvaluateIssuesJqlMetaDataBean'
       type: object
+    AgentSessionModelSelection:
+      additionalProperties: false
+      properties:
+        defaultModelId:
+          type: string
+        options:
+          items:
+            $ref: '#/components/schemas/AgentSessionModelOption'
+          type: array
+        required:
+          type: boolean
+      type: object
+    AgentSessionPendingQuestion:
+      additionalProperties: false
+      properties:
+        allowFreeText:
+          type: boolean
+        allowMultiple:
+          description: Whether the input declares multiple selection. Absent for native questions without a declared restriction; false for the single-choice A2UI component.
+          nullable: true
+          type: boolean
+        id:
+          description: 'Native ask\_question: zero-based question position encoded as a string. A2UI: the runtime''s question ID.'
+          type: string
+        options:
+          items:
+            $ref: '#/components/schemas/AgentSessionQuestionOption'
+          type: array
+        prompt:
+          type: string
+      type: object
+    AgentSessionRepositoryChoice:
+      additionalProperties: false
+      description: The canonical repository. Present only when ACCEPTED.
+      nullable: true
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        provider:
+          type: string
+        url:
+          type: string
+      type: object
     UserContextVariable:
       description: A [user](https://developer.atlassian.com/cloud/jira/platform/jira-expressions-type-reference#user) specified as an Atlassian account ID.
       properties:
@@ -4744,6 +5186,25 @@ components:
       required:
         - nextPageToken
       type: object
+    AgentSessionModelOption:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+      type: object
+    AgentSessionQuestionOption:
+      additionalProperties: false
+      properties:
+        description:
+          type: string
+        id:
+          description: 'Native ask\_question: zero-based option position encoded as a string. A2UI: the runtime''s option ID.'
+          type: string
+        label:
+          type: string
+      type: object
     GetApplicationPropertyResponse:
       type: object
       properties:
@@ -4807,6 +5268,17 @@ components:
             openAPIDocKey: '200'
           request:
             nativeCasing: camel
+        search:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1rest~1api~13~1agents~1sessions~1search/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
       sqlVerbs:
         select: []
         insert: []
@@ -4826,7 +5298,7 @@ components:
             openAPIDocKey: '200'
           request:
             nativeCasing: camel
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -4841,10 +5313,10 @@ components:
         select:
           - $ref: '#/components/x-stackQL-resources/announcement_banners/methods/get'
         insert: []
-        update:
-          - $ref: '#/components/x-stackQL-resources/announcement_banners/methods/update'
+        update: []
         delete: []
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/announcement_banners/methods/replace'
     application_properties:
       id: jira.system.application_properties
       name: application_properties
@@ -4867,7 +5339,7 @@ components:
               type: golang_template_text_v0.3.0
           request:
             nativeCasing: camel
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -4882,10 +5354,10 @@ components:
         select:
           - $ref: '#/components/x-stackQL-resources/application_properties/methods/list'
         insert: []
-        update:
-          - $ref: '#/components/x-stackQL-resources/application_properties/methods/update'
+        update: []
         delete: []
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/application_properties/methods/replace'
     advanced_settings:
       id: jira.system.advanced_settings
       name: advanced_settings
@@ -5072,7 +5544,7 @@ components:
             openAPIDocKey: '200'
           request:
             nativeCasing: camel
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -5087,10 +5559,10 @@ components:
         select:
           - $ref: '#/components/x-stackQL-resources/selected_time_tracking_providers/methods/get'
         insert: []
-        update:
-          - $ref: '#/components/x-stackQL-resources/selected_time_tracking_providers/methods/update'
+        update: []
         delete: []
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/selected_time_tracking_providers/methods/replace'
     time_tracking_providers:
       id: jira.system.time_tracking_providers
       name: time_tracking_providers
@@ -5133,7 +5605,7 @@ components:
             openAPIDocKey: '200'
           request:
             nativeCasing: camel
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -5148,10 +5620,10 @@ components:
         select:
           - $ref: '#/components/x-stackQL-resources/time_tracking_settings/methods/get'
         insert: []
-        update:
-          - $ref: '#/components/x-stackQL-resources/time_tracking_settings/methods/update'
+        update: []
         delete: []
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/time_tracking_settings/methods/replace'
     data_policies:
       id: jira.system.data_policies
       name: data_policies
@@ -5276,6 +5748,26 @@ components:
       sqlVerbs:
         select:
           - $ref: '#/components/x-stackQL-resources/licenses/methods/list'
+        insert: []
+        update: []
+        delete: []
+        replace: []
+    agent_session_repositories:
+      id: jira.system.agent_session_repositories
+      name: agent_session_repositories
+      title: Agent Session Repositories
+      methods:
+        get:
+          operation:
+            $ref: '#/paths/~1rest~1api~13~1issue~1{issue_id_or_key}~1agents~1sessions~1{conversation_id}~1repositories/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/agent_session_repositories/methods/get'
         insert: []
         update: []
         delete: []

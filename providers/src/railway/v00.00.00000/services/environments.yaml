@@ -227,7 +227,7 @@ paths:
           strategy: page_info
           jsonPath: $.data.environmentHistory.pageInfo.endCursor
           terminateOnJsonPath: $.data.environmentHistory.pageInfo.hasNextPage
-        query: 'query { environmentHistory(first: 100{{ .cursor }} environmentId: "{{ .environment_id }}" {{ if or .actions .objects .outcomes .service_ids }}filter: { {{ if .actions }}actions: {{ .actions }} {{ end }}{{ if .objects }}objects: {{ .objects }} {{ end }}{{ if .outcomes }}outcomes: {{ .outcomes }} {{ end }}{{ if .service_ids }}serviceIds: {{ .service_ids }} {{ end }}} {{ end }}) { edges { node { action activity_payload: activityPayload actor { on_behalf_of: onBehalfOf principal surface } changes created_at: createdAt id object operation_kind: operationKind outcome parent_ref: parentRef payload service_ids: serviceIds severity source workflow_id: workflowId } } pageInfo { hasNextPage endCursor } } }'
+        query: 'query { environmentHistory(first: 100{{ .cursor }} environmentId: "{{ .environment_id }}" {{ if or .actions .mode .objects .outcomes .service_ids .since }}filter: { {{ if .actions }}actions: {{ .actions }} {{ end }}{{ if .mode }}mode: {{ .mode }} {{ end }}{{ if .objects }}objects: {{ .objects }} {{ end }}{{ if .outcomes }}outcomes: {{ .outcomes }} {{ end }}{{ if .service_ids }}serviceIds: {{ .service_ids }} {{ end }}{{ if .since }}since: "{{ .since }}" {{ end }}} {{ end }}) { edges { node { action activity_payload: activityPayload actor { on_behalf_of: onBehalfOf principal surface } changes created_at: createdAt id object operation_kind: operationKind outcome parent_ref: parentRef payload service_ids: serviceIds severity source workflow_id: workflowId } } pageInfo { hasNextPage endCursor } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: environment_id
@@ -241,6 +241,14 @@ paths:
           description: GraphQL list literal, for example ["a", "b"].
           schema:
             type: string
+        - name: mode
+          in: query
+          required: false
+          description: ACTIVITY_FEED narrows history to what the dashboard's feed shows. It admits rows belonging to the project rather than to one environment, so a service arriving or leaving still appears. When `serviceIds` is given it also keeps rows that name no service, so the caller can scope them itself, and bounds the scan to thirty days unless `since` says otherwise. Leave unset for raw history.
+          schema:
+            type: string
+            enum:
+              - ACTIVITY_FEED
         - name: objects
           in: path
           required: false
@@ -257,6 +265,12 @@ paths:
           in: path
           required: false
           description: GraphQL list literal, for example ["a", "b"].
+          schema:
+            type: string
+        - name: since
+          in: query
+          required: false
+          description: Inclusive ISO timestamp lower bound.
           schema:
             type: string
       responses:
@@ -366,6 +380,39 @@ paths:
                     properties:
                       environmentPatchCommit:
                         $ref: '#/components/schemas/EnvironmentPatchCommitResult'
+  /graphql/v2?__resource=environment_patches&__method=dismiss_failure:
+    post:
+      operationId: environment_patches_dismiss_failure
+      summary: Acknowledge a FAILED patch so it no longer shows as the environment's latest failure
+      description: Acknowledge a FAILED patch so it no longer shows as the environment's latest failure. The patch is left untouched. Backed by the Railway GraphQL mutation environmentPatchDismissFailure.
+      externalDocs:
+        description: Railway public API documentation
+        url: https://docs.railway.com/integrations/api
+      x-stackql-protocol: graphql
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - patch_id
+              properties:
+                patch_id:
+                  type: string
+      responses:
+        '200':
+          description: The value the mutation returns, as the result column.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      environmentPatchDismissFailure:
+                        $ref: '#/components/schemas/EnvironmentPatchDismissFailureResult'
   /graphql/v2?__resource=environment_patches&__method=get:
     post:
       operationId: environment_patches_get
@@ -382,9 +429,15 @@ paths:
           jsonPath: $.data.*
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { environmentPatch(id: "{{ .id }}") { applied_at: appliedAt applied_by: appliedBy { avatar email id name username } created_at: createdAt environment_id: environmentId id last_applied_error: lastAppliedError message patch status updated_at: updatedAt } }'
+        query: 'query { environmentPatch({{ if .environment_id }}environmentId: "{{ .environment_id }}" {{ end }}id: "{{ .id }}") { applied_at: appliedAt applied_by: appliedBy { avatar email id name username } created_at: createdAt environment_id: environmentId id last_applied_error: lastAppliedError message patch staging_lane: stagingLane status updated_at: updatedAt variables_redacted: variablesRedacted } }'
       x-stackql-protocol: graphql
       parameters:
+        - name: environment_id
+          in: query
+          required: false
+          description: The patch's environment, when known. Speeds up lookups of archived patches.
+          schema:
+            type: string
         - name: id
           in: path
           required: true
@@ -421,7 +474,7 @@ paths:
           strategy: page_info
           jsonPath: $.data.environmentPatches.pageInfo.endCursor
           terminateOnJsonPath: $.data.environmentPatches.pageInfo.hasNextPage
-        query: 'query { environmentPatches(first: 100{{ .cursor }} environmentId: "{{ .environment_id }}") { edges { node { applied_at: appliedAt applied_by: appliedBy { avatar email id name username } created_at: createdAt environment_id: environmentId id last_applied_error: lastAppliedError message patch status updated_at: updatedAt } } pageInfo { hasNextPage endCursor } } }'
+        query: 'query { environmentPatches(first: 100{{ .cursor }} environmentId: "{{ .environment_id }}") { edges { node { applied_at: appliedAt applied_by: appliedBy { avatar email id name username } created_at: createdAt environment_id: environmentId id last_applied_error: lastAppliedError message patch staging_lane: stagingLane status updated_at: updatedAt variables_redacted: variablesRedacted } } pageInfo { hasNextPage endCursor } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: environment_id
@@ -583,7 +636,7 @@ paths:
           jsonPath: $.data.*
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { environmentStagedChanges(environmentId: "{{ .environment_id }}") { applied_at: appliedAt applied_by: appliedBy { avatar email id name username } created_at: createdAt environment_id: environmentId id last_applied_error: lastAppliedError message patch status updated_at: updatedAt } }'
+        query: 'query { environmentStagedChanges(environmentId: "{{ .environment_id }}") { applied_at: appliedAt applied_by: appliedBy { avatar email id name username } created_at: createdAt environment_id: environmentId id last_applied_error: lastAppliedError message patch staging_lane: stagingLane status updated_at: updatedAt variables_redacted: variablesRedacted } }'
       x-stackql-protocol: graphql
       parameters:
         - name: environment_id
@@ -745,7 +798,7 @@ paths:
           jsonPath: $.data.*
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { environment(id: "{{ .id }}" {{ if .project_id }}projectId: "{{ .project_id }}" {{ end }}) { can_access: canAccess canvas_group_refs: canvasGroupRefs config config_etag: configEtag created_at: createdAt deleted_at: deletedAt iac_partials: iacPartials id is_ephemeral: isEphemeral meta { base_branch: baseBranch branch latest_successful_git_hub_deployment_id: latestSuccessfulGitHubDeploymentId pr_comment_id: prCommentId pr_number: prNumber pr_repo: prRepo pr_title: prTitle skipped_resource_ids: skippedResourceIds } name project_id: projectId unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } }'
+        query: 'query { environment(id: "{{ .id }}" {{ if .project_id }}projectId: "{{ .project_id }}" {{ end }}) { can_access: canAccess canvas_group_refs: canvasGroupRefs clearance_caching_turned_off: clearanceCachingTurnedOff clearance_default: clearanceDefault clearance_default_updated_at: clearanceDefaultUpdatedAt clearance_propagated_at: clearancePropagatedAt clearance_propagation_error: clearancePropagationError clearance_service_counts: clearanceServiceCounts { inheriting off on } config config_etag: configEtag created_at: createdAt deleted_at: deletedAt iac_partials: iacPartials id is_ephemeral: isEphemeral meta { base_branch: baseBranch branch latest_successful_git_hub_deployment_id: latestSuccessfulGitHubDeploymentId pr_comment_id: prCommentId pr_number: prNumber pr_repo: prRepo pr_title: prTitle skipped_resource_ids: skippedResourceIds } name project_id: projectId source_environment_name: sourceEnvironmentName unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } }'
       x-stackql-protocol: graphql
       parameters:
         - name: id
@@ -834,7 +887,7 @@ paths:
           strategy: page_info
           jsonPath: $.data.environments.pageInfo.endCursor
           terminateOnJsonPath: $.data.environments.pageInfo.hasNextPage
-        query: 'query { environments(first: 100{{ .cursor }} {{ if .is_ephemeral }}isEphemeral: {{ .is_ephemeral }} {{ end }}projectId: "{{ .project_id }}") { edges { node { can_access: canAccess canvas_group_refs: canvasGroupRefs config config_etag: configEtag created_at: createdAt deleted_at: deletedAt iac_partials: iacPartials id is_ephemeral: isEphemeral meta { base_branch: baseBranch branch latest_successful_git_hub_deployment_id: latestSuccessfulGitHubDeploymentId pr_comment_id: prCommentId pr_number: prNumber pr_repo: prRepo pr_title: prTitle skipped_resource_ids: skippedResourceIds } name project_id: projectId unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } } pageInfo { hasNextPage endCursor } } }'
+        query: 'query { environments(first: 100{{ .cursor }} {{ if .is_ephemeral }}isEphemeral: {{ .is_ephemeral }} {{ end }}projectId: "{{ .project_id }}") { edges { node { can_access: canAccess canvas_group_refs: canvasGroupRefs clearance_caching_turned_off: clearanceCachingTurnedOff clearance_default: clearanceDefault clearance_default_updated_at: clearanceDefaultUpdatedAt clearance_propagated_at: clearancePropagatedAt clearance_propagation_error: clearancePropagationError clearance_service_counts: clearanceServiceCounts { inheriting off on } config config_etag: configEtag created_at: createdAt deleted_at: deletedAt iac_partials: iacPartials id is_ephemeral: isEphemeral meta { base_branch: baseBranch branch latest_successful_git_hub_deployment_id: latestSuccessfulGitHubDeploymentId pr_comment_id: prCommentId pr_number: prNumber pr_repo: prRepo pr_title: prTitle skipped_resource_ids: skippedResourceIds } name project_id: projectId source_environment_name: sourceEnvironmentName unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } } pageInfo { hasNextPage endCursor } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: is_ephemeral
@@ -1035,6 +1088,49 @@ paths:
                     properties:
                       environmentUnskipService:
                         $ref: '#/components/schemas/EnvironmentUnskipServiceResult'
+  /graphql/v2?__resource=environments&__method=update_clearance_default:
+    post:
+      operationId: environments_update_clearance_default
+      summary: Sets whether Railway Authentication protects an environment's services that have no setting of their own, and pushes it to them
+      description: Sets whether Railway Authentication protects an environment's services that have no setting of their own, and pushes it to them. Requires a workspace admin; turning it on also requires the workspace's Railway Authentication entitlement. Services with edge caching on that it protects have their caching turned off. Backed by the Railway GraphQL mutation environmentClearanceDefaultUpdate.
+      externalDocs:
+        description: Railway public API documentation
+        url: https://docs.railway.com/integrations/api
+      x-stackql-protocol: graphql
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - enabled
+                - environment_id
+                - project_id
+              properties:
+                enabled:
+                  type: string
+                  enum:
+                    - 'true'
+                    - 'false'
+                  description: Boolean passed as a string, for example 'true'.
+                environment_id:
+                  type: string
+                project_id:
+                  type: string
+      responses:
+        '200':
+          description: The value the mutation returns, as the result column.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      environmentClearanceDefaultUpdate:
+                        $ref: '#/components/schemas/EnvironmentClearanceDefaultUpdateResult'
   /graphql/v2?__resource=environments&__method=upsert_config_plan_comment:
     post:
       operationId: environments_upsert_config_plan_comment
@@ -1151,6 +1247,33 @@ components:
           type: boolean
         canvas_group_refs:
           type: object
+        clearance_caching_turned_off:
+          type: array
+          items:
+            type: string
+          description: Services whose edge caching was turned off when the Railway Authentication default last turned on.
+        clearance_default:
+          type: boolean
+          description: Whether Railway Authentication protects this environment's services that have no setting of their own.
+        clearance_default_updated_at:
+          type: string
+          format: date-time
+        clearance_propagated_at:
+          type: string
+          format: date-time
+          description: When the current Railway Authentication default last finished reaching every service that inherits it.
+        clearance_propagation_error:
+          type: string
+        clearance_service_counts:
+          type: object
+          properties:
+            inheriting:
+              type: integer
+            'off':
+              type: integer
+            'on':
+              type: integer
+          description: How many of the environment's services follow its Railway Authentication default, and how many have their own on or off.
         config:
           type: object
         config_etag:
@@ -1193,11 +1316,20 @@ components:
           type: string
         project_id:
           type: string
+        source_environment_name:
+          type: string
+          description: Name of the environment this one was copied from. A project token can read this on its own environment. It does not grant access to the source environment.
         unmerged_changes_count:
           type: integer
         updated_at:
           type: string
           format: date-time
+    EnvironmentClearanceDefaultUpdateResult:
+      type: object
+      properties:
+        result:
+          type: boolean
+          description: Value returned by the environmentClearanceDefaultUpdate mutation (Boolean!)
     EnvironmentConfigPlanCommentUpsertResult:
       type: object
       properties:
@@ -1250,6 +1382,9 @@ components:
           type: string
         patch:
           type: object
+        staging_lane:
+          type: string
+          description: 'Whose staged changes these are: null for the environment''s own, `agent:<id>` for a chat''s.'
         status:
           type: string
           enum:
@@ -1260,6 +1395,9 @@ components:
         updated_at:
           type: string
           format: date-time
+        variables_redacted:
+          type: boolean
+          description: 'True when this patch is served from the long-term archive: variable names are kept, values are not.'
     EnvironmentPatchCommitResult:
       type: object
       properties:
@@ -1272,6 +1410,12 @@ components:
         result:
           type: string
           description: Value returned by the environmentPatchCommitStaged mutation (String!)
+    EnvironmentPatchDismissFailureResult:
+      type: object
+      properties:
+        result:
+          type: boolean
+          description: Value returned by the environmentPatchDismissFailure mutation (Boolean!)
     EnvironmentUnskipServiceResult:
       type: object
       properties:
@@ -1560,6 +1704,28 @@ components:
               type: golang_template_json_v0.3.0
               body: '{{- if index . "errors" -}}{{- $m := "" -}}{{- range $i, $e := index . "errors" -}}{{- if $i -}}{{- $m = printf "%s; %v" $m (index $e "message") -}}{{- else -}}{{- $m = printf "%v" (index $e "message") -}}{{- end -}}{{- end -}}{{ getRegexpFirstMatch (printf "graphql error: %s" $m) "^(no_graphql_errors)$" }}{{- else -}}{"data":{"environmentPatchCommit":{"result":{{ toJson (index (index . "data") "environmentPatchCommit") }}}}}{{- end -}}'
           x-stackql-protocol: graphql
+        dismiss_failure:
+          config:
+            requestTranslate:
+              algorithm: drop_double_underscore_params
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1graphql~1v2?__resource=environment_patches&__method=dismiss_failure/post'
+          request:
+            mediaType: application/json
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{"query":"mutation($patch_id: String!) { environmentPatchDismissFailure(patchId: $patch_id) }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "patch_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"patch_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            overrideMediaType: application/json
+            objectKey: $.data.environmentPatchDismissFailure
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{{- if index . "errors" -}}{{- $m := "" -}}{{- range $i, $e := index . "errors" -}}{{- if $i -}}{{- $m = printf "%s; %v" $m (index $e "message") -}}{{- else -}}{{- $m = printf "%v" (index $e "message") -}}{{- end -}}{{- end -}}{{ getRegexpFirstMatch (printf "graphql error: %s" $m) "^(no_graphql_errors)$" }}{{- else -}}{"data":{"environmentPatchDismissFailure":{"result":{{ toJson (index (index . "data") "environmentPatchDismissFailure") }}}}}{{- end -}}'
+          x-stackql-protocol: graphql
         get:
           operation:
             $ref: '#/paths/~1graphql~1v2?__resource=environment_patches&__method=get/post'
@@ -1591,7 +1757,7 @@ components:
             mediaType: application/json
             transform:
               type: golang_template_json_v0.3.0
-              body: '{"query":"mutation($patch_id: String!) { environmentPatchRestage(patchId: $patch_id) { applied_at: appliedAt applied_by: appliedBy { avatar email id name username } created_at: createdAt environment_id: environmentId id last_applied_error: lastAppliedError message patch status updated_at: updatedAt } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "patch_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"patch_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+              body: '{"query":"mutation($patch_id: String!) { environmentPatchRestage(patchId: $patch_id) { applied_at: appliedAt applied_by: appliedBy { avatar email id name username } created_at: createdAt environment_id: environmentId id last_applied_error: lastAppliedError message patch staging_lane: stagingLane status updated_at: updatedAt variables_redacted: variablesRedacted } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "patch_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"patch_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1676,7 +1842,7 @@ components:
             mediaType: application/json
             transform:
               type: golang_template_json_v0.3.0
-              body: '{"query":"mutation($environment_id: String!, $input: EnvironmentConfig!, $merge: Boolean) { environmentStageChanges(environmentId: $environment_id, input: $input, merge: $merge) { applied_at: appliedAt applied_by: appliedBy { avatar email id name username } created_at: createdAt environment_id: environmentId id last_applied_error: lastAppliedError message patch status updated_at: updatedAt } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "environment_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"environment_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "input" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"input":{{ if eq (kindOf $v) "string" }}{{ $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "merge" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"merge":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- "" }} }}'
+              body: '{"query":"mutation($environment_id: String!, $input: EnvironmentConfig!, $merge: Boolean) { environmentStageChanges(environmentId: $environment_id, input: $input, merge: $merge) { applied_at: appliedAt applied_by: appliedBy { avatar email id name username } created_at: createdAt environment_id: environmentId id last_applied_error: lastAppliedError message patch staging_lane: stagingLane status updated_at: updatedAt variables_redacted: variablesRedacted } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "environment_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"environment_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "input" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"input":{{ if eq (kindOf $v) "string" }}{{ $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "merge" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"merge":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- "" }} }}'
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1710,7 +1876,7 @@ components:
             mediaType: application/json
             transform:
               type: golang_template_json_v0.3.0
-              body: '{"query":"mutation($apply_changes_in_background: Boolean, $ephemeral: Boolean, $name: String!, $project_id: String!, $skip_initial_deploys: Boolean, $source_environment_id: String, $stage_initial_changes: Boolean) { environmentCreate(input: { applyChangesInBackground: $apply_changes_in_background, ephemeral: $ephemeral, name: $name, projectId: $project_id, skipInitialDeploys: $skip_initial_deploys, sourceEnvironmentId: $source_environment_id, stageInitialChanges: $stage_initial_changes }) { can_access: canAccess canvas_group_refs: canvasGroupRefs config config_etag: configEtag created_at: createdAt deleted_at: deletedAt iac_partials: iacPartials id is_ephemeral: isEphemeral meta { base_branch: baseBranch branch latest_successful_git_hub_deployment_id: latestSuccessfulGitHubDeploymentId pr_comment_id: prCommentId pr_number: prNumber pr_repo: prRepo pr_title: prTitle skipped_resource_ids: skippedResourceIds } name project_id: projectId unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "apply_changes_in_background" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"apply_changes_in_background":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "ephemeral" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"ephemeral":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "project_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"project_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "skip_initial_deploys" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"skip_initial_deploys":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "source_environment_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"source_environment_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "stage_initial_changes" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"stage_initial_changes":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- "" }} }}'
+              body: '{"query":"mutation($apply_changes_in_background: Boolean, $ephemeral: Boolean, $name: String!, $project_id: String!, $skip_initial_deploys: Boolean, $source_environment_id: String, $stage_initial_changes: Boolean) { environmentCreate(input: { applyChangesInBackground: $apply_changes_in_background, ephemeral: $ephemeral, name: $name, projectId: $project_id, skipInitialDeploys: $skip_initial_deploys, sourceEnvironmentId: $source_environment_id, stageInitialChanges: $stage_initial_changes }) { can_access: canAccess canvas_group_refs: canvasGroupRefs clearance_caching_turned_off: clearanceCachingTurnedOff clearance_default: clearanceDefault clearance_default_updated_at: clearanceDefaultUpdatedAt clearance_propagated_at: clearancePropagatedAt clearance_propagation_error: clearancePropagationError clearance_service_counts: clearanceServiceCounts { inheriting off on } config config_etag: configEtag created_at: createdAt deleted_at: deletedAt iac_partials: iacPartials id is_ephemeral: isEphemeral meta { base_branch: baseBranch branch latest_successful_git_hub_deployment_id: latestSuccessfulGitHubDeploymentId pr_comment_id: prCommentId pr_number: prNumber pr_repo: prRepo pr_title: prTitle skipped_resource_ids: skippedResourceIds } name project_id: projectId source_environment_name: sourceEnvironmentName unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "apply_changes_in_background" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"apply_changes_in_background":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "ephemeral" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"ephemeral":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "project_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"project_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "skip_initial_deploys" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"skip_initial_deploys":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "source_environment_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"source_environment_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "stage_initial_changes" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"stage_initial_changes":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- "" }} }}'
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1817,7 +1983,7 @@ components:
             mediaType: application/json
             transform:
               type: golang_template_json_v0.3.0
-              body: '{"query":"mutation($id: String!, $name: String!) { environmentRename(id: $id, input: { name: $name }) { can_access: canAccess canvas_group_refs: canvasGroupRefs config config_etag: configEtag created_at: createdAt deleted_at: deletedAt iac_partials: iacPartials id is_ephemeral: isEphemeral meta { base_branch: baseBranch branch latest_successful_git_hub_deployment_id: latestSuccessfulGitHubDeploymentId pr_comment_id: prCommentId pr_number: prNumber pr_repo: prRepo pr_title: prTitle skipped_resource_ids: skippedResourceIds } name project_id: projectId unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+              body: '{"query":"mutation($id: String!, $name: String!) { environmentRename(id: $id, input: { name: $name }) { can_access: canAccess canvas_group_refs: canvasGroupRefs clearance_caching_turned_off: clearanceCachingTurnedOff clearance_default: clearanceDefault clearance_default_updated_at: clearanceDefaultUpdatedAt clearance_propagated_at: clearancePropagatedAt clearance_propagation_error: clearancePropagationError clearance_service_counts: clearanceServiceCounts { inheriting off on } config config_etag: configEtag created_at: createdAt deleted_at: deletedAt iac_partials: iacPartials id is_ephemeral: isEphemeral meta { base_branch: baseBranch branch latest_successful_git_hub_deployment_id: latestSuccessfulGitHubDeploymentId pr_comment_id: prCommentId pr_number: prNumber pr_repo: prRepo pr_title: prTitle skipped_resource_ids: skippedResourceIds } name project_id: projectId source_environment_name: sourceEnvironmentName unmerged_changes_count: unmergedChangesCount updated_at: updatedAt } }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "name" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"name":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
           response:
             mediaType: application/json
             openAPIDocKey: '200'
@@ -1870,6 +2036,28 @@ components:
             transform:
               type: golang_template_json_v0.3.0
               body: '{{- if index . "errors" -}}{{- $m := "" -}}{{- range $i, $e := index . "errors" -}}{{- if $i -}}{{- $m = printf "%s; %v" $m (index $e "message") -}}{{- else -}}{{- $m = printf "%v" (index $e "message") -}}{{- end -}}{{- end -}}{{ getRegexpFirstMatch (printf "graphql error: %s" $m) "^(no_graphql_errors)$" }}{{- else -}}{"data":{"environmentUnskipService":{"result":{{ toJson (index (index . "data") "environmentUnskipService") }}}}}{{- end -}}'
+          x-stackql-protocol: graphql
+        update_clearance_default:
+          config:
+            requestTranslate:
+              algorithm: drop_double_underscore_params
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1graphql~1v2?__resource=environments&__method=update_clearance_default/post'
+          request:
+            mediaType: application/json
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{"query":"mutation($enabled: Boolean!, $environment_id: String!, $project_id: String!) { environmentClearanceDefaultUpdate(input: { enabled: $enabled, environmentId: $environment_id, projectId: $project_id }) }","variables":{ {{- $s := separator "," -}}{{- $v := "" -}}{{- $v = index . "enabled" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"enabled":{{ if eq (kindOf $v) "string" }}{{ toBool $v }}{{ else }}{{ toJson $v }}{{ end }}{{- end -}}{{- $v = index . "environment_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"environment_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- $v = index . "project_id" -}}{{- if ne (kindOf $v) "invalid" -}}{{ call $s }}"project_id":{{ if eq (kindOf $v) "string" }}{{ toJson $v }}{{ else }}{{ toJson (printf "%v" $v) }}{{ end }}{{- end -}}{{- "" }} }}'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            overrideMediaType: application/json
+            objectKey: $.data.environmentClearanceDefaultUpdate
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{{- if index . "errors" -}}{{- $m := "" -}}{{- range $i, $e := index . "errors" -}}{{- if $i -}}{{- $m = printf "%s; %v" $m (index $e "message") -}}{{- else -}}{{- $m = printf "%v" (index $e "message") -}}{{- end -}}{{- end -}}{{ getRegexpFirstMatch (printf "graphql error: %s" $m) "^(no_graphql_errors)$" }}{{- else -}}{"data":{"environmentClearanceDefaultUpdate":{"result":{{ toJson (index (index . "data") "environmentClearanceDefaultUpdate") }}}}}{{- end -}}'
           x-stackql-protocol: graphql
         upsert_config_plan_comment:
           config:

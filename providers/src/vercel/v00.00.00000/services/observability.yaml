@@ -4,6 +4,1629 @@ info:
   description: vercel observability API
   version: 0.0.1
 paths:
+  /v1/observability/metrics/schema:
+    get:
+      operationId: listObservabilityMetrics
+      summary: List metrics
+      description: |-
+        Returns the system metrics available to a team and the custom metrics recently observed for its projects.
+
+        Each metric includes its identifier, description, unit, supported aggregations and dimensions for use with `POST /v1/observability/metrics`. Query access is checked separately.
+
+        Results are paginated and searchable by metric ID. Project and activity filters apply only to custom metrics. A custom metric can have historical data but no activity in the default 24-hour window. An earlier `activeSince` includes older activity.
+      parameters:
+        - name: teamId
+          in: query
+          required: true
+          description: ID of the team for this request, not its slug.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+            example: team_1a2b3c4d5e6f7g8h9i0j1k2l
+        - name: projectId
+          in: query
+          required: false
+          description: Projects included in custom metric discovery. Repeat the parameter for up to 20 distinct projects (`projectId=prj_a&projectId=prj_b`).
+          explode: true
+          schema:
+            maxItems: 20
+            type: array
+            items:
+              type: string
+              minLength: 1
+              maxLength: 256
+        - name: search
+          in: query
+          required: false
+          description: Case-insensitive substring of the metric ID, not its description.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+            example: vercel.cdn_request.count
+        - name: activeSince
+          in: query
+          required: false
+          description: Start of the discovery window for custom metrics and attributes, not a limit on historical queries. Defaults to 24 hours ago. Accepts an RFC 3339 timestamp in the past 90 days with up to millisecond precision. Includes overlapping hourly windows.
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of results per page.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 250
+            default: 250
+            example: 5
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque `pagination.nextCursor` from the previous page. It preserves the discovery window and is valid only for the same query, except for `limit`.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 4096
+        - name: kind
+          in: query
+          required: false
+          description: Type of metrics to list. The default `all` includes both system and recently observed custom metrics. `system` skips custom metric discovery.
+          schema:
+            default: all
+            type: string
+            enum:
+              - all
+              - system
+              - custom
+            example: system
+      responses:
+        '200':
+          description: A page of metric descriptors.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  metrics:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: Metric identifier accepted by the `metric` field of a query.
+                        kind:
+                          type: string
+                          enum:
+                            - system
+                            - custom
+                          description: Whether Vercel provides the metric or the team reports it.
+                        description:
+                          type: string
+                          description: What the metric measures.
+                        unit:
+                          type: string
+                          description: Unit of the underlying metric, before aggregation or normalization.
+                        aggregations:
+                          type: array
+                          items:
+                            type: string
+                          description: Calculations supported by this metric.
+                        dimensions:
+                          type: array
+                          items:
+                            type: string
+                          description: Fields available for grouping and filtering. For custom metrics, this list combines built-in dimensions with observed attribute keys. The `/attributes` endpoint lists only the keys.
+                      required:
+                        - id
+                        - kind
+                        - description
+                        - unit
+                        - aggregations
+                        - dimensions
+                    description: Metrics matching the filters on this page.
+                  pagination:
+                    type: object
+                    properties:
+                      hasMore:
+                        type: boolean
+                        description: Whether more results are available.
+                      nextCursor:
+                        nullable: true
+                        description: Value of `cursor` for the next page, or null on the last page.
+                        type: string
+                    required:
+                      - hasMore
+                      - nextCursor
+                    description: Pagination details for this page of results.
+                required:
+                  - metrics
+                  - pagination
+        '400':
+          description: The request is invalid. When present, `error.issues` identifies invalid fields by their dot-separated paths.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '401':
+          description: DPoP authentication challenge. `WWW-Authenticate` describes the problem. A nonce challenge also includes `DPoP-Nonce`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '402':
+          description: The requested data or time range requires a different plan, product or project tier. A shorter time range may be available.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '403':
+          description: The bearer token is missing, invalid or expired, or the caller lacks access to the team, project or data. A DPoP-bound token cannot be used as a plain bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '413':
+          description: The result exceeds the response size limit. A smaller page may fit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '429':
+          description: Request limit reached. Honor `Retry-After` when present.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+            X-RateLimit-Limit:
+              description: Request limit for this window.
+              schema:
+                type: integer
+            X-RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            X-RateLimit-Reset:
+              description: Request limit reset time in Unix seconds.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '500':
+          description: An unexpected error occurred.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '502':
+          description: The query failed. Use `error.queryId` when contacting support.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '503':
+          description: The service or its authorization dependency is temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '504':
+          description: The query timed out. Narrow the time range or reduce grouping before retrying.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+      tags:
+        - observability
+      security:
+        - bearerToken: []
+  /v1/observability/metrics:
+    post:
+      operationId: queryObservabilityMetrics
+      summary: Query metrics
+      description: |-
+        Calculates one or more system or custom metrics over a time range for a team or selected projects.
+
+        Queries can filter events using KQL, group results by dimensions and combine metrics using arithmetic formulas. For example, a query can calculate the percentage of function invocations that returned a server error, grouped by route.
+
+        The response includes a summary for the full time range. Setting `bucketSeconds` or `calendarBucket` also returns a time series. Groups can be ranked by their values over the full range.
+
+        When all metrics are custom, `groupBy` and KQL filters accept `plan`, `attributes.plan` and `attributes/'plan'` for the same key. Built-in and reserved names take precedence: `deploymentId` is a built-in dimension, while `attributes/'deploymentId'` is a custom attribute.
+
+        See `GET /v1/observability/metrics/schema` for available metrics, aggregations and dimensions.
+      parameters:
+        - name: teamId
+          in: query
+          required: true
+          description: ID of the team for this request, not its slug.
+          schema:
+            type: string
+            pattern: ^team_[A-Za-z0-9]+$
+            example: team_1a2b3c4d5e6f7g8h9i0j1k2l
+      requestBody:
+        required: true
+        description: Uncompressed UTF-8 JSON, up to 65,536 bytes.
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                bucketSeconds:
+                  type: number
+                  minimum: 1
+                  maximum: 86400
+                  multipleOf: 1
+                  example: 300
+                  description: Duration of each time bucket in seconds, aligned to the Unix epoch. Mutually exclusive with `calendarBucket`.
+                calendarBucket:
+                  type: object
+                  properties:
+                    unit:
+                      type: string
+                      enum:
+                        - day
+                        - week
+                        - month
+                        - year
+                      description: Calendar unit that defines the bucket boundaries.
+                    count:
+                      type: number
+                      minimum: 1
+                      maximum: 366
+                      multipleOf: 1
+                      description: 'Number of calendar units per bucket. Maximum: 366 days, 52 weeks, 12 months or 1 year.'
+                    timezone:
+                      type: string
+                      example: America/New_York
+                      description: IANA time zone that determines local bucket boundaries.
+                  required:
+                    - unit
+                    - count
+                    - timezone
+                  additionalProperties: false
+                  description: 'Groups observations into calendar intervals in a specified time zone. Incompatible with `bucketSeconds` and `per: "second"`.'
+                groupBy:
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+                    maxLength: 160
+                    description: Catalog dimension or explicit custom attribute reference, such as `attributes/'plan'` (keys up to 64 UTF-8 bytes).
+                    example: route
+                  uniqueItems: true
+                  description: Dimensions that split results into a row or series per distinct combination. Unsupported dimensions may be ignored per metric, leaving nulls or totals.
+                filter:
+                  type: string
+                  example: requestHostname:"app.example.com:443"
+                  description: KQL expression that filters events for all metrics. Fields must be shared by all metrics. Values containing colons require quotes.
+                metrics:
+                  type: object
+                  additionalProperties:
+                    oneOf:
+                      - type: object
+                        properties:
+                          metric:
+                            type: string
+                            minLength: 1
+                            maxLength: 256
+                            description: Catalog ID of the metric to aggregate.
+                          aggregation:
+                            type: string
+                            enum:
+                              - count
+                              - sum
+                              - avg
+                              - min
+                              - max
+                              - p50
+                              - p75
+                              - p90
+                              - p95
+                              - p99
+                              - stddev
+                            description: Calculation applied to the matching observations. Supported aggregations depend on the metric. `count` counts rows rather than summing values.
+                          per:
+                            type: string
+                            enum:
+                              - second
+                            description: Converts a count or sum to a per-second rate. Incompatible with `normalize` and `calendarBucket`.
+                          normalize:
+                            type: string
+                            enum:
+                              - percent
+                            description: Expresses each group as a percentage of the total, separately for each time bucket. Available for count or sum without `per`.
+                          filter:
+                            type: string
+                            example: httpStatus >= 500 and httpStatus < 600
+                            description: KQL expression that further filters events for this metric only.
+                        required:
+                          - metric
+                          - aggregation
+                        additionalProperties: false
+                      - type: object
+                        properties:
+                          metric:
+                            type: string
+                            minLength: 1
+                            maxLength: 256
+                            description: Catalog ID of the metric to aggregate.
+                          aggregation:
+                            type: string
+                            enum:
+                              - unique
+                            description: Counts distinct tuples (`unique`) or tuples seen exactly once (`singleton`, only on supported Web Analytics metrics).
+                          dimensions:
+                            type: array
+                            items:
+                              type: string
+                              minLength: 1
+                              maxLength: 160
+                            minItems: 1
+                            maxItems: 10
+                            uniqueItems: true
+                            description: Fields whose combined values identify a distinct tuple, independently of `groupBy`.
+                          filter:
+                            type: string
+                            example: httpStatus >= 500 and httpStatus < 600
+                            description: KQL expression that further filters events for this metric only.
+                        required:
+                          - metric
+                          - aggregation
+                          - dimensions
+                        additionalProperties: false
+                      - type: object
+                        properties:
+                          metric:
+                            type: string
+                            minLength: 1
+                            maxLength: 256
+                            description: Catalog ID of the metric to aggregate.
+                          aggregation:
+                            type: string
+                            enum:
+                              - singleton
+                            description: Counts distinct tuples (`unique`) or tuples seen exactly once (`singleton`, only on supported Web Analytics metrics).
+                          dimensions:
+                            type: array
+                            items:
+                              type: string
+                              minLength: 1
+                              maxLength: 160
+                            minItems: 1
+                            maxItems: 10
+                            uniqueItems: true
+                            description: Fields whose combined values identify a distinct tuple, independently of `groupBy`.
+                          filter:
+                            type: string
+                            example: httpStatus >= 500 and httpStatus < 600
+                            description: KQL expression that further filters events for this metric only.
+                        required:
+                          - metric
+                          - aggregation
+                          - dimensions
+                        additionalProperties: false
+                  minProperties: 1
+                  maxProperties: 30
+                  description: Metrics to calculate, keyed by aliases used in the response. Metric and formula aliases must be unique and match `^[A-Za-z_][A-Za-z0-9_]{0,63}$`. Grouped dimensions, `timestamp`, `__series_remainder` and Object prototype names are reserved.
+                formulas:
+                  type: object
+                  additionalProperties:
+                    type: string
+                    minLength: 1
+                    maxLength: 2048
+                    description: Arithmetic expression of up to 512 tokens. References must not form cycles.
+                  maxProperties: 10
+                  description: Calculated outputs keyed by alias. Each expression combines numbers and aliases using `+`, `-`, `*`, `/` and parentheses. Missing inputs or division by zero yield null.
+                outputs:
+                  type: array
+                  items:
+                    type: string
+                    pattern: ^[A-Za-z_][A-Za-z0-9_]{0,63}$
+                  minItems: 1
+                  maxItems: 40
+                  uniqueItems: true
+                  description: Metric and formula aliases to return in each row. Defaults to all aliases.
+                rowLimit:
+                  type: number
+                  minimum: 1
+                  maximum: 50000
+                  multipleOf: 1
+                  description: Maximum summary rows per page (default 1,000), not bytes scanned. Unavailable with buckets or `seriesSelection`.
+                orderBy:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      metric:
+                        type: string
+                        pattern: ^[A-Za-z_][A-Za-z0-9_]{0,63}$
+                        description: Alias whose values determine the sort order. Formula aliases are supported only without `rowLimitPerGroup`.
+                      direction:
+                        type: string
+                        enum:
+                          - asc
+                          - desc
+                        description: Ascending or descending order of the summary values.
+                    required:
+                      - metric
+                      - direction
+                    additionalProperties: false
+                  maxItems: 40
+                  description: Sort order for summary rows before applying row limits. Unavailable with buckets, `cursor` or `seriesSelection`.
+                rowLimitPerGroup:
+                  type: object
+                  properties:
+                    by:
+                      type: array
+                      items:
+                        type: string
+                        minLength: 1
+                        maxLength: 160
+                      minItems: 1
+                      uniqueItems: true
+                      description: Dimensions that define the groups to limit independently. Must include some but not all `groupBy` dimensions.
+                    limit:
+                      type: number
+                      minimum: 1
+                      maximum: 50000
+                      multipleOf: 1
+                      description: Maximum rows per group.
+                  required:
+                    - by
+                    - limit
+                  additionalProperties: false
+                  description: Limits sorted summary rows per group before `rowLimit`. Requires `orderBy`, one event and the same grouping across metrics.
+                seriesSelection:
+                  type: object
+                  properties:
+                    limit:
+                      type: number
+                      minimum: 1
+                      maximum: 500
+                      multipleOf: 1
+                      description: Maximum number of selected groups, excluding the optional remainder.
+                    mode:
+                      type: string
+                      enum:
+                        - exact
+                        - approximate
+                      description: How groups are selected. Exact ranking is the default. Approximate ranking uses less memory but may select different groups and cannot include a remainder.
+                    remainder:
+                      type: string
+                      enum:
+                        - aggregate
+                      description: Combines unselected groups into one additional group marked `isRemainder`. Required for selection without a bucket.
+                    rankBy:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          metric:
+                            type: string
+                            pattern: ^[A-Za-z_][A-Za-z0-9_]{0,63}$
+                            description: Metric alias whose full-window value determines rank. Formula aliases are not supported.
+                          direction:
+                            type: string
+                            enum:
+                              - asc
+                              - desc
+                            description: Descending selects the largest values first. Ascending selects the smallest.
+                        required:
+                          - metric
+                          - direction
+                        additionalProperties: false
+                      minItems: 1
+                      maxItems: 10
+                      description: Ranking criteria in priority order. Each metric alias can appear only once.
+                  required:
+                    - limit
+                    - rankBy
+                  additionalProperties: false
+                  description: Selects the top or bottom groups over the full range, not per bucket. Requires one event and a shared `groupBy`. Incompatible with row limits, `orderBy` and `cursor`.
+                scope:
+                  type: object
+                  properties:
+                    ownerId:
+                      type: string
+                      minLength: 1
+                      maxLength: 256
+                      description: ID of the team that owns the data. Must match the `teamId` query parameter.
+                    projectIds:
+                      type: array
+                      items:
+                        type: string
+                        minLength: 1
+                        maxLength: 256
+                      minItems: 1
+                      maxItems: 20
+                      uniqueItems: true
+                      description: IDs of the projects included in the query. Custom metrics default to all accessible projects. Some products require a project list, such as Speed Insights, which checks Plus access per project.
+                  required:
+                    - ownerId
+                  additionalProperties: false
+                  description: Team and optional projects whose data the query includes.
+                timeRange:
+                  type: object
+                  properties:
+                    start:
+                      type: string
+                      format: date-time
+                      description: Inclusive start, before `end`. RFC 3339 with at most millisecond precision.
+                    end:
+                      type: string
+                      format: date-time
+                      description: Exclusive end of the window. RFC 3339 with at most millisecond precision.
+                  required:
+                    - start
+                    - end
+                  additionalProperties: false
+                  description: Time window for all metrics. Bucket alignment expands the window to whole buckets, including for the summary. Duration and lookback normally allow up to 92 days (90 for custom metrics only), subject to product and plan limits.
+                cursor:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+                  description: Opaque `pagination.nextCursor` for the next page of a grouped, single-event summary. Only `rowLimit` may change between pages.
+              required:
+                - metrics
+                - scope
+                - timeRange
+              additionalProperties: false
+            examples:
+              pageByRoute:
+                summary: CDN requests by route, ten routes per page.
+                value:
+                  scope:
+                    ownerId: team_demo
+                    projectIds:
+                      - prj_demo
+                  timeRange:
+                    start: '2026-12-16T09:00:00Z'
+                    end: '2026-12-16T09:15:00Z'
+                  metrics:
+                    requests:
+                      metric: vercel.cdn_request.count
+                      aggregation: count
+                  groupBy:
+                    - route
+                  rowLimit: 10
+              topRoutesBy5xxShare:
+                summary: Five production routes with the highest percentage of 5xx responses.
+                value:
+                  scope:
+                    ownerId: team_demo
+                    projectIds:
+                      - prj_demo
+                  timeRange:
+                    start: '2026-12-16T09:00:00Z'
+                    end: '2026-12-16T09:15:00Z'
+                  filter: environment:"production"
+                  metrics:
+                    calls:
+                      metric: vercel.function_invocation.count
+                      aggregation: count
+                    failed:
+                      metric: vercel.function_invocation.count
+                      aggregation: count
+                      filter: httpStatus >= 500 and httpStatus < 600
+                  formulas:
+                    errorPct: 100 * failed / calls
+                  outputs:
+                    - calls
+                    - errorPct
+                  groupBy:
+                    - route
+                  orderBy:
+                    - metric: errorPct
+                      direction: desc
+                  rowLimit: 5
+              topFiveSeriesAndOther:
+                summary: The five busiest routes and all other routes combined, in five-minute buckets.
+                value:
+                  scope:
+                    ownerId: team_demo
+                    projectIds:
+                      - prj_demo
+                  timeRange:
+                    start: '2026-12-16T09:00:00Z'
+                    end: '2026-12-16T09:15:00Z'
+                  metrics:
+                    calls:
+                      metric: vercel.function_invocation.count
+                      aggregation: count
+                  groupBy:
+                    - route
+                  bucketSeconds: 300
+                  seriesSelection:
+                    limit: 5
+                    rankBy:
+                      - metric: calls
+                        direction: desc
+                    remainder: aggregate
+              customLatency:
+                summary: 95th percentile of checkout latency by plan in the us-east region.
+                value:
+                  scope:
+                    ownerId: team_demo
+                    projectIds:
+                      - prj_demo
+                  timeRange:
+                    start: '2026-12-16T09:00:00Z'
+                    end: '2026-12-16T09:15:00Z'
+                  metrics:
+                    p95:
+                      metric: checkout.latency
+                      aggregation: p95
+                  groupBy:
+                    - plan
+                  filter: region:"us-east"
+                  rowLimit: 5
+      responses:
+        '200':
+          description: Summary rows and optional time series. A time series includes every bucket for the selected groups or the query fails. Results are limited to 250,000 points and 4,000,000 response bytes.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  series:
+                    description: Data points per group and time bucket, only for bucketed queries. In complete, fully covered buckets, gaps in `count` and `sum` use zero unless normalized to percentages. Undefined percentiles remain null. Empty buckets that are incomplete or overlap excluded intervals can contain nulls.
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        timestamp:
+                          type: string
+                          format: date-time
+                          description: Start of the time bucket in UTC.
+                        dimensions:
+                          type: object
+                          additionalProperties:
+                            nullable: true
+                            type: string
+                          description: Dimension values keyed by the names used in `groupBy`, including the requested spelling of custom attributes. Values are strings or null.
+                        values:
+                          type: object
+                          additionalProperties:
+                            nullable: true
+                            type: number
+                          description: Metric and formula results keyed by alias. A count or sum can be zero when no observations match that metric in a group. A null value means the result is unavailable or undefined.
+                        isRemainder:
+                          description: True for the row that combines groups outside the selection. Null dimensions alone do not identify this row.
+                          type: boolean
+                      required:
+                        - timestamp
+                        - dimensions
+                        - values
+                  summary:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        dimensions:
+                          type: object
+                          additionalProperties:
+                            nullable: true
+                            type: string
+                          description: Dimension values keyed by the names used in `groupBy`, including the requested spelling of custom attributes. Values are strings or null.
+                        values:
+                          type: object
+                          additionalProperties:
+                            nullable: true
+                            type: number
+                          description: Metric and formula results keyed by alias. A count or sum can be zero when no observations match that metric in a group. A null value means the result is unavailable or undefined.
+                        isRemainder:
+                          description: True for the row that combines groups outside the selection. Null dimensions alone do not identify this row.
+                          type: boolean
+                      required:
+                        - dimensions
+                        - values
+                    description: 'Aggregated values per group over the full time range, independent of the buckets. An ungrouped count with no matches returns `summary: []`, even when `series` contains zero-filled buckets.'
+                  pagination:
+                    description: Pagination for summaries without `seriesSelection`. Sorting, per-group limits and percent normalization prevent cursor paging.
+                    type: object
+                    properties:
+                      hasMore:
+                        type: boolean
+                        description: Whether the row limit excluded additional groups from this page.
+                      nextCursor:
+                        nullable: true
+                        description: Opaque cursor for the next page. If `hasMore` is true and this value is null, the result is truncated and cannot be resumed.
+                        type: string
+                        minLength: 1
+                    required:
+                      - hasMore
+                      - nextCursor
+                  queryId:
+                    type: string
+                    minLength: 1
+                    description: Unique identifier for this query, used for troubleshooting.
+                  meta:
+                    type: object
+                    properties:
+                      outputs:
+                        type: object
+                        additionalProperties:
+                          oneOf:
+                            - type: object
+                              properties:
+                                kind:
+                                  type: string
+                                  enum:
+                                    - metric
+                                metric:
+                                  type: string
+                                aggregation:
+                                  type: string
+                                  enum:
+                                    - count
+                                    - sum
+                                    - avg
+                                    - min
+                                    - max
+                                    - p50
+                                    - p75
+                                    - p90
+                                    - p95
+                                    - p99
+                                    - stddev
+                                    - unique
+                                    - singleton
+                                per:
+                                  type: string
+                                  enum:
+                                    - second
+                                normalize:
+                                  type: string
+                                  enum:
+                                    - percent
+                                unit:
+                                  type: string
+                                source:
+                                  type: object
+                                  properties:
+                                    event:
+                                      type: string
+                                    kind:
+                                      type: string
+                                      enum:
+                                        - raw
+                                        - aggregate
+                                    sampled:
+                                      type: boolean
+                                      enum:
+                                        - true
+                                  required:
+                                    - event
+                                    - kind
+                              required:
+                                - kind
+                                - metric
+                                - aggregation
+                                - unit
+                                - source
+                            - type: object
+                              properties:
+                                kind:
+                                  type: string
+                                  enum:
+                                    - formula
+                                dependsOn:
+                                  type: array
+                                  items:
+                                    type: string
+                              required:
+                                - kind
+                                - dependsOn
+                        description: Metadata for each output alias, including the unit for a metric or the inputs for a formula.
+                      sources:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            event:
+                              type: string
+                            kind:
+                              type: string
+                              enum:
+                                - raw
+                                - aggregate
+                            sampled:
+                              type: boolean
+                              enum:
+                                - true
+                            statistics:
+                              type: object
+                              properties:
+                                elapsedMs:
+                                  type: number
+                                  minimum: 0
+                                databaseElapsedMs:
+                                  type: number
+                                  minimum: 0
+                                rowsRead:
+                                  type: number
+                                  minimum: 0
+                                bytesRead:
+                                  type: number
+                                  minimum: 0
+                              required:
+                                - elapsedMs
+                                - databaseElapsedMs
+                                - rowsRead
+                                - bytesRead
+                          required:
+                            - event
+                            - kind
+                            - statistics
+                        description: Data sources used to calculate the results. A sampled source can produce estimates.
+                      statistics:
+                        description: Query duration and the number of rows and bytes read across all sources.
+                        type: object
+                        properties:
+                          elapsedMs:
+                            type: number
+                            minimum: 0
+                          databaseElapsedMs:
+                            type: number
+                            minimum: 0
+                          rowsRead:
+                            type: number
+                            minimum: 0
+                          bytesRead:
+                            type: number
+                            minimum: 0
+                        required:
+                          - elapsedMs
+                          - databaseElapsedMs
+                          - rowsRead
+                          - bytesRead
+                      projects:
+                        description: IDs and names of projects identified by `projectId` or `reportingProjectId` in the result rows. Omitted if no names resolve. Grouping by `projectId` gives a project breakdown. Filtering by `scope.projectIds` alone does not.
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                            name:
+                              type: string
+                          required:
+                            - id
+                            - name
+                      excludedIntervals:
+                        description: Periods within the query window excluded from the results by access restrictions.
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            start:
+                              type: string
+                              format: date-time
+                            end:
+                              type: string
+                              format: date-time
+                          required:
+                            - start
+                            - end
+                      effectiveTimeRange:
+                        description: Time range used to calculate the results after alignment to bucket boundaries.
+                        type: object
+                        properties:
+                          start:
+                            type: string
+                            format: date-time
+                          end:
+                            type: string
+                            format: date-time
+                        required:
+                          - start
+                          - end
+                    required:
+                      - outputs
+                      - sources
+                    description: Information about the outputs, data sources and time range covered by the query.
+                required:
+                  - summary
+                  - queryId
+                  - meta
+        '400':
+          description: The request is invalid. When present, `error.issues` identifies invalid fields by their dot-separated paths.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '401':
+          description: DPoP authentication challenge. `WWW-Authenticate` describes the problem. A nonce challenge also includes `DPoP-Nonce`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '402':
+          description: The requested data or time range requires a different plan, product or project tier. A shorter time range may be available.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '403':
+          description: The bearer token is missing, invalid or expired, or the caller lacks access to the team, project or data. A DPoP-bound token cannot be used as a plain bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '413':
+          description: The request exceeds 64 KiB or the result exceeds a row or byte limit. Fewer groups, fewer outputs or larger buckets can reduce the result size.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '415':
+          description: The request body must be uncompressed `application/json`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '422':
+          description: The requested combination of metrics, filters, grouping, and time range cannot be queried together. Shorten the range, simplify filters or grouping, or split the metrics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '429':
+          description: The request rate limit or daily team query-byte quota was reached. `Retry-After` gives the delay in seconds when available. The daily quota can be reached after the query runs.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+            X-RateLimit-Limit:
+              description: Request limit for this window.
+              schema:
+                type: integer
+            X-RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            X-RateLimit-Reset:
+              description: Request limit reset time in Unix seconds.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '500':
+          description: An unexpected error occurred.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '502':
+          description: The query failed. Retry transient failures with backoff and fewer concurrent queries. Use `error.queryId` when contacting support.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '503':
+          description: The service or its authorization dependency is temporarily unavailable. Retry transient failures with backoff.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '504':
+          description: The query timed out. Narrow the time range or reduce grouping before retrying.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+      tags:
+        - observability
+      security:
+        - bearerToken: []
+  /v1/observability/metrics/attributes:
+    get:
+      operationId: listObservabilityMetricAttributes
+      summary: List custom metric attributes
+      description: |-
+        Returns the attribute keys recently observed for a custom metric. `GET /v1/observability/metrics/schema` already includes these keys in `dimensions` for grouping and filtering. This endpoint searches just the attribute keys.
+
+        For example, a `checkout.latency` metric might have `region`, `plan` and `paymentMethod` attributes. Results are paginated and include keys, not values.
+      parameters:
+        - name: teamId
+          in: query
+          required: true
+          description: ID of the team for this request, not its slug.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+            example: team_1a2b3c4d5e6f7g8h9i0j1k2l
+        - name: projectId
+          in: query
+          required: false
+          description: Projects included in custom metric discovery. Repeat the parameter for up to 20 distinct projects (`projectId=prj_a&projectId=prj_b`).
+          explode: true
+          schema:
+            maxItems: 20
+            type: array
+            items:
+              type: string
+              minLength: 1
+              maxLength: 256
+        - name: search
+          in: query
+          required: false
+          description: Case-insensitive substring to match against attribute keys.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+            example: plan
+        - name: activeSince
+          in: query
+          required: false
+          description: Start of the discovery window for custom metrics and attributes, not a limit on historical queries. Defaults to 24 hours ago. Accepts an RFC 3339 timestamp in the past 90 days with up to millisecond precision. Includes overlapping hourly windows.
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of results per page.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 250
+            default: 100
+            example: 5
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque `pagination.nextCursor` from the previous page. It preserves the discovery window and is valid only for the same query, except for `limit`.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 4096
+        - name: metric
+          in: query
+          required: true
+          description: Name of the custom metric. The `vercel.` prefix is reserved for system metrics.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+            example: checkout.latency
+      responses:
+        '200':
+          description: A page of attribute keys.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  metric:
+                    type: string
+                    description: Name of the custom metric.
+                  attributes:
+                    type: array
+                    items:
+                      type: string
+                    description: Attribute keys observed for the metric in the selected projects and activity window.
+                  pagination:
+                    type: object
+                    properties:
+                      hasMore:
+                        type: boolean
+                        description: Whether more results are available.
+                      nextCursor:
+                        nullable: true
+                        description: Value of `cursor` for the next page, or null on the last page.
+                        type: string
+                    required:
+                      - hasMore
+                      - nextCursor
+                    description: Pagination details for this page of results.
+                required:
+                  - metric
+                  - attributes
+                  - pagination
+        '400':
+          description: The request is invalid. When present, `error.issues` identifies invalid fields by their dot-separated paths.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '401':
+          description: DPoP authentication challenge. `WWW-Authenticate` describes the problem. A nonce challenge also includes `DPoP-Nonce`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '402':
+          description: The requested data or time range requires a different plan, product or project tier. A shorter time range may be available.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '403':
+          description: The bearer token is missing, invalid or expired, or the caller lacks access to the team, project or data. A DPoP-bound token cannot be used as a plain bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '413':
+          description: The result exceeds the response size limit. A smaller page may fit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '429':
+          description: Request limit reached. Honor `Retry-After` when present.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+            X-RateLimit-Limit:
+              description: Request limit for this window.
+              schema:
+                type: integer
+            X-RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            X-RateLimit-Reset:
+              description: Request limit reset time in Unix seconds.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '500':
+          description: An unexpected error occurred.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '502':
+          description: The query failed. Use `error.queryId` when contacting support.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '503':
+          description: The service or its authorization dependency is temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '504':
+          description: The query timed out. Narrow the time range or reduce grouping before retrying.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+      tags:
+        - observability
+      security:
+        - bearerToken: []
+  /v1/observability/metrics/metadata:
+    get:
+      operationId: getObservabilityMetricMetadata
+      summary: Get custom metric metadata
+      description: Returns the description and unit configured for a custom metric across the team. A null `metadata` field means no metadata is configured, not that the metric is unknown. Requires permission to read Observability data.
+      parameters:
+        - name: teamId
+          in: query
+          required: true
+          description: ID of the team for this request, not its slug.
+          schema:
+            type: string
+            pattern: ^team_[A-Za-z0-9]+$
+            example: team_1a2b3c4d5e6f7g8h9i0j1k2l
+        - name: metric
+          in: query
+          required: true
+          description: Name of the custom metric. The `vercel.` prefix is reserved for system metrics.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: ^[A-Za-z0-9_./-]+$
+      responses:
+        '200':
+          description: 'The stored metadata, or `metadata: null` if none is configured.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  metadata:
+                    nullable: true
+                    description: Team-wide metadata for the metric, or null if none is configured.
+                    type: object
+                    properties:
+                      metric:
+                        type: string
+                        description: Name of the custom metric.
+                      description:
+                        description: Team-defined explanation of what the metric measures.
+                        type: string
+                      unit:
+                        type: string
+                        enum:
+                          - count
+                          - units
+                          - bytes
+                          - kilobytes
+                          - megabytes
+                          - gigabytes
+                          - terabytes
+                          - petabytes
+                          - nanoseconds
+                          - microseconds
+                          - milliseconds
+                          - seconds
+                          - minutes
+                          - hours
+                          - days
+                          - gigabyte_hour
+                          - percent
+                        description: Display unit for the metric.
+                      createdAt:
+                        type: string
+                        description: Time the metadata was first saved.
+                      updatedAt:
+                        type: string
+                        description: Time the metadata was last updated.
+                    required:
+                      - metric
+                      - unit
+                      - createdAt
+                      - updatedAt
+                required:
+                  - metadata
+        '400':
+          description: The request is invalid. When present, `error.issues` identifies invalid fields by their dot-separated paths.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '401':
+          description: DPoP authentication challenge. `WWW-Authenticate` describes the problem. A nonce challenge also includes `DPoP-Nonce`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '403':
+          description: The bearer token is missing, invalid or expired, or the caller lacks access to the team, project or data. A DPoP-bound token cannot be used as a plain bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '429':
+          description: Request limit reached. Honor `Retry-After` when present.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+            X-RateLimit-Limit:
+              description: Request limit for this window.
+              schema:
+                type: integer
+            X-RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            X-RateLimit-Reset:
+              description: Request limit reset time in Unix seconds.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '500':
+          description: An unexpected error occurred.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '503':
+          description: The service or its authorization dependency is temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+      tags:
+        - observability
+      security:
+        - bearerToken: []
+    put:
+      operationId: updateObservabilityMetricMetadata
+      summary: Set custom metric metadata
+      description: Creates or replaces the description and unit of a custom metric for the team without changing recorded observations. Omitting `description` removes the previous description. Requires permission to update Observability notebooks.
+      parameters:
+        - name: teamId
+          in: query
+          required: true
+          description: ID of the team for this request, not its slug.
+          schema:
+            type: string
+            pattern: ^team_[A-Za-z0-9]+$
+            example: team_1a2b3c4d5e6f7g8h9i0j1k2l
+        - name: metric
+          in: query
+          required: true
+          description: Name of the custom metric. The `vercel.` prefix is reserved for system metrics.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: ^[A-Za-z0-9_./-]+$
+      requestBody:
+        required: true
+        description: Uncompressed UTF-8 JSON, up to 65,536 bytes.
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                description:
+                  description: Explanation of what the metric measures. Omitting this field clears the stored description. Text must contain 1–500 characters after trimming.
+                  type: string
+                  minLength: 1
+                  maxLength: 500
+                unit:
+                  type: string
+                  enum:
+                    - count
+                    - units
+                    - bytes
+                    - kilobytes
+                    - megabytes
+                    - gigabytes
+                    - terabytes
+                    - petabytes
+                    - nanoseconds
+                    - microseconds
+                    - milliseconds
+                    - seconds
+                    - minutes
+                    - hours
+                    - days
+                    - gigabyte_hour
+                    - percent
+                  description: Unit used to display metric values. Changing the unit does not convert existing observations.
+              required:
+                - unit
+              additionalProperties: false
+            examples:
+              checkoutLatency:
+                summary: Description and display unit for checkout.latency
+                value:
+                  unit: milliseconds
+                  description: Checkout duration
+      responses:
+        '200':
+          description: The stored metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  metadata:
+                    type: object
+                    properties:
+                      metric:
+                        type: string
+                        description: Name of the custom metric.
+                      description:
+                        description: Team-defined explanation of what the metric measures.
+                        type: string
+                      unit:
+                        type: string
+                        enum:
+                          - count
+                          - units
+                          - bytes
+                          - kilobytes
+                          - megabytes
+                          - gigabytes
+                          - terabytes
+                          - petabytes
+                          - nanoseconds
+                          - microseconds
+                          - milliseconds
+                          - seconds
+                          - minutes
+                          - hours
+                          - days
+                          - gigabyte_hour
+                          - percent
+                        description: Display unit for the metric.
+                      createdAt:
+                        type: string
+                        description: Time the metadata was first saved.
+                      updatedAt:
+                        type: string
+                        description: Time the metadata was last updated.
+                    required:
+                      - metric
+                      - unit
+                      - createdAt
+                      - updatedAt
+                    description: Team-wide metadata after the update.
+                required:
+                  - metadata
+        '400':
+          description: The request is invalid. When present, `error.issues` identifies invalid fields by their dot-separated paths.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '401':
+          description: DPoP authentication challenge. `WWW-Authenticate` describes the problem. A nonce challenge also includes `DPoP-Nonce`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '403':
+          description: The bearer token is missing, invalid or expired, or the caller lacks access to the team, project or data. A DPoP-bound token cannot be used as a plain bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '413':
+          description: The request body exceeds 64 KiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '415':
+          description: The request body must be uncompressed `application/json`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '429':
+          description: Request limit reached. Honor `Retry-After` when present.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+            X-RateLimit-Limit:
+              description: Request limit for this window.
+              schema:
+                type: integer
+            X-RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            X-RateLimit-Reset:
+              description: Request limit reset time in Unix seconds.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '500':
+          description: An unexpected error occurred.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '503':
+          description: The service or its authorization dependency is temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+      tags:
+        - observability
+      security:
+        - bearerToken: []
+    delete:
+      operationId: deleteObservabilityMetricMetadata
+      summary: Delete custom metric metadata
+      description: Removes the description and unit configured for a custom metric across all projects in the team. The metric and its recorded observations are not deleted. Requires permission to update Observability notebooks.
+      parameters:
+        - name: teamId
+          in: query
+          required: true
+          description: ID of the team for this request, not its slug.
+          schema:
+            type: string
+            pattern: ^team_[A-Za-z0-9]+$
+            example: team_1a2b3c4d5e6f7g8h9i0j1k2l
+        - name: metric
+          in: query
+          required: true
+          description: Name of the custom metric. The `vercel.` prefix is reserved for system metrics.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: ^[A-Za-z0-9_./-]+$
+      responses:
+        '200':
+          description: '`deleted` is true if metadata was removed, false if already absent.'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted:
+                    type: boolean
+                    description: Whether this request removed stored metadata.
+                required:
+                  - deleted
+        '400':
+          description: The request is invalid. When present, `error.issues` identifies invalid fields by their dot-separated paths.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '401':
+          description: DPoP authentication challenge. `WWW-Authenticate` describes the problem. A nonce challenge also includes `DPoP-Nonce`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '403':
+          description: The bearer token is missing, invalid or expired, or the caller lacks access to the team, project or data. A DPoP-bound token cannot be used as a plain bearer token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '429':
+          description: Request limit reached. Honor `Retry-After` when present.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              schema:
+                type: integer
+            X-RateLimit-Limit:
+              description: Request limit for this window.
+              schema:
+                type: integer
+            X-RateLimit-Remaining:
+              description: Requests left in this window.
+              schema:
+                type: integer
+            X-RateLimit-Reset:
+              description: Request limit reset time in Unix seconds.
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '500':
+          description: An unexpected error occurred.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+        '503':
+          description: The service or its authorization dependency is temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ObservabilityApiErrorResponse'
+      tags:
+        - observability
+      security:
+        - bearerToken: []
   /v1/observability/manage/configuration/projects:
     get:
       description: Lists the projects that are currently configured as disabled for Observability Plus on a team.
@@ -23,12 +1646,12 @@ paths:
                   disabledProjects:
                     items:
                       properties:
+                        disabledAt:
+                          type: number
                         id:
                           type: string
                         name:
                           type: string
-                        disabledAt:
-                          type: number
                       required:
                         - disabledAt
                         - id
@@ -42,7 +1665,7 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
         '404':
           description: ''
         '410':
@@ -76,10 +1699,10 @@ paths:
             application/json:
               schema:
                 properties:
-                  id:
-                    type: string
                   disabledAt:
                     type: number
+                  id:
+                    type: string
                 required:
                   - id
                 type: object
@@ -90,7 +1713,7 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
         '404':
           description: ''
         '410':
@@ -131,10 +1754,14 @@ paths:
                   description: Whether Observability Plus should be disabled for the project
   /v2/observability/query:
     post:
-      description: ''
+      description: Runs a legacy observability metrics query for a team or project. This endpoint is deprecated. Use `POST /v1/observability/metrics` instead.
       operationId: createObservabilityQuery
-      security: []
-      tags: []
+      security:
+        - bearerToken: []
+      summary: 'Deprecated: Use POST /v1/observability/metrics instead. Query observability metrics'
+      tags:
+        - observability
+      deprecated: true
       responses:
         '200':
           description: ''
@@ -150,7 +1777,9 @@ paths:
         '402':
           description: ''
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
+        '404':
+          description: ''
         '408':
           description: ''
         '410':
@@ -163,7 +1792,19 @@ paths:
           description: ''
         '503':
           description: ''
-      parameters: []
+      parameters:
+        - description: The Team identifier to perform the request on behalf of.
+          in: query
+          name: teamId
+          schema:
+            type: string
+            example: team_1a2b3c4d5e6f7g8h9i0j1k2l
+        - description: The Team slug to perform the request on behalf of.
+          in: query
+          name: slug
+          schema:
+            type: string
+            example: my-team-url-slug
       requestBody:
         content:
           application/json:
@@ -178,7 +1819,7 @@ paths:
                   description: Metric id
                 scope:
                   type: string
-                  description: Owner or project scope for the query (opaque JSON object)
+                  description: 'Owner or project scope for the query. For a team: {"type":"owner","ownerId":"team_xxx"}. For one project: {"type":"project","ownerId":"team_xxx","projectIds":["prj_xxx"]}, where projectIds has one project ID or name. ownerId is the ID of the team of the request. (opaque JSON object)'
                 aggregation:
                   type: string
                   description: 'Aggregation function to apply. Some aggregations require a dimension: use <agg>/<dimension>, for example unique/visitor_id.'
@@ -192,7 +1833,7 @@ paths:
                   description: Filter to apply to the query. JSON dimensions support nested refs, for example event_data/checkout_step eq 'payment'. Nested keys containing characters that OData cannot parse as an identifier, such as '-', spaces, quotes, or '/', must be wrapped in single quotes (escape embedded single quotes by doubling them), for example flags/'enable-comments-view' eq true or event_data/'some property''s/value' eq true.
                 limit:
                   type: number
-                  description: Maximum number of results
+                  description: Maximum number of results, from 1 to 500. Defaults to 10.
                 orderBy:
                   type: string
                   description: Rollup column to order grouped results by. Use the generated rollup key for the requested metric and aggregation. Defaults to the query engine count rollup.
@@ -207,20 +1848,24 @@ paths:
                   description: Time bucket size (opaque JSON object)
                 startTime:
                   type: string
-                  description: Start timestamp
+                  description: Start timestamp in ISO 8601 format in UTC, for example 2026-12-16T00:00:00Z
                 endTime:
                   type: string
-                  description: End timestamp
+                  description: End timestamp in ISO 8601 format in UTC, for example 2026-12-17T00:00:00Z
                 bucketTimezone:
                   type: string
                   description: IANA timezone (e.g. Europe/Paris) used only to align calendar buckets (1d/1mo) to that zone's day/month boundaries. startTime/endTime and all output timestamps are always UTC. No effect on sub-day granularities.
               additionalProperties: true
   /v2/observability/schema:
     get:
-      description: ''
+      description: Lists the queryable observability metrics for a team. This endpoint is deprecated. Use `GET /v1/observability/metrics/schema` instead.
       operationId: getObservabilitySchema
-      security: []
-      tags: []
+      security:
+        - bearerToken: []
+      summary: 'Deprecated: Use GET /v1/observability/metrics/schema instead. List observability metrics schema'
+      tags:
+        - observability
+      deprecated: true
       responses:
         '200':
           description: ''
@@ -231,9 +1876,9 @@ paths:
                   metrics:
                     items:
                       properties:
-                        id:
-                          type: string
                         description:
+                          type: string
+                        id:
                           type: string
                       required:
                         - description
@@ -248,16 +1893,34 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
+        '404':
+          description: ''
         '410':
           description: ''
-      parameters: []
+      parameters:
+        - description: The Team identifier to perform the request on behalf of.
+          in: query
+          name: teamId
+          schema:
+            type: string
+            example: team_1a2b3c4d5e6f7g8h9i0j1k2l
+        - description: The Team slug to perform the request on behalf of.
+          in: query
+          name: slug
+          schema:
+            type: string
+            example: my-team-url-slug
   /v2/observability/schema/{metric_id}:
     get:
-      description: ''
+      description: Returns the dimensions, unit, and aggregations for one or more observability metrics matching `metricId`. This endpoint is deprecated. Use `GET /v1/observability/metrics/schema` instead.
       operationId: getObservabilitySchemaByMetricId
-      security: []
-      tags: []
+      security:
+        - bearerToken: []
+      summary: 'Deprecated: Use GET /v1/observability/metrics/schema instead. Get observability metric schema detail'
+      tags:
+        - observability
+      deprecated: true
       responses:
         '200':
           description: ''
@@ -270,7 +1933,9 @@ paths:
         '401':
           description: The request is not authorized.
         '403':
-          description: You do not have permission to access this resource.
+          description: ''
+        '404':
+          description: ''
         '410':
           description: ''
       parameters:
@@ -279,8 +1944,230 @@ paths:
           required: true
           schema:
             type: string
+        - description: The Team identifier to perform the request on behalf of.
+          in: query
+          name: teamId
+          schema:
+            type: string
+            example: team_1a2b3c4d5e6f7g8h9i0j1k2l
+        - description: The Team slug to perform the request on behalf of.
+          in: query
+          name: slug
+          schema:
+            type: string
+            example: my-team-url-slug
 components:
   schemas:
+    ObservabilityApiErrorResponse:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              enum:
+                - invalid_request
+                - unauthorized
+                - payment_required
+                - forbidden
+                - ip_addresses_hidden
+                - payload_too_large
+                - result_too_large
+                - unsupported_media_type
+                - unsupported_query
+                - rate_limited
+                - internal_error
+                - query_failed
+                - authorization_unavailable
+                - query_concurrency_limit
+                - service_not_configured
+                - service_unavailable
+                - query_timeout
+            message:
+              type: string
+            reason:
+              type: string
+              enum:
+                - timeout
+                - observability_plus_required
+                - priority_project_required
+                - request_rate_limit
+                - query_bytes_limit
+            availableFrom:
+              type: string
+              format: date-time
+            limit:
+              type: object
+              properties:
+                total:
+                  type: number
+                remaining:
+                  type: number
+                reset:
+                  type: number
+              required:
+                - total
+                - remaining
+                - reset
+            issues:
+              type: array
+              items:
+                type: object
+                properties:
+                  path:
+                    type: string
+                  message:
+                    type: string
+                required:
+                  - path
+                  - message
+            queryId:
+              type: string
+          required:
+            - code
+            - message
+        meta:
+          type: object
+          properties:
+            outputs:
+              type: object
+              additionalProperties:
+                oneOf:
+                  - type: object
+                    properties:
+                      kind:
+                        type: string
+                        enum:
+                          - metric
+                      metric:
+                        type: string
+                      aggregation:
+                        type: string
+                        enum:
+                          - count
+                          - sum
+                          - avg
+                          - min
+                          - max
+                          - p50
+                          - p75
+                          - p90
+                          - p95
+                          - p99
+                          - stddev
+                          - unique
+                          - singleton
+                      per:
+                        type: string
+                        enum:
+                          - second
+                      normalize:
+                        type: string
+                        enum:
+                          - percent
+                      unit:
+                        type: string
+                      source:
+                        type: object
+                        properties:
+                          event:
+                            type: string
+                          kind:
+                            type: string
+                            enum:
+                              - raw
+                              - aggregate
+                          sampled:
+                            type: boolean
+                            enum:
+                              - true
+                        required:
+                          - event
+                          - kind
+                    required:
+                      - kind
+                      - metric
+                      - aggregation
+                      - unit
+                      - source
+                  - type: object
+                    properties:
+                      kind:
+                        type: string
+                        enum:
+                          - formula
+                      dependsOn:
+                        type: array
+                        items:
+                          type: string
+                    required:
+                      - kind
+                      - dependsOn
+            sources:
+              type: array
+              items:
+                type: object
+                properties:
+                  event:
+                    type: string
+                  kind:
+                    type: string
+                    enum:
+                      - raw
+                      - aggregate
+                  sampled:
+                    type: boolean
+                    enum:
+                      - true
+                required:
+                  - event
+                  - kind
+            statistics:
+              type: object
+              properties:
+                elapsedMs:
+                  type: number
+              required:
+                - elapsedMs
+            timeout:
+              type: object
+              properties:
+                queryId:
+                  type: string
+                source:
+                  type: object
+                  properties:
+                    event:
+                      type: string
+                    kind:
+                      type: string
+                      enum:
+                        - raw
+                        - aggregate
+                    sampled:
+                      type: boolean
+                      enum:
+                        - true
+                  required:
+                    - event
+                    - kind
+                resultKind:
+                  type: string
+                  enum:
+                    - data
+                    - summary
+                    - data+summary
+              required:
+                - queryId
+                - source
+                - resultKind
+          required:
+            - outputs
+            - sources
+            - statistics
+      required:
+        - error
     GetObservabilitySchemaByMetricIdResponse:
       type: object
       properties:
@@ -288,31 +2175,31 @@ components:
           type: array
           items:
             properties:
-              id:
+              aggregations:
+                items:
+                  type: string
+                type: array
+              defaultAggregation:
                 type: string
               description:
                 type: string
               dimensions:
                 items:
                   properties:
-                    name:
+                    description:
                       type: string
                     label:
                       type: string
-                    description:
+                    name:
                       type: string
                   required:
                     - label
                     - name
                   type: object
                 type: array
-              unit:
+              id:
                 type: string
-              aggregations:
-                items:
-                  type: string
-                type: array
-              defaultAggregation:
+              unit:
                 type: string
             required:
               - aggregations
@@ -323,6 +2210,111 @@ components:
               - unit
             type: object
   x-stackQL-resources:
+    metrics:
+      id: vercel.observability.metrics
+      name: metrics
+      title: Metrics
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1v1~1observability~1metrics~1schema/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.metrics
+          request:
+            nativeCasing: camel
+          config:
+            queryParamPushdown:
+              top:
+                paramName: limit
+                maxValue: 100
+        query:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v1~1observability~1metrics/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/metrics/methods/list'
+        insert: []
+        update: []
+        delete: []
+        replace: []
+    metric_attributes:
+      id: vercel.observability.metric_attributes
+      name: metric_attributes
+      title: Metric Attributes
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1v1~1observability~1metrics~1attributes/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.attributes
+          request:
+            nativeCasing: camel
+          config:
+            queryParamPushdown:
+              top:
+                paramName: limit
+                maxValue: 100
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/metric_attributes/methods/list'
+        insert: []
+        update: []
+        delete: []
+        replace: []
+    metric_metadata:
+      id: vercel.observability.metric_metadata
+      name: metric_metadata
+      title: Metric Metadata
+      methods:
+        get:
+          operation:
+            $ref: '#/paths/~1v1~1observability~1metrics~1metadata/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.metadata
+          request:
+            nativeCasing: camel
+        replace:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v1~1observability~1metrics~1metadata/put'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        delete:
+          operation:
+            $ref: '#/paths/~1v1~1observability~1metrics~1metadata/delete'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/metric_metadata/methods/get'
+        insert: []
+        update: []
+        delete:
+          - $ref: '#/components/x-stackQL-resources/metric_metadata/methods/delete'
+        replace:
+          - $ref: '#/components/x-stackQL-resources/metric_metadata/methods/replace'
     configuration_projects:
       id: vercel.observability.configuration_projects
       name: configuration_projects
@@ -337,7 +2329,7 @@ components:
             objectKey: $.disabledProjects
           request:
             nativeCasing: camel
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -352,10 +2344,10 @@ components:
         select:
           - $ref: '#/components/x-stackQL-resources/configuration_projects/methods/list'
         insert: []
-        update:
-          - $ref: '#/components/x-stackQL-resources/configuration_projects/methods/update'
+        update: []
         delete: []
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/configuration_projects/methods/replace'
     queries:
       id: vercel.observability.queries
       name: queries

@@ -2,20 +2,24 @@ openapi: 3.0.0
 info:
   title: agent_runners API
   description: netlify agent_runners API
-  version: 2.57.0
+  version: 3.2.0
 paths:
   /agent_runners:
     get:
       operationId: listAgentRunners
+      summary: List a site's agent runs
       tags:
         - agentRunner
+      description: >-
+        Lists a site's agent runs, most recently active first. Archived runs are
+        left out unless `state` is `archived`.
       parameters:
-        - name: account_id
+        - name: site_id
           in: query
           required: true
           schema:
             type: string
-        - name: site_id
+        - name: account_id
           in: query
           required: true
           schema:
@@ -34,11 +38,11 @@ paths:
             format: int32
         - name: state
           in: query
+          description: >-
+            Only runs in this state: `new`, `running`, `await_input`,
+            `interrupted`, `error`, `done`, `cancelled` or `archived`.
           schema:
             type: string
-            enum:
-              - live
-              - error
         - name: title
           in: query
           schema:
@@ -51,12 +55,19 @@ paths:
           in: query
           schema:
             type: string
+        - name: user_id
+          in: query
+          description: Only runs started by this user.
+          schema:
+            type: string
         - name: from
           in: query
+          description: Unix timestamp. Only runs created at or after this time.
           schema:
             type: integer
         - name: to
           in: query
+          description: Unix timestamp. Only runs created before this time.
           schema:
             type: integer
       responses:
@@ -77,6 +88,9 @@ paths:
                       type: string
                     state:
                       type: string
+                      description: >-
+                        One of `new`, `running`, `await_input`, `interrupted`,
+                        `error`, `done`, `cancelled` or `archived`.
                     created_at:
                       type: string
                       format: dateTime
@@ -98,6 +112,7 @@ paths:
                       type: string
                     pr_state:
                       type: string
+                      description: One of `open`, `draft`, `merged` or `closed`.
                     pr_number:
                       type: integer
                     pr_is_being_created:
@@ -106,6 +121,7 @@ paths:
                       type: string
                     current_task:
                       type: string
+                      description: What the agent is working on in the active session.
                     result_diff:
                       type: string
                     sha:
@@ -125,10 +141,21 @@ paths:
                     active_session_created_at:
                       type: string
                       format: dateTime
+                    has_result_diff:
+                      type: boolean
+                      description: >-
+                        Whether the run has changes, available from `GET
+                        /agent_runners/{agent_runner_id}/diff`.
                     latest_session_deploy_id:
                       type: string
                     latest_session_deploy_url:
                       type: string
+                    preview_state:
+                      type: string
+                      description: >-
+                        State of the deploy building the latest preview. Null
+                        until that deploy exists; `ready` once the preview is
+                        live.
                     user:
                       type: object
                       properties:
@@ -157,6 +184,7 @@ paths:
                     nullable: false
     post:
       operationId: createAgentRunner
+      summary: Start an agent run
       tags:
         - agentRunner
       parameters:
@@ -217,6 +245,9 @@ paths:
                     type: string
                   state:
                     type: string
+                    description: >-
+                      One of `new`, `running`, `await_input`, `interrupted`,
+                      `error`, `done`, `cancelled` or `archived`.
                   created_at:
                     type: string
                     format: dateTime
@@ -238,6 +269,7 @@ paths:
                     type: string
                   pr_state:
                     type: string
+                    description: One of `open`, `draft`, `merged` or `closed`.
                   pr_number:
                     type: integer
                   pr_is_being_created:
@@ -246,6 +278,7 @@ paths:
                     type: string
                   current_task:
                     type: string
+                    description: What the agent is working on in the active session.
                   result_diff:
                     type: string
                   sha:
@@ -265,10 +298,21 @@ paths:
                   active_session_created_at:
                     type: string
                     format: dateTime
+                  has_result_diff:
+                    type: boolean
+                    description: >-
+                      Whether the run has changes, available from `GET
+                      /agent_runners/{agent_runner_id}/diff`.
                   latest_session_deploy_id:
                     type: string
                   latest_session_deploy_url:
                     type: string
+                  preview_state:
+                    type: string
+                    description: >-
+                      State of the deploy building the latest preview. Null
+                      until that deploy exists; `ready` once the preview is
+                      live.
                   user:
                     type: object
                     properties:
@@ -299,10 +343,283 @@ paths:
                   message:
                     type: string
                     nullable: false
+  /sites/{site_id}/agent_runners:
+    post:
+      operationId: createSiteAgentRunner
+      summary: Start an agent run on a site
+      tags:
+        - agentRunner
+      description: Starts an agent run on the site.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - prompt
+              properties:
+                prompt:
+                  type: string
+                branch:
+                  type: string
+                  description: >-
+                    Branch to start from. Defaults to the site's production
+                    branch.
+                deploy_id:
+                  type: string
+                  description: Deploy to start from. Takes precedence over `branch`.
+                agent:
+                  type: string
+                  description: Agent to run, for example `claude` or `codex`.
+                model:
+                  type: string
+                  description: Model for the agent to use. Omit to let Netlify choose.
+                effort:
+                  type: string
+                  enum:
+                    - low
+                    - medium
+                    - high
+                  description: Reasoning effort. Omit to let the agent decide.
+                mode:
+                  type: string
+                  enum:
+                    - normal
+                    - ask
+                  description: >-
+                    `normal` (the default) changes code; `ask` answers questions
+                    without changing code.
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  site_id:
+                    type: string
+                  parent_agent_runner_id:
+                    type: string
+                  state:
+                    type: string
+                    description: >-
+                      One of `new`, `running`, `await_input`, `interrupted`,
+                      `error`, `done`, `cancelled` or `archived`.
+                  created_at:
+                    type: string
+                    format: dateTime
+                  updated_at:
+                    type: string
+                    format: dateTime
+                  done_at:
+                    type: string
+                    format: dateTime
+                  title:
+                    type: string
+                  branch:
+                    type: string
+                  result_branch:
+                    type: string
+                  pr_url:
+                    type: string
+                  pr_branch:
+                    type: string
+                  pr_state:
+                    type: string
+                    description: One of `open`, `draft`, `merged` or `closed`.
+                  pr_number:
+                    type: integer
+                  pr_is_being_created:
+                    type: boolean
+                  pr_error:
+                    type: string
+                  current_task:
+                    type: string
+                    description: What the agent is working on in the active session.
+                  result_diff:
+                    type: string
+                  sha:
+                    type: string
+                  merge_commit_sha:
+                    type: string
+                  merge_commit_error:
+                    type: string
+                  merge_commit_is_being_created:
+                    type: boolean
+                  base_deploy_id:
+                    type: string
+                  attached_file_keys:
+                    type: array
+                    items:
+                      type: string
+                  active_session_created_at:
+                    type: string
+                    format: dateTime
+                  has_result_diff:
+                    type: boolean
+                    description: >-
+                      Whether the run has changes, available from `GET
+                      /agent_runners/{agent_runner_id}/diff`.
+                  latest_session_deploy_id:
+                    type: string
+                  latest_session_deploy_url:
+                    type: string
+                  preview_state:
+                    type: string
+                    description: >-
+                      State of the deploy building the latest preview. Null
+                      until that deploy exists; `ready` once the preview is
+                      live.
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      full_name:
+                        type: string
+                      email:
+                        type: string
+                      avatar_url:
+                        type: string
+        '400':
+          description: '`prompt_required` or `invalid_request`.'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+                  error_code:
+                    type: string
+                    description: >-
+                      Machine-readable reason. Each operation lists the codes it
+                      can return.
+        '403':
+          description: '`plan_not_eligible` or `ai_credit_limit_disabled`.'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+                  error_code:
+                    type: string
+                    description: >-
+                      Machine-readable reason. Each operation lists the codes it
+                      can return.
+        '404':
+          description: >-
+            The site or deploy wasn't found (`deploy_not_found`), the deploy's
+            files are no longer available (`deploy_zip_unavailable`), or agent
+            runners aren't enabled for the site.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+                  error_code:
+                    type: string
+                    description: >-
+                      Machine-readable reason. Each operation lists the codes it
+                      can return.
+        '422':
+          description: '`deploy_zip_unavailable`.'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+                  error_code:
+                    type: string
+                    description: >-
+                      Machine-readable reason. Each operation lists the codes it
+                      can return.
+        '429':
+          description: >-
+            `concurrency_limit_reached`, `ai_credit_limit_exceeded` or
+            `ai_credit_limit_reached`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+                  error_code:
+                    type: string
+                    description: >-
+                      Machine-readable reason. Each operation lists the codes it
+                      can return.
+        default:
+          description: error
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+      parameters:
+        - name: site_id
+          in: path
+          required: true
+          description: The site's ID or one of its hostnames.
+          schema:
+            type: string
   /agent_runners/upload_url:
     post:
       x-internal: true
       operationId: createAgentRunnerUploadUrl
+      summary: Create an upload URL for agent run files
+      description: >-
+        Returns a presigned URL for uploading a file that agent run sessions can
+        use, and the file's storage key.
       tags:
         - agentRunner
       parameters:
@@ -324,6 +641,22 @@ paths:
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - upload_url
+                  - file_key
+                properties:
+                  upload_url:
+                    type: string
+                    description: >-
+                      Presigned URL to upload the file to with a PUT request.
+                      Expires after one hour.
+                  file_key:
+                    type: string
+                    description: Storage key of the uploaded file.
         '400':
           description: Bad Request
         '422':
@@ -346,6 +679,7 @@ paths:
   /agent_runners/{agent_runner_id}:
     get:
       operationId: getAgentRunner
+      summary: Get an agent run
       tags:
         - agentRunner
       responses:
@@ -364,6 +698,9 @@ paths:
                     type: string
                   state:
                     type: string
+                    description: >-
+                      One of `new`, `running`, `await_input`, `interrupted`,
+                      `error`, `done`, `cancelled` or `archived`.
                   created_at:
                     type: string
                     format: dateTime
@@ -385,6 +722,7 @@ paths:
                     type: string
                   pr_state:
                     type: string
+                    description: One of `open`, `draft`, `merged` or `closed`.
                   pr_number:
                     type: integer
                   pr_is_being_created:
@@ -393,6 +731,7 @@ paths:
                     type: string
                   current_task:
                     type: string
+                    description: What the agent is working on in the active session.
                   result_diff:
                     type: string
                   sha:
@@ -412,10 +751,21 @@ paths:
                   active_session_created_at:
                     type: string
                     format: dateTime
+                  has_result_diff:
+                    type: boolean
+                    description: >-
+                      Whether the run has changes, available from `GET
+                      /agent_runners/{agent_runner_id}/diff`.
                   latest_session_deploy_id:
                     type: string
                   latest_session_deploy_url:
                     type: string
+                  preview_state:
+                    type: string
+                    description: >-
+                      State of the deploy building the latest preview. Null
+                      until that deploy exists; `ready` once the preview is
+                      live.
                   user:
                     type: object
                     properties:
@@ -450,6 +800,7 @@ paths:
             type: string
     patch:
       operationId: updateAgentRunner
+      summary: Update an agent run
       tags:
         - agentRunner
       responses:
@@ -468,6 +819,9 @@ paths:
                     type: string
                   state:
                     type: string
+                    description: >-
+                      One of `new`, `running`, `await_input`, `interrupted`,
+                      `error`, `done`, `cancelled` or `archived`.
                   created_at:
                     type: string
                     format: dateTime
@@ -489,6 +843,7 @@ paths:
                     type: string
                   pr_state:
                     type: string
+                    description: One of `open`, `draft`, `merged` or `closed`.
                   pr_number:
                     type: integer
                   pr_is_being_created:
@@ -497,6 +852,7 @@ paths:
                     type: string
                   current_task:
                     type: string
+                    description: What the agent is working on in the active session.
                   result_diff:
                     type: string
                   sha:
@@ -516,10 +872,21 @@ paths:
                   active_session_created_at:
                     type: string
                     format: dateTime
+                  has_result_diff:
+                    type: boolean
+                    description: >-
+                      Whether the run has changes, available from `GET
+                      /agent_runners/{agent_runner_id}/diff`.
                   latest_session_deploy_id:
                     type: string
                   latest_session_deploy_url:
                     type: string
+                  preview_state:
+                    type: string
+                    description: >-
+                      State of the deploy building the latest preview. Null
+                      until that deploy exists; `ready` once the preview is
+                      live.
                   user:
                     type: object
                     properties:
@@ -554,11 +921,21 @@ paths:
             type: string
     delete:
       operationId: deleteAgentRunner
+      summary: Stop an agent run (alias)
       tags:
-        - agentRunner
+        - hiddenAgentRunner
+      description: >-
+        Same as `POST /agent_runners/{agent_runner_id}/stop`. Doesn't delete the
+        run.
       responses:
         '202':
-          description: Accepted
+          description: >-
+            Accepted. Same behavior as `stopAgentRunner`: the response has no
+            body, the run's active sessions are set to `cancelled` before it
+            returns, and the sandbox shuts down in the background. To confirm,
+            poll `getAgentRunnerSession` (`GET
+            /agent_runners/{agent_runner_id}/sessions/{agent_runner_session_id}`)
+            and check that `state` is `cancelled`.
         default:
           description: error
           content:
@@ -580,14 +957,112 @@ paths:
           required: true
           schema:
             type: string
+  /agent_runners/{agent_runner_id}/stop:
+    post:
+      operationId: stopAgentRunner
+      summary: Stop an agent run
+      tags:
+        - agentRunner
+      description: Stops the run's active session. Stopping happens in the background.
+      responses:
+        '202':
+          description: >-
+            Accepted. The response has no body. The run's active sessions are
+            set to `cancelled` before this returns, and the sandbox shuts down
+            in the background. To confirm, poll `getAgentRunnerSession` (`GET
+            /agent_runners/{agent_runner_id}/sessions/{agent_runner_session_id}`)
+            and check that `state` is `cancelled`.
+        default:
+          description: error
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+      parameters:
+        - name: agent_runner_id
+          in: path
+          required: true
+          schema:
+            type: string
+  /agent_runners/{agent_runner_id}/diff:
+    get:
+      operationId: getAgentRunnerDiff
+      summary: Get an agent run's diff
+      tags:
+        - agentRunner
+      description: >-
+        Returns the run's changes as a unified diff. With `page`, returns that
+        page of changed files and sets pagination headers.
+      parameters:
+        - name: page
+          required: false
+          in: query
+          schema:
+            type: integer
+            format: int32
+        - name: per_page
+          required: false
+          in: query
+          schema:
+            type: integer
+            format: int32
+        - name: strip_binary
+          in: query
+          description: >-
+            Replace binary file contents with a placeholder, keeping the file
+            headers.
+          schema:
+            type: boolean
+        - name: agent_runner_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            text/plain:
+              schema:
+                type: string
+        '404':
+          description: The run has no changes.
+        default:
+          description: error
+          content:
+            text/plain:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
   /agent_runners/{agent_runner_id}/archive:
     post:
       operationId: archiveAgentRunner
+      summary: Archive an agent run
       tags:
         - agentRunner
       responses:
         '202':
-          description: Accepted
+          description: >-
+            Accepted. The response has no body. The archive is applied before
+            this returns: `getAgentRunner` (`GET
+            /agent_runners/{agent_runner_id}`) reports `state` as `archived`.
         '404':
           description: Not Found
         '422':
@@ -617,11 +1092,112 @@ paths:
     post:
       x-internal: true
       operationId: agentRunnerPullRequest
+      summary: Open a pull request from an agent run
+      description: >-
+        Queues a pull request for the run's diff (`result_diff`). The pull
+        request is created in the background, so `pr_url` is usually not set yet
+        in the response: `pr_is_being_created` is `true` until it finishes. Poll
+        `getAgentRunner` until `pr_url` or `pr_error` is set. Returns 409 if a
+        pull request already exists or is being created, and 422 if the run has
+        no diff, no branch, no GitHub repository or installation, or needs a git
+        sync.
       tags:
         - agentRunner
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  site_id:
+                    type: string
+                  parent_agent_runner_id:
+                    type: string
+                  state:
+                    type: string
+                    description: >-
+                      One of `new`, `running`, `await_input`, `interrupted`,
+                      `error`, `done`, `cancelled` or `archived`.
+                  created_at:
+                    type: string
+                    format: dateTime
+                  updated_at:
+                    type: string
+                    format: dateTime
+                  done_at:
+                    type: string
+                    format: dateTime
+                  title:
+                    type: string
+                  branch:
+                    type: string
+                  result_branch:
+                    type: string
+                  pr_url:
+                    type: string
+                  pr_branch:
+                    type: string
+                  pr_state:
+                    type: string
+                    description: One of `open`, `draft`, `merged` or `closed`.
+                  pr_number:
+                    type: integer
+                  pr_is_being_created:
+                    type: boolean
+                  pr_error:
+                    type: string
+                  current_task:
+                    type: string
+                    description: What the agent is working on in the active session.
+                  result_diff:
+                    type: string
+                  sha:
+                    type: string
+                  merge_commit_sha:
+                    type: string
+                  merge_commit_error:
+                    type: string
+                  merge_commit_is_being_created:
+                    type: boolean
+                  base_deploy_id:
+                    type: string
+                  attached_file_keys:
+                    type: array
+                    items:
+                      type: string
+                  active_session_created_at:
+                    type: string
+                    format: dateTime
+                  has_result_diff:
+                    type: boolean
+                    description: >-
+                      Whether the run has changes, available from `GET
+                      /agent_runners/{agent_runner_id}/diff`.
+                  latest_session_deploy_id:
+                    type: string
+                  latest_session_deploy_url:
+                    type: string
+                  preview_state:
+                    type: string
+                    description: >-
+                      State of the deploy building the latest preview. Null
+                      until that deploy exists; `ready` once the preview is
+                      live.
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      full_name:
+                        type: string
+                      email:
+                        type: string
+                      avatar_url:
+                        type: string
         '400':
           description: Bad Request
         '409':
@@ -653,6 +1229,12 @@ paths:
     post:
       x-internal: true
       operationId: agentRunnerCommitToBranch
+      summary: Commit an agent run's changes to a branch
+      description: >-
+        Queues a commit of the run's diff to `target_branch`. The commit is made
+        in the background: `merge_commit_is_being_created` is `true` until it
+        finishes. Poll `getAgentRunner` until `merge_commit_sha` or
+        `merge_commit_error` is set.
       tags:
         - agentRunner
       parameters:
@@ -669,6 +1251,98 @@ paths:
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  site_id:
+                    type: string
+                  parent_agent_runner_id:
+                    type: string
+                  state:
+                    type: string
+                    description: >-
+                      One of `new`, `running`, `await_input`, `interrupted`,
+                      `error`, `done`, `cancelled` or `archived`.
+                  created_at:
+                    type: string
+                    format: dateTime
+                  updated_at:
+                    type: string
+                    format: dateTime
+                  done_at:
+                    type: string
+                    format: dateTime
+                  title:
+                    type: string
+                  branch:
+                    type: string
+                  result_branch:
+                    type: string
+                  pr_url:
+                    type: string
+                  pr_branch:
+                    type: string
+                  pr_state:
+                    type: string
+                    description: One of `open`, `draft`, `merged` or `closed`.
+                  pr_number:
+                    type: integer
+                  pr_is_being_created:
+                    type: boolean
+                  pr_error:
+                    type: string
+                  current_task:
+                    type: string
+                    description: What the agent is working on in the active session.
+                  result_diff:
+                    type: string
+                  sha:
+                    type: string
+                  merge_commit_sha:
+                    type: string
+                  merge_commit_error:
+                    type: string
+                  merge_commit_is_being_created:
+                    type: boolean
+                  base_deploy_id:
+                    type: string
+                  attached_file_keys:
+                    type: array
+                    items:
+                      type: string
+                  active_session_created_at:
+                    type: string
+                    format: dateTime
+                  has_result_diff:
+                    type: boolean
+                    description: >-
+                      Whether the run has changes, available from `GET
+                      /agent_runners/{agent_runner_id}/diff`.
+                  latest_session_deploy_id:
+                    type: string
+                  latest_session_deploy_url:
+                    type: string
+                  preview_state:
+                    type: string
+                    description: >-
+                      State of the deploy building the latest preview. Null
+                      until that deploy exists; `ready` once the preview is
+                      live.
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      full_name:
+                        type: string
+                      email:
+                        type: string
+                      avatar_url:
+                        type: string
         '400':
           description: Bad Request
         '409':
@@ -693,6 +1367,7 @@ paths:
   /agent_runners/{agent_runner_id}/sessions:
     get:
       operationId: listAgentRunnerSessions
+      summary: List an agent run's sessions
       tags:
         - agentRunnerSession
       parameters:
@@ -710,17 +1385,19 @@ paths:
             format: int32
         - name: state
           in: query
+          description: >-
+            Only sessions in this state: `new`, `running`, `await_input`,
+            `interrupted`, `error`, `done` or `cancelled`.
           schema:
             type: string
-            enum:
-              - live
-              - error
         - name: from
           in: query
+          description: Unix timestamp. Only sessions created at or after this time.
           schema:
             type: integer
         - name: to
           in: query
+          description: Unix timestamp. Only sessions created before this time.
           schema:
             type: integer
         - name: order_by
@@ -753,6 +1430,9 @@ paths:
                       type: string
                     state:
                       type: string
+                      description: >-
+                        One of `new`, `running`, `await_input`, `interrupted`,
+                        `error`, `done` or `cancelled`.
                     created_at:
                       type: string
                       format: dateTime
@@ -762,6 +1442,12 @@ paths:
                     done_at:
                       type: string
                       format: dateTime
+                    paused_at:
+                      type: string
+                      format: dateTime
+                      description: >-
+                        When the session paused waiting on an interaction. Null
+                        once it resumes.
                     title:
                       type: string
                     prompt:
@@ -775,6 +1461,7 @@ paths:
                           type: string
                     result:
                       type: string
+                      description: The agent's summary of what it did.
                     result_diff:
                       type: string
                     commit_sha:
@@ -783,8 +1470,56 @@ paths:
                       type: string
                     deploy_url:
                       type: string
+                      description: URL of the session's deploy preview.
                     duration:
                       type: integer
+                    usage:
+                      type: object
+                      properties:
+                        total_input_tokens:
+                          type: integer
+                        total_output_tokens:
+                          type: integer
+                        total_cached_input_tokens:
+                          type: integer
+                        total_cached_output_tokens:
+                          type: integer
+                        total_tokens:
+                          type: integer
+                        total_credits_cost:
+                          type: number
+                          description: Credits the session used.
+                    interactions:
+                      type: object
+                      description: >-
+                        Questions and requests from the agent, keyed by
+                        reference ID. A pending one pauses the session in
+                        `await_input` until it's answered or skipped.
+                      additionalProperties:
+                        type: object
+                        properties:
+                          type:
+                            type: string
+                            description: >-
+                              One of `question`, `authorization` or
+                              `setup_request`. Only questions can be answered;
+                              the others can only be skipped.
+                          status:
+                            type: string
+                            description: One of `pending`, `answered` or `skipped`.
+                          payload:
+                            description: >-
+                              For a question, an array of questions, each with
+                              `question`, an optional `header`, `multiSelect`
+                              and `options` (each with `label` and an optional
+                              `description`). For `authorization` and
+                              `setup_request`, an object describing the request.
+                          response:
+                            type: array
+                            description: >-
+                              Answers aligned to `payload`; null entries were
+                              skipped.
+                            items: {}
                     steps:
                       type: array
                       items:
@@ -830,23 +1565,29 @@ paths:
                     nullable: false
     post:
       operationId: createAgentRunnerSession
+      summary: Start a follow-up agent run session
       tags:
         - agentRunnerSession
+      description: Starts a follow-up session on the run.
       parameters:
         - name: prompt
           in: query
+          description: Use the request body instead.
           schema:
             type: string
         - name: agent
           in: query
+          description: Use the request body instead.
           schema:
             type: string
         - name: model
           in: query
+          description: Use the request body instead.
           schema:
             type: string
         - name: file_keys
           in: query
+          description: Use the request body instead.
           style: form
           explode: false
           schema:
@@ -858,6 +1599,28 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                prompt:
+                  type: string
+                  description: What the agent should do. Required.
+                agent:
+                  type: string
+                model:
+                  type: string
+                  description: Model for the agent to use. Omit to let Netlify choose.
+                mode:
+                  type: string
+                  enum:
+                    - normal
+                    - ask
+                  description: >-
+                    `normal` (the default) changes code; `ask` answers questions
+                    without changing code.
       responses:
         '200':
           description: OK
@@ -874,6 +1637,9 @@ paths:
                     type: string
                   state:
                     type: string
+                    description: >-
+                      One of `new`, `running`, `await_input`, `interrupted`,
+                      `error`, `done` or `cancelled`.
                   created_at:
                     type: string
                     format: dateTime
@@ -883,6 +1649,12 @@ paths:
                   done_at:
                     type: string
                     format: dateTime
+                  paused_at:
+                    type: string
+                    format: dateTime
+                    description: >-
+                      When the session paused waiting on an interaction. Null
+                      once it resumes.
                   title:
                     type: string
                   prompt:
@@ -896,6 +1668,7 @@ paths:
                         type: string
                   result:
                     type: string
+                    description: The agent's summary of what it did.
                   result_diff:
                     type: string
                   commit_sha:
@@ -904,8 +1677,56 @@ paths:
                     type: string
                   deploy_url:
                     type: string
+                    description: URL of the session's deploy preview.
                   duration:
                     type: integer
+                  usage:
+                    type: object
+                    properties:
+                      total_input_tokens:
+                        type: integer
+                      total_output_tokens:
+                        type: integer
+                      total_cached_input_tokens:
+                        type: integer
+                      total_cached_output_tokens:
+                        type: integer
+                      total_tokens:
+                        type: integer
+                      total_credits_cost:
+                        type: number
+                        description: Credits the session used.
+                  interactions:
+                    type: object
+                    description: >-
+                      Questions and requests from the agent, keyed by reference
+                      ID. A pending one pauses the session in `await_input`
+                      until it's answered or skipped.
+                    additionalProperties:
+                      type: object
+                      properties:
+                        type:
+                          type: string
+                          description: >-
+                            One of `question`, `authorization` or
+                            `setup_request`. Only questions can be answered; the
+                            others can only be skipped.
+                        status:
+                          type: string
+                          description: One of `pending`, `answered` or `skipped`.
+                        payload:
+                          description: >-
+                            For a question, an array of questions, each with
+                            `question`, an optional `header`, `multiSelect` and
+                            `options` (each with `label` and an optional
+                            `description`). For `authorization` and
+                            `setup_request`, an object describing the request.
+                        response:
+                          type: array
+                          description: >-
+                            Answers aligned to `payload`; null entries were
+                            skipped.
+                          items: {}
                   steps:
                     type: array
                     items:
@@ -934,10 +1755,130 @@ paths:
                     type: string
                   is_published:
                     type: boolean
+        '400':
+          description: '`prompt_required` or `invalid_request`.'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+                  error_code:
+                    type: string
+                    description: >-
+                      Machine-readable reason. Each operation lists the codes it
+                      can return.
+        '403':
+          description: '`plan_not_eligible` or `ai_credit_limit_disabled`.'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+                  error_code:
+                    type: string
+                    description: >-
+                      Machine-readable reason. Each operation lists the codes it
+                      can return.
         '404':
           description: Not Found
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+                  error_code:
+                    type: string
+                    description: >-
+                      Machine-readable reason. Each operation lists the codes it
+                      can return.
+        '409':
+          description: >-
+            `active_session_exists` while a session is still running, or
+            `follow_up_unavailable` once the run is publishing or published.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+                  error_code:
+                    type: string
+                    description: >-
+                      Machine-readable reason. Each operation lists the codes it
+                      can return.
         '422':
-          description: Unprocessable Entity
+          description: '`deploy_zip_unavailable`.'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+                  error_code:
+                    type: string
+                    description: >-
+                      Machine-readable reason. Each operation lists the codes it
+                      can return.
+        '429':
+          description: >-
+            `concurrency_limit_reached`, `ai_credit_limit_exceeded` or
+            `ai_credit_limit_reached`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+                  error_code:
+                    type: string
+                    description: >-
+                      Machine-readable reason. Each operation lists the codes it
+                      can return.
         default:
           description: error
           content:
@@ -956,6 +1897,7 @@ paths:
   /agent_runners/{agent_runner_id}/sessions/{agent_runner_session_id}:
     get:
       operationId: getAgentRunnerSession
+      summary: Get an agent run session
       tags:
         - agentRunnerSession
       responses:
@@ -974,6 +1916,9 @@ paths:
                     type: string
                   state:
                     type: string
+                    description: >-
+                      One of `new`, `running`, `await_input`, `interrupted`,
+                      `error`, `done` or `cancelled`.
                   created_at:
                     type: string
                     format: dateTime
@@ -983,6 +1928,12 @@ paths:
                   done_at:
                     type: string
                     format: dateTime
+                  paused_at:
+                    type: string
+                    format: dateTime
+                    description: >-
+                      When the session paused waiting on an interaction. Null
+                      once it resumes.
                   title:
                     type: string
                   prompt:
@@ -996,6 +1947,7 @@ paths:
                         type: string
                   result:
                     type: string
+                    description: The agent's summary of what it did.
                   result_diff:
                     type: string
                   commit_sha:
@@ -1004,8 +1956,56 @@ paths:
                     type: string
                   deploy_url:
                     type: string
+                    description: URL of the session's deploy preview.
                   duration:
                     type: integer
+                  usage:
+                    type: object
+                    properties:
+                      total_input_tokens:
+                        type: integer
+                      total_output_tokens:
+                        type: integer
+                      total_cached_input_tokens:
+                        type: integer
+                      total_cached_output_tokens:
+                        type: integer
+                      total_tokens:
+                        type: integer
+                      total_credits_cost:
+                        type: number
+                        description: Credits the session used.
+                  interactions:
+                    type: object
+                    description: >-
+                      Questions and requests from the agent, keyed by reference
+                      ID. A pending one pauses the session in `await_input`
+                      until it's answered or skipped.
+                    additionalProperties:
+                      type: object
+                      properties:
+                        type:
+                          type: string
+                          description: >-
+                            One of `question`, `authorization` or
+                            `setup_request`. Only questions can be answered; the
+                            others can only be skipped.
+                        status:
+                          type: string
+                          description: One of `pending`, `answered` or `skipped`.
+                        payload:
+                          description: >-
+                            For a question, an array of questions, each with
+                            `question`, an optional `header`, `multiSelect` and
+                            `options` (each with `label` and an optional
+                            `description`). For `authorization` and
+                            `setup_request`, an object describing the request.
+                        response:
+                          type: array
+                          description: >-
+                            Answers aligned to `payload`; null entries were
+                            skipped.
+                          items: {}
                   steps:
                     type: array
                     items:
@@ -1062,6 +2062,7 @@ paths:
             type: string
     patch:
       operationId: updateAgentRunnerSession
+      summary: Update an agent run session
       tags:
         - agentRunnerSession
       parameters:
@@ -1095,6 +2096,9 @@ paths:
                     type: string
                   state:
                     type: string
+                    description: >-
+                      One of `new`, `running`, `await_input`, `interrupted`,
+                      `error`, `done` or `cancelled`.
                   created_at:
                     type: string
                     format: dateTime
@@ -1104,6 +2108,12 @@ paths:
                   done_at:
                     type: string
                     format: dateTime
+                  paused_at:
+                    type: string
+                    format: dateTime
+                    description: >-
+                      When the session paused waiting on an interaction. Null
+                      once it resumes.
                   title:
                     type: string
                   prompt:
@@ -1117,6 +2127,7 @@ paths:
                         type: string
                   result:
                     type: string
+                    description: The agent's summary of what it did.
                   result_diff:
                     type: string
                   commit_sha:
@@ -1125,8 +2136,56 @@ paths:
                     type: string
                   deploy_url:
                     type: string
+                    description: URL of the session's deploy preview.
                   duration:
                     type: integer
+                  usage:
+                    type: object
+                    properties:
+                      total_input_tokens:
+                        type: integer
+                      total_output_tokens:
+                        type: integer
+                      total_cached_input_tokens:
+                        type: integer
+                      total_cached_output_tokens:
+                        type: integer
+                      total_tokens:
+                        type: integer
+                      total_credits_cost:
+                        type: number
+                        description: Credits the session used.
+                  interactions:
+                    type: object
+                    description: >-
+                      Questions and requests from the agent, keyed by reference
+                      ID. A pending one pauses the session in `await_input`
+                      until it's answered or skipped.
+                    additionalProperties:
+                      type: object
+                      properties:
+                        type:
+                          type: string
+                          description: >-
+                            One of `question`, `authorization` or
+                            `setup_request`. Only questions can be answered; the
+                            others can only be skipped.
+                        status:
+                          type: string
+                          description: One of `pending`, `answered` or `skipped`.
+                        payload:
+                          description: >-
+                            For a question, an array of questions, each with
+                            `question`, an optional `header`, `multiSelect` and
+                            `options` (each with `label` and an optional
+                            `description`). For `authorization` and
+                            `setup_request`, an object describing the request.
+                        response:
+                          type: array
+                          description: >-
+                            Answers aligned to `payload`; null entries were
+                            skipped.
+                          items: {}
                   steps:
                     type: array
                     items:
@@ -1172,11 +2231,322 @@ paths:
                     nullable: false
     delete:
       operationId: deleteAgentRunnerSession
+      summary: Stop an agent run session (alias)
       tags:
-        - agentRunnerSession
+        - hiddenAgentRunner
+      description: >-
+        Same as `POST
+        /agent_runners/{agent_runner_id}/sessions/{agent_runner_session_id}/stop`.
+        Doesn't delete the session.
       responses:
         '202':
-          description: Accepted
+          description: >-
+            Accepted. Same behavior as `stopAgentRunnerSession`: the response
+            has no body, the session is set to `cancelled` before it returns,
+            and the sandbox shuts down in the background. To confirm, poll
+            `getAgentRunnerSession` (`GET
+            /agent_runners/{agent_runner_id}/sessions/{agent_runner_session_id}`)
+            and check that `state` is `cancelled`.
+        default:
+          description: error
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+      parameters:
+        - name: agent_runner_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agent_runner_session_id
+          in: path
+          required: true
+          schema:
+            type: string
+  /agent_runners/{agent_runner_id}/sessions/{agent_runner_session_id}/stop:
+    post:
+      operationId: stopAgentRunnerSession
+      summary: Stop an agent run session
+      tags:
+        - agentRunnerSession
+      description: Stops the session. Stopping happens in the background.
+      responses:
+        '202':
+          description: >-
+            Accepted. The response has no body. The session is set to
+            `cancelled` before this returns, and the sandbox shuts down in the
+            background. To confirm, poll `getAgentRunnerSession` (`GET
+            /agent_runners/{agent_runner_id}/sessions/{agent_runner_session_id}`)
+            and check that `state` is `cancelled`.
+        default:
+          description: error
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+      parameters:
+        - name: agent_runner_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: agent_runner_session_id
+          in: path
+          required: true
+          schema:
+            type: string
+  /agent_runners/{agent_runner_id}/sessions/{agent_runner_session_id}/answers:
+    post:
+      operationId: answerAgentRunnerSession
+      summary: Answer an agent run session's pending interaction
+      tags:
+        - agentRunnerSession
+      description: >-
+        Answers or skips a pending interaction and resumes the session. A
+        session waiting on an interaction is in the `await_input` state.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - refId
+              properties:
+                refId:
+                  type: string
+                  description: >-
+                    Key of the pending interaction in the session's
+                    `interactions`.
+                response:
+                  type: array
+                  description: >-
+                    One entry per question in the interaction's `payload`: a
+                    string, an array of strings for a multi-select question, or
+                    null to skip that question.
+                  items: {}
+                skipped:
+                  type: boolean
+                  description: Skip the whole interaction instead of answering it.
+                instruction:
+                  type: string
+                  description: Instruction for the agent when skipping.
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  agent_runner_id:
+                    type: string
+                  dev_server_id:
+                    type: string
+                  state:
+                    type: string
+                    description: >-
+                      One of `new`, `running`, `await_input`, `interrupted`,
+                      `error`, `done` or `cancelled`.
+                  created_at:
+                    type: string
+                    format: dateTime
+                  updated_at:
+                    type: string
+                    format: dateTime
+                  done_at:
+                    type: string
+                    format: dateTime
+                  paused_at:
+                    type: string
+                    format: dateTime
+                    description: >-
+                      When the session paused waiting on an interaction. Null
+                      once it resumes.
+                  title:
+                    type: string
+                  prompt:
+                    type: string
+                  agent_config:
+                    type: object
+                    properties:
+                      agent:
+                        type: string
+                      model:
+                        type: string
+                  result:
+                    type: string
+                    description: The agent's summary of what it did.
+                  result_diff:
+                    type: string
+                  commit_sha:
+                    type: string
+                  deploy_id:
+                    type: string
+                  deploy_url:
+                    type: string
+                    description: URL of the session's deploy preview.
+                  duration:
+                    type: integer
+                  usage:
+                    type: object
+                    properties:
+                      total_input_tokens:
+                        type: integer
+                      total_output_tokens:
+                        type: integer
+                      total_cached_input_tokens:
+                        type: integer
+                      total_cached_output_tokens:
+                        type: integer
+                      total_tokens:
+                        type: integer
+                      total_credits_cost:
+                        type: number
+                        description: Credits the session used.
+                  interactions:
+                    type: object
+                    description: >-
+                      Questions and requests from the agent, keyed by reference
+                      ID. A pending one pauses the session in `await_input`
+                      until it's answered or skipped.
+                    additionalProperties:
+                      type: object
+                      properties:
+                        type:
+                          type: string
+                          description: >-
+                            One of `question`, `authorization` or
+                            `setup_request`. Only questions can be answered; the
+                            others can only be skipped.
+                        status:
+                          type: string
+                          description: One of `pending`, `answered` or `skipped`.
+                        payload:
+                          description: >-
+                            For a question, an array of questions, each with
+                            `question`, an optional `header`, `multiSelect` and
+                            `options` (each with `label` and an optional
+                            `description`). For `authorization` and
+                            `setup_request`, an object describing the request.
+                        response:
+                          type: array
+                          description: >-
+                            Answers aligned to `payload`; null entries were
+                            skipped.
+                          items: {}
+                  steps:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        title:
+                          type: string
+                        message:
+                          type: string
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      full_name:
+                        type: string
+                      email:
+                        type: string
+                      avatar_url:
+                        type: string
+                  attached_file_keys:
+                    type: array
+                    items:
+                      type: string
+                  result_zip_file_name:
+                    type: string
+                  is_published:
+                    type: boolean
+        '400':
+          description: >-
+            `ref_id_required`, `invalid_response`, or
+            `interaction_can_only_be_skipped` when answering an `authorization`
+            or `setup_request` interaction.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+                  error_code:
+                    type: string
+                    description: >-
+                      Machine-readable reason. Each operation lists the codes it
+                      can return.
+        '422':
+          description: '`interaction_not_found` or `interaction_not_pending`.'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+                  error_code:
+                    type: string
+                    description: >-
+                      Machine-readable reason. Each operation lists the codes it
+                      can return.
+        '429':
+          description: '`concurrency_limit_reached`.'
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  code:
+                    type: integer
+                    format: int64
+                  message:
+                    type: string
+                    nullable: false
+                  error_code:
+                    type: string
+                    description: >-
+                      Machine-readable reason. Each operation lists the codes it
+                      can return.
         default:
           description: error
           content:
@@ -1207,6 +2577,7 @@ paths:
     get:
       x-internal: true
       operationId: listSiteAgentRunnerHooks
+      summary: List a site's agent runner hooks
       tags:
         - agentRunnerHook
       responses:
@@ -1262,6 +2633,7 @@ paths:
     post:
       x-internal: true
       operationId: createSiteAgentRunnerHook
+      summary: Create an agent runner hook
       tags:
         - agentRunnerHook
       requestBody:
@@ -1320,6 +2692,7 @@ paths:
     get:
       x-internal: true
       operationId: getSiteAgentRunnerHook
+      summary: Get an agent runner hook
       tags:
         - agentRunnerHook
       responses:
@@ -1378,6 +2751,7 @@ paths:
     put:
       x-internal: true
       operationId: updateSiteAgentRunnerHook
+      summary: Update an agent runner hook
       tags:
         - agentRunnerHook
       requestBody:
@@ -1414,6 +2788,7 @@ paths:
     delete:
       x-internal: true
       operationId: deleteSiteAgentRunnerHook
+      summary: Delete an agent runner hook
       tags:
         - agentRunnerHook
       responses:
@@ -1481,6 +2856,15 @@ components:
           response:
             mediaType: application/json
             openAPIDocKey: '200'
+        create_for_site:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1sites~1{site_id}~1agent_runners/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
         create_upload_url:
           operation:
             $ref: '#/paths/~1agent_runners~1upload_url/post'
@@ -1505,6 +2889,18 @@ components:
           response:
             mediaType: application/json
             openAPIDocKey: '202'
+        stop:
+          operation:
+            $ref: '#/paths/~1agent_runners~1{agent_runner_id}~1stop/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '202'
+        get_diff:
+          operation:
+            $ref: '#/paths/~1agent_runners~1{agent_runner_id}~1diff/get'
+          response:
+            mediaType: text/plain
+            openAPIDocKey: '200'
         archive:
           operation:
             $ref: '#/paths/~1agent_runners~1{agent_runner_id}~1archive/post'
@@ -1528,6 +2924,8 @@ components:
           - $ref: '#/components/x-stackQL-resources/agent_runners/methods/get'
           - $ref: '#/components/x-stackQL-resources/agent_runners/methods/list'
         insert:
+          - $ref: >-
+              #/components/x-stackQL-resources/agent_runners/methods/create_for_site
           - $ref: '#/components/x-stackQL-resources/agent_runners/methods/create'
         update:
           - $ref: '#/components/x-stackQL-resources/agent_runners/methods/update'
@@ -1546,6 +2944,9 @@ components:
             mediaType: application/json
             openAPIDocKey: '200'
         create:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
           operation:
             $ref: '#/paths/~1agent_runners~1{agent_runner_id}~1sessions/post'
           response:
@@ -1572,6 +2973,23 @@ components:
           response:
             mediaType: application/json
             openAPIDocKey: '202'
+        stop:
+          operation:
+            $ref: >-
+              #/paths/~1agent_runners~1{agent_runner_id}~1sessions~1{agent_runner_session_id}~1stop/post
+          response:
+            mediaType: application/json
+            openAPIDocKey: '202'
+        answer:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: >-
+              #/paths/~1agent_runners~1{agent_runner_id}~1sessions~1{agent_runner_session_id}~1answers/post
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
       sqlVerbs:
         select:
           - $ref: '#/components/x-stackQL-resources/agent_runner_sessions/methods/get'
