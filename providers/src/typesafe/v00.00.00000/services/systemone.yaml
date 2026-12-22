@@ -6,7 +6,7 @@ info:
 paths:
   /v1/systemone:
     post:
-      summary: Systemone
+      summary: System One
       description: |-
         Answer one or more questions about the content supplied in `state`.
 
@@ -14,11 +14,97 @@ paths:
         questions, so you can match each result to its question. The response also includes
         the model used and token usage.
       operationId: systemone_v1_systemone_post
+      parameters:
+        - name: TypeSafe-Danger-Zone-Images
+          in: header
+          description: Set to true to use assets or box questions.
+          schema:
+            type: string
+            enum:
+              - 'true'
+          example: 'true'
+        - name: TypeSafe-Danger-Zone-Long-Context
+          in: header
+          description: Set to true to use long context.
+          schema:
+            type: string
+            enum:
+              - 'true'
+          example: 'true'
       requestBody:
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/SystemOneRequest'
+            examples:
+              noul:
+                summary: Noul
+                value:
+                  model: jev-latest
+                  state: I was charged twice for my subscription this month. Please refund the extra charge.
+                  questions:
+                    billing:
+                      type: noul
+                      instructions: Is this message about billing?
+              choice:
+                summary: Choice
+                value:
+                  model: jev-latest
+                  state: I was charged twice for my subscription this month. Please refund the extra charge.
+                  questions:
+                    tone:
+                      type: choice
+                      instructions: What is the tone of this message?
+                      criteria:
+                        angry: An upset or hostile message
+                        calm: A neutral or polite message
+                        excited: An enthusiastic or eager message
+              score:
+                summary: Score
+                value:
+                  model: jev-latest
+                  state: I was charged twice for my subscription this month. Please refund the extra charge.
+                  questions:
+                    urgency:
+                      type: score
+                      instructions: How urgent is this message?
+                      criteria:
+                        - Can wait
+                        - Needs attention this week
+                        - Needs attention today
+              box:
+                summary: 'Box (requires TypeSafe-Danger-Zone-Images: true)'
+                value:
+                  model: jev-preview
+                  state: photo
+                  questions:
+                    red_rectangle:
+                      type: box
+                      instructions: Locate the red rectangle.
+                  assets:
+                    photo:
+                      type: image
+                      format: png
+                      data_base64: iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAHElEQVR4nGP4TyJgoKcGBgbsaFQDfTUQB4aDBgDAen2fpitsVAAAAABJRU5ErkJggg==
+          multipart/form-data:
+            schema:
+              type: object
+              description: The JSON request as the first part, named request, then each image as its own part. Every image part needs a unique, non-empty name and must be used by exactly one asset's part.
+              properties:
+                request:
+                  description: The JSON request, as the first part.
+                  contentMediaType: application/json
+                  contentSchema:
+                    $ref: '#/components/schemas/SystemOneRequest'
+              required:
+                - request
+              additionalProperties:
+                type: string
+                description: An image, named by the asset part that uses it.
+                contentMediaType: image/*
+            encoding:
+              request:
+                contentType: application/json
         required: true
       responses:
         '200':
@@ -27,6 +113,76 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SystemOneResponse'
+              examples:
+                noul:
+                  summary: Noul
+                  value:
+                    model: jev-latest
+                    answers:
+                      billing:
+                        type: noul
+                        noul: 0.98
+                    usage:
+                      input_tokens: 120
+                      output_tokens: 12
+                choice:
+                  summary: Choice
+                  value:
+                    model: jev-latest
+                    answers:
+                      tone:
+                        type: choice
+                        choice: calm
+                        confidence: 0.7
+                        probabilities:
+                          angry: 0.15
+                          calm: 0.8
+                          excited: 0.05
+                    usage:
+                      input_tokens: 120
+                      output_tokens: 12
+                score:
+                  summary: Score
+                  value:
+                    model: jev-latest
+                    answers:
+                      urgency:
+                        type: score
+                        score: 1.7
+                        confidence: 0.55
+                        legend:
+                          '0': Can wait
+                          '1': Needs attention this week
+                          '2': Needs attention today
+                        probabilities:
+                          '0': 0.1
+                          '1': 0.1
+                          '2': 0.8
+                    usage:
+                      input_tokens: 120
+                      output_tokens: 12
+                box:
+                  summary: Box
+                  value:
+                    model: jev-preview
+                    answers:
+                      red_rectangle:
+                        type: box
+                        box:
+                          top: 0.2
+                          bottom: 0.66
+                          left: 0.19
+                          right: 0.68
+                        confidence: null
+                    usage:
+                      input_tokens: 285
+                      output_tokens: 20
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPBadRequestError'
         '422':
           description: Validation Error
           content:
@@ -39,7 +195,14 @@ components:
   schemas:
     SystemOneRequest:
       properties:
+        model:
+          type: string
+          title: Model
+          description: Name or alias of the model to use. Available names are returned by GET /v1/models.
+          examples:
+            - jev-latest
         state:
+          x-accepts: string | object | array
           title: State
           description: The content all questions in this request refer to.
           examples:
@@ -47,12 +210,6 @@ components:
             - message: Please help.
               subject: Duplicate charge
           type: string
-        model:
-          type: string
-          title: Model
-          description: Name or alias of the model to use. Available names are returned by GET /v1/models.
-          examples:
-            - jev-latest
         questions:
           additionalProperties:
             $ref: '#/components/schemas/Question'
@@ -64,11 +221,18 @@ components:
             - billing:
                 instructions: Is this message about billing?
                 type: noul
+        assets:
+          additionalProperties:
+            $ref: '#/components/schemas/Asset'
+          type: object
+          minProperties: 1
+          title: Assets
+          description: Media assets keyed by an opaque placeholder (recommend a per-image UUID). Each placeholder, wherever it appears as or inside a string in state, question instructions, or criteria, is replaced with the asset. Image assets require a vision-language model.
       type: object
       required:
         - model
-        - questions
         - state
+        - questions
       title: SystemOneRequest
       description: Content and named questions to evaluate together using a TypeSafe model.
     SystemOneResponse:
@@ -103,6 +267,17 @@ components:
         - usage
       title: SystemOneResponse
       description: Answers grouped by question name, with the model used and token usage.
+    HTTPBadRequestError:
+      type: object
+      title: HTTPBadRequestError
+      required:
+        - detail
+      description: Application validation failures returned with HTTP status 400.
+      properties:
+        detail:
+          title: Detail
+          description: Explanation of the invalid request. String details and message fields are bounded, with shortened text ending with ….
+          type: string
     HTTPValidationError:
       properties:
         detail:
@@ -121,13 +296,14 @@ components:
       title: HTTPValidationError
       description: Request validation failures returned with HTTP status 422.
     Question:
-      description: A question about the supplied content.
       discriminator:
         propertyName: type
         mapping:
-          choice: '#/components/schemas/ChoiceQuestion'
           noul: '#/components/schemas/NoulQuestion'
+          choice: '#/components/schemas/ChoiceQuestion'
           score: '#/components/schemas/ScoreQuestion'
+          box: '#/components/schemas/BoxQuestion'
+      description: A question about the supplied content.
       properties:
         type:
           type: string
@@ -138,6 +314,7 @@ components:
           enum:
             - noul
         instructions:
+          x-accepts: string | object | array
           title: Instructions
           description: The yes/no question or statement to evaluate.
           examples:
@@ -153,6 +330,7 @@ components:
               'true': Unsolicited advertising
           properties:
             'true':
+              x-accepts: string | object | array
               title: 'True'
               description: What counts as a yes answer.
               examples:
@@ -160,6 +338,7 @@ components:
               type: string
               nullable: true
             'false':
+              x-accepts: string | object | array
               title: 'False'
               description: What counts as a no answer.
               examples:
@@ -170,18 +349,46 @@ components:
           title: NoulCriteria
           nullable: true
       type: object
-      title: NoulQuestion
       required:
         - type
         - criteria
+      title: NoulQuestion
+    Asset:
+      properties:
+        type:
+          type: string
+          title: Type
+          description: Identifies an image asset.
+          enum:
+            - image
+        format:
+          type: string
+          enum:
+            - png
+            - jpg
+            - jpeg
+          title: Format
+          description: The image format, required with data_base64. The actual format is detected from the bytes.
+        data_base64:
+          type: string
+          title: Data Base64
+          description: Base64-encoded image data.
+        part:
+          type: string
+          title: Part
+          description: In a multipart request, the name of the image part this asset uses. With part, data_base64 is ignored.
+      type: object
+      title: Asset
+      description: 'An image that replaces its placeholder: its bytes in data_base64 with their format, or, in a multipart request, the name of the image part that holds them. Requests with images must send the header TypeSafe-Danger-Zone-Images: true.'
     Answer:
-      description: An answer whose type matches the corresponding question.
       discriminator:
         propertyName: type
         mapping:
-          choice: '#/components/schemas/ChoiceAnswer'
           noul: '#/components/schemas/NoulAnswer'
+          choice: '#/components/schemas/ChoiceAnswer'
           score: '#/components/schemas/ScoreAnswer'
+          box: '#/components/schemas/BoxAnswer'
+      description: An answer whose type matches the corresponding question.
       properties:
         type:
           type: string
@@ -197,20 +404,37 @@ components:
           description: Probability of a yes answer or a true statement, from 0 to 1. Values near 1 favor yes or true, values near 0 favor no or false, and values near 0.5 indicate uncertainty.
           examples:
             - 0.98
+        choice:
+          type: string
+          title: Choice
+          description: The name of the choice with the highest probability among the question's criteria.
+          examples:
+            - angry
+        confidence:
+          type: number
+          title: Confidence
+          description: Confidence in the selected choice, from 0 to 1. Higher values indicate greater certainty; use lower values to flag uncertain selections for review.
+          examples:
+            - 0.9
+        probabilities:
+          additionalProperties:
+            type: number
+          type: object
+          title: Probabilities
+          description: Probability of each choice in criteria, keyed by choice name, from 0 to 1. Shows how likely the alternatives are; values sum to approximately 1.
+          examples:
+            - angry: 0.8
+              calm: 0.1
+              excited: 0.1
         score:
           type: number
           title: Score
           description: 'Expected score: the probability-weighted average of the rubric levels. May fall between integer levels.'
           examples:
             - 1.7
-        confidence:
-          type: number
-          title: Confidence
-          description: Confidence in the score, from 0 to 1. Higher values indicate greater certainty; use lower values to flag uncertain ratings for review.
-          examples:
-            - 0.9
         legend:
           additionalProperties:
+            x-accepts: string | object | array
             type: string
           type: object
           title: Legend
@@ -219,31 +443,24 @@ components:
             - '0': Can wait
               '1': Needs attention this week
               '2': Needs attention today
-        probabilities:
-          additionalProperties:
-            type: number
-          type: object
-          title: Probabilities
-          description: Probability of each score level, from 0 to 1, using the same keys as legend. Shows how likely the alternatives are; values sum to approximately 1.
+        box:
+          $ref: '#/components/schemas/BoxCoordinates'
+          description: The box's edges as fractions of image height and width, from 0 to 1. Each coordinate is the expected value of its edge's predicted position.
           examples:
-            - '0': 0.1
-              '1': 0.1
-              '2': 0.8
-        choice:
-          type: string
-          title: Choice
-          description: The name of the choice with the highest probability among the question's criteria.
-          examples:
-            - angry
+            - bottom: 0.66
+              left: 0.19
+              right: 0.68
+              top: 0.2
       type: object
       required:
-        - noul
         - type
-        - score
-        - confidence
-        - legend
-        - probabilities
+        - noul
         - choice
+        - confidence
+        - probabilities
+        - score
+        - legend
+        - box
       title: NoulAnswer
     Usage:
       properties:
@@ -274,7 +491,7 @@ components:
               - type: integer
           type: array
           title: Location
-          description: 'Path to the invalid value: the request location followed by field names and array indices.'
+          description: 'Path to the invalid value: the request location followed by field names and array indices. May be empty.'
           examples:
             - - body
               - questions
@@ -284,7 +501,7 @@ components:
         msg:
           type: string
           title: Message
-          description: Human-readable explanation of the validation failure.
+          description: Human-readable explanation of the validation failure. May be shortened with ….
           examples:
             - Field required
         type:
@@ -294,14 +511,15 @@ components:
           examples:
             - missing
         input:
+          type: string
           title: Input
-          description: The input value that failed validation.
+          description: Text preview of the rejected input. May be shortened with ….
           examples:
-            - type: score
+            - '{"type":"score"}'
         ctx:
           type: string
           title: Context
-          description: Additional context used to explain the validation failure. (opaque JSON object)
+          description: Additional context used to explain the validation failure. Entries may be omitted or shortened. (opaque JSON object)
           examples:
             - min_length: 1
       type: object
@@ -322,6 +540,7 @@ components:
           enum:
             - noul
         instructions:
+          x-accepts: string | object | array
           title: Instructions
           description: The yes/no question or statement to evaluate.
           examples:
@@ -337,6 +556,7 @@ components:
               'true': Unsolicited advertising
           properties:
             'true':
+              x-accepts: string | object | array
               title: 'True'
               description: What counts as a yes answer.
               examples:
@@ -344,6 +564,7 @@ components:
               type: string
               nullable: true
             'false':
+              x-accepts: string | object | array
               title: 'False'
               description: What counts as a no answer.
               examples:
@@ -354,10 +575,10 @@ components:
           title: NoulCriteria
           nullable: true
       type: object
-      title: NoulQuestion
-      description: A yes/no question or statement, answered with the probability of yes or true.
       required:
         - type
+      title: NoulQuestion
+      description: A yes/no question or statement, answered with the probability of yes or true.
     ChoiceQuestion:
       properties:
         type:
@@ -369,6 +590,7 @@ components:
           enum:
             - choice
         instructions:
+          x-accepts: string | object | array
           title: Instructions
           description: What the model should decide when choosing an option.
           examples:
@@ -377,9 +599,12 @@ components:
           nullable: true
         criteria:
           additionalProperties:
+            x-accepts: string | object | array
             type: string
             nullable: true
           type: object
+          minProperties: 1
+          maxProperties: 255
           title: Criteria
           description: Choice names and descriptions of when each applies. A choice without a description is interpreted by its name alone.
           examples:
@@ -388,8 +613,8 @@ components:
               excited: An enthusiastic or eager message
       type: object
       required:
-        - criteria
         - type
+        - criteria
       title: ChoiceQuestion
       description: A question that selects one option from the choices you define.
     ScoreQuestion:
@@ -403,6 +628,7 @@ components:
           enum:
             - score
         instructions:
+          x-accepts: string | object | array
           title: Instructions
           description: What the model should rate.
           examples:
@@ -411,9 +637,11 @@ components:
           nullable: true
         criteria:
           items:
+            x-accepts: string | object | array
             type: string
           type: array
           minItems: 1
+          maxItems: 10
           title: Criteria
           description: Ordered descriptions of the score levels. Each description's position determines its score, starting at zero.
           examples:
@@ -422,10 +650,29 @@ components:
               - Needs attention today
       type: object
       required:
-        - criteria
         - type
+        - criteria
       title: ScoreQuestion
       description: A question that assigns a score using an ordered rubric.
+    BoxQuestion:
+      properties:
+        type:
+          type: string
+          title: Type
+          description: Identifies a box question.
+          enum:
+            - box
+        instructions:
+          x-accepts: string | object | array
+          title: Instructions
+          description: What to locate in the image.
+          type: string
+          nullable: true
+      type: object
+      required:
+        - type
+      title: BoxQuestion
+      description: 'A question that locates what its instructions describe in the request''s image. Requests with box questions must send the header TypeSafe-Danger-Zone-Images: true.'
     NoulAnswer:
       properties:
         type:
@@ -444,61 +691,10 @@ components:
             - 0.98
       type: object
       required:
-        - noul
         - type
+        - noul
       title: NoulAnswer
       description: The probability of a yes answer or a true statement.
-    ScoreAnswer:
-      properties:
-        type:
-          type: string
-          title: Type
-          description: Identifies a rating against the requested score levels.
-          examples:
-            - score
-          enum:
-            - score
-        score:
-          type: number
-          title: Score
-          description: 'Expected score: the probability-weighted average of the rubric levels. May fall between integer levels.'
-          examples:
-            - 1.7
-        confidence:
-          type: number
-          title: Confidence
-          description: Confidence in the score, from 0 to 1. Higher values indicate greater certainty; use lower values to flag uncertain ratings for review.
-          examples:
-            - 0.9
-        legend:
-          additionalProperties:
-            type: string
-          type: object
-          title: Legend
-          description: The requested criteria mapped to their score levels, so you can interpret the score.
-          examples:
-            - '0': Can wait
-              '1': Needs attention this week
-              '2': Needs attention today
-        probabilities:
-          additionalProperties:
-            type: number
-          type: object
-          title: Probabilities
-          description: Probability of each score level, from 0 to 1, using the same keys as legend. Shows how likely the alternatives are; values sum to approximately 1.
-          examples:
-            - '0': 0.1
-              '1': 0.1
-              '2': 0.8
-      type: object
-      required:
-        - score
-        - confidence
-        - legend
-        - probabilities
-        - type
-      title: ScoreAnswer
-      description: An expected score with its rubric, confidence, and score-level probabilities.
     ChoiceAnswer:
       properties:
         type:
@@ -533,15 +729,101 @@ components:
               excited: 0.1
       type: object
       required:
+        - type
         - choice
         - confidence
         - probabilities
-        - type
       title: ChoiceAnswer
       description: The selected choice, confidence, and probabilities for a choice question.
+    ScoreAnswer:
+      properties:
+        type:
+          type: string
+          title: Type
+          description: Identifies a rating against the requested score levels.
+          examples:
+            - score
+          enum:
+            - score
+        score:
+          type: number
+          title: Score
+          description: 'Expected score: the probability-weighted average of the rubric levels. May fall between integer levels.'
+          examples:
+            - 1.7
+        confidence:
+          type: number
+          title: Confidence
+          description: Confidence in the score, from 0 to 1. Higher values indicate greater certainty; use lower values to flag uncertain ratings for review.
+          examples:
+            - 0.9
+        legend:
+          additionalProperties:
+            x-accepts: string | object | array
+            type: string
+          type: object
+          title: Legend
+          description: The requested criteria mapped to their score levels, so you can interpret the score.
+          examples:
+            - '0': Can wait
+              '1': Needs attention this week
+              '2': Needs attention today
+        probabilities:
+          additionalProperties:
+            type: number
+          type: object
+          title: Probabilities
+          description: Probability of each score level, from 0 to 1, using the same keys as legend. Shows how likely the alternatives are; values sum to approximately 1.
+          examples:
+            - '0': 0.1
+              '1': 0.1
+              '2': 0.8
+      type: object
+      required:
+        - type
+        - score
+        - confidence
+        - legend
+        - probabilities
+      title: ScoreAnswer
+      description: An expected score with its rubric, confidence, and score-level probabilities.
+    BoxAnswer:
+      properties:
+        type:
+          type: string
+          title: Type
+          description: Identifies a box answer.
+          examples:
+            - box
+          enum:
+            - box
+        box:
+          $ref: '#/components/schemas/BoxCoordinates'
+          description: The box's edges as fractions of image height and width, from 0 to 1. Each coordinate is the expected value of its edge's predicted position.
+          examples:
+            - bottom: 0.66
+              left: 0.19
+              right: 0.68
+              top: 0.2
+        confidence:
+          title: Confidence
+          description: Confidence for the given box, from 0 to 1, with 1 being more confident. Null when the model does not provide confidence.
+          examples:
+            - null
+            - 0.9
+          type: number
+          nullable: true
+      type: object
+      required:
+        - type
+        - box
+        - confidence
+      title: BoxAnswer
+      description: A located box with normalized edge coordinates and confidence.
     NoulCriteria:
       properties:
         'true':
+          x-accepts: string | object | array
           title: 'True'
           description: What counts as a yes answer.
           examples:
@@ -549,6 +831,7 @@ components:
           type: string
           nullable: true
         'false':
+          x-accepts: string | object | array
           title: 'False'
           description: What counts as a no answer.
           examples:
@@ -558,6 +841,40 @@ components:
       type: object
       title: NoulCriteria
       description: Criteria defining what counts as a yes or no answer.
+    BoxCoordinates:
+      properties:
+        top:
+          type: number
+          title: Top
+          description: Top edge of the box, as a fraction of image height from the top (0-1).
+          examples:
+            - 0.2
+        bottom:
+          type: number
+          title: Bottom
+          description: Bottom edge of the box, as a fraction of image height from the top (0-1).
+          examples:
+            - 0.66
+        left:
+          type: number
+          title: Left
+          description: Left edge of the box, as a fraction of image width from the left (0-1).
+          examples:
+            - 0.19
+        right:
+          type: number
+          title: Right
+          description: Right edge of the box, as a fraction of image width from the left (0-1).
+          examples:
+            - 0.68
+      type: object
+      required:
+        - top
+        - bottom
+        - left
+        - right
+      title: BoxCoordinates
+      description: Normalized box edges. Vertical coordinates are measured from the top of the image; horizontal coordinates are measured from the left.
   x-stackQL-resources:
     evaluations:
       id: typesafe.systemone.evaluations
@@ -573,6 +890,21 @@ components:
           response:
             mediaType: application/json
             openAPIDocKey: '200'
+          request:
+            transform:
+              type: golang_template_json_v0.3.0
+              body: |-
+                {{- $sep := "" -}}
+                {
+                {{- range $key, $value := . -}}
+                {{- $json := "" -}}
+                {{- if eq $key "state" -}}
+                {{- $json = getRegexpFirstMatch (printf "%v" $value) `^(?:\s*(\{(?:[\s{}\[\]:,]|"(?:[^"\\\x00-\x1f]|\\.)*"|-?[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?|true|false|null)*\}|\[(?:[\s{}\[\]:,]|"(?:[^"\\\x00-\x1f]|\\.)*"|-?[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?|true|false|null)*\])\s*$)?` -}}
+                {{- end -}}
+                {{- $sep }}{{ toJson $key }}:{{ if $json }}{{ $json }}{{ else }}{{ toJson $value }}{{ end -}}
+                {{- $sep = "," -}}
+                {{- end -}}
+                }
       sqlVerbs:
         select:
           - $ref: '#/components/x-stackQL-resources/evaluations/methods/evaluate'

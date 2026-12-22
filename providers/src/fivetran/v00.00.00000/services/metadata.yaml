@@ -1,9 +1,38 @@
 openapi: 3.0.1
 info:
   title: Fivetran Connector Metadata API
-  description: Connector types and their configuration metadata.
+  description: Connector and log service types and their configuration metadata, and the public API health check.
   version: v1
 paths:
+  /check:
+    get:
+      tags:
+        - Public Endpoints
+      summary: Check API Health
+      description: Returns the health status of the Fivetran API. This endpoint does not require authentication.
+      operationId: health_check
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                required:
+                  - code
+                  - data
+                properties:
+                  code:
+                    type: string
+                    description: Response status code
+                    example: Success
+                  message:
+                    type: string
+                    description: Response status text
+                    example: Operation performed successfully
+                  data:
+                    $ref: '#/components/schemas/HealthCheckResponse'
+                type: object
+      security: []
   /public/connector-types:
     get:
       tags:
@@ -36,6 +65,101 @@ paths:
                       $ref: '#/components/schemas/MetadataResponse'
                 type: object
       security: []
+  /v1/metadata/log-service-types:
+    get:
+      tags:
+        - Log Service Metadata
+      summary: Retrieve Log Service Types
+      description: Returns all log service types that can be created via API within your Fivetran account. The metadata includes the proper log service name ('Datadog' instead of 'datadog_log'), the log service icon, and links to Fivetran resources.
+      operationId: metadata_log_services
+      parameters:
+        - name: cursor
+          in: query
+          description: Paging cursor, [read more about pagination](https://fivetran.com/docs/rest-api/pagination)
+          required: false
+          schema:
+            type: string
+            example: cursor_value
+          example: cursor_value
+        - name: limit
+          in: query
+          description: Number of records to fetch per page. Accepts a number in the range 1..1000; the default value is 100.
+          required: false
+          schema:
+            type: integer
+            format: int32
+            example: 100
+          example: 100
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                required:
+                  - code
+                  - data
+                properties:
+                  code:
+                    type: string
+                    description: Response status code
+                    example: Success
+                  message:
+                    type: string
+                    description: Response status text
+                    example: Log service types list retrieved successfully
+                  data:
+                    required:
+                      - items
+                    properties:
+                      items:
+                        type: array
+                        description: The collection of returned items
+                        items:
+                          $ref: '#/components/schemas/LogServiceMetadataResponseShort'
+                      next_cursor:
+                        type: string
+                        description: The value of the cursor parameter for the next page
+                        example: cursor_value
+                    type: object
+                type: object
+  /v1/metadata/log-service-types/{service}:
+    get:
+      tags:
+        - Log Service Metadata
+      summary: Retrieve Log Service Type Metadata
+      description: Returns metadata of configuration parameters for a specified log service type.
+      operationId: metadata_log_service_config
+      parameters:
+        - name: service
+          in: path
+          description: The log service type identifier within the Fivetran system
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                required:
+                  - code
+                  - data
+                properties:
+                  code:
+                    type: string
+                    description: Response status code
+                    example: Success
+                  message:
+                    type: string
+                    description: Response status text
+                    example: Log service configuration retrieved successfully
+                  data:
+                    $ref: '#/components/schemas/LogServiceMetadataResponse'
+                type: object
+        '404':
+          description: Log service type not found
   /v1/metadata/connector-types:
     get:
       tags:
@@ -131,6 +255,17 @@ paths:
                 type: object
 components:
   schemas:
+    HealthCheckResponse:
+      type: object
+      properties:
+        version:
+          type: string
+          description: The version of the Fivetran API that is currently running.
+          example: 7ffb27dfe27f
+        config:
+          type: string
+          description: The name of the environment that the Fivetran API is running in.
+          example: production
     MetadataResponse:
       required:
         - id
@@ -189,7 +324,7 @@ components:
         icon_url:
           type: string
           description: The icon resource URL
-          example: https://fivetran.com/integrations/google_ads/resources/google-ads.png
+          example: https://fivetran.com/integrations/google_ads/resources/google-ads.svg
         link_to_docs:
           type: string
           description: The link to the connector documentation
@@ -221,9 +356,118 @@ components:
           type: string
           description: The date (yyyy-MM-dd) the connector status was updated to the current availability status
           format: date-time
+        supports_schema_reload:
+          type: boolean
         external_secrets_keys_config:
           type: string
           description: (opaque JSON object)
+    LogServiceMetadataResponseShort:
+      required:
+        - id
+        - name
+        - type
+      type: object
+      properties:
+        id:
+          type: string
+          description: The log service type identifier within the Fivetran system
+          example: datadog_log
+        name:
+          type: string
+          description: The log service name within the Fivetran system
+          example: Datadog
+        type:
+          type: string
+          description: The log service type
+          example: Log
+          enum:
+            - Log
+        description:
+          type: string
+          description: The description characterizing the purpose of the log service
+          example: Datadog is a monitoring and analytics platform
+        icons:
+          type: array
+          description: The set of additional icon resource URLs in different formats (.svg, .png). Updating this list is not a breaking change. The set of icon URLs or the icons themselves may be changed
+          items:
+            type: string
+        icon_url:
+          type: string
+          description: The icon resource URL
+          example: https://fivetran.com/integrations/datadog_log/resources/datadog.png
+        link_to_docs:
+          type: string
+          description: The link to the log service documentation
+          example: https://fivetran.com/docs/logs/datadog
+        service_status:
+          type: string
+          description: The current availability status of the log service
+          example: general_availability
+          enum:
+            - general_availability
+            - beta
+            - private_preview
+            - sunset
+            - development
+        service_status_updated_at:
+          type: string
+          description: The date (yyyy-MM-dd) the log service status was updated to the current availability status
+          format: date-time
+    LogServiceMetadataResponse:
+      required:
+        - id
+        - name
+        - type
+      type: object
+      properties:
+        id:
+          type: string
+          description: The log service type identifier within the Fivetran system
+          example: datadog_log
+        name:
+          type: string
+          description: The log service name within the Fivetran system
+          example: Datadog
+        type:
+          type: string
+          description: The log service type
+          example: Log
+          enum:
+            - Log
+        description:
+          type: string
+          description: The description characterizing the purpose of the log service
+          example: Datadog is a monitoring and analytics platform
+        icons:
+          type: array
+          description: The set of additional icon resource URLs in different formats (.svg, .png). Updating this list is not a breaking change. The set of icon URLs or the icons themselves may be changed
+          items:
+            type: string
+        config:
+          type: string
+          description: Metadata for configuration fields. Returned only by the endpoint for a specified log service type (opaque JSON object)
+        icon_url:
+          type: string
+          description: The icon resource URL
+          example: https://fivetran.com/integrations/datadog_log/resources/datadog.png
+        link_to_docs:
+          type: string
+          description: The link to the log service documentation
+          example: https://fivetran.com/docs/logs/datadog
+        service_status:
+          type: string
+          description: The current availability status of the log service
+          example: general_availability
+          enum:
+            - general_availability
+            - beta
+            - private_preview
+            - sunset
+            - development
+        service_status_updated_at:
+          type: string
+          description: The date (yyyy-MM-dd) the log service status was updated to the current availability status
+          format: date-time
     MetadataResponseShort:
       required:
         - id
@@ -276,7 +520,7 @@ components:
         icon_url:
           type: string
           description: The icon resource URL
-          example: https://fivetran.com/integrations/google_ads/resources/google-ads.png
+          example: https://fivetran.com/integrations/google_ads/resources/google-ads.svg
         link_to_docs:
           type: string
           description: The link to the connector documentation
@@ -308,6 +552,8 @@ components:
           type: string
           description: The date (yyyy-MM-dd) the connector status was updated to the current availability status
           format: date-time
+        supports_schema_reload:
+          type: boolean
     Feature:
       type: object
       properties:
@@ -333,6 +579,25 @@ components:
           description: Additional information about the feature support of a specific connector
           example: ...
   x-stackQL-resources:
+    api_health:
+      id: fivetran.metadata.api_health
+      name: api_health
+      title: Api Health
+      methods:
+        get:
+          operation:
+            $ref: '#/paths/~1check/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.data
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/api_health/methods/get'
+        insert: []
+        update: []
+        delete: []
+        replace: []
     public_connector_types:
       id: fivetran.metadata.public_connector_types
       name: public_connector_types
@@ -348,6 +613,33 @@ components:
       sqlVerbs:
         select:
           - $ref: '#/components/x-stackQL-resources/public_connector_types/methods/list'
+        insert: []
+        update: []
+        delete: []
+        replace: []
+    log_service_types:
+      id: fivetran.metadata.log_service_types
+      name: log_service_types
+      title: Log Service Types
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1v1~1metadata~1log-service-types/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.data.items
+        get:
+          operation:
+            $ref: '#/paths/~1v1~1metadata~1log-service-types~1{service}/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.data
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/log_service_types/methods/get'
+          - $ref: '#/components/x-stackQL-resources/log_service_types/methods/list'
         insert: []
         update: []
         delete: []

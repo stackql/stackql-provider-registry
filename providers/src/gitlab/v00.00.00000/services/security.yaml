@@ -8,8 +8,12 @@ servers:
     variables:
       host:
         default: gitlab.com
-        description: 'GitLab host, with an optional port (default gitlab.com). Resolved from the GITLAB_HOST environment variable when it is set (x-stackQL-envVar); a WHERE host value always takes precedence. Self-managed instances: the provider is generated from the gitlab.com schema, so older instances may reject fields they do not serve.'
+        description: 'GitLab host, with an optional port (default gitlab.com). Resolved from the GITLAB_HOST environment variable when it is set (x-stackQL-envVar), otherwise gitlab.com (the x-stackQL-envVarSelector default); a WHERE host value always takes precedence. Self-managed instances: the provider is generated from the gitlab.com schema, so older instances may reject fields they do not serve.'
         x-stackQL-envVar: GITLAB_HOST
+        x-stackQL-envVarSelector:
+          default: gitlab.com
+          values:
+            gitlab.com: gitlab.com
 paths:
   /api/graphql?resource=dependency&method=get:
     post:
@@ -21,7 +25,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#querydependency
       x-stackQL-graphQL:
         id: gitlab.security.dependency.get
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.*
@@ -100,7 +104,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupapprovalpolicies
       x-stackQL-graphQL:
         id: gitlab.security.group_approval_policies.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.approvalPolicies.nodes[*]
@@ -112,7 +116,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
@@ -216,7 +220,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupcomplianceframeworks
       x-stackQL-graphQL:
         id: gitlab.security.group_compliance_frameworks.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.complianceFrameworks.nodes[*]
@@ -224,11 +228,11 @@ paths:
           strategy: page_info
           jsonPath: $.data.group.complianceFrameworks.pageInfo.endCursor
           terminateOnJsonPath: $.data.group.complianceFrameworks.pageInfo.hasNextPage
-        query: 'query { group(fullPath: "{{ .full_path }}") { complianceFrameworks(first: 100{{ .cursor }}{{ if .id }}, id: "{{ .id }}"{{ end }}{{ if .search }}, search: "{{ .search }}"{{ end }}{{ if .sort }}, sort: {{ .sort }}{{ end }}) { nodes { color default_: default description edit_path: editPath id name namespace_id: namespaceId updated_at: updatedAt } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { group(fullPath: "{{ .full_path }}") { complianceFrameworks(first: 100{{ .cursor }}{{ if .id }}, id: "{{ .id }}"{{ end }}{{ if .search }}, search: "{{ .search }}"{{ end }}{{ if .sort }}, sort: {{ .sort }}{{ end }}) { nodes { color default_: default description edit_path: editPath id name namespace_id: namespaceId updated_at: updatedAt namespace { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
@@ -302,6 +306,16 @@ paths:
                                     updated_at:
                                       type: string
                                       description: Timestamp of when the compliance framework was last updated.
+                                    namespace:
+                                      type: object
+                                      description: Namespace identity (id, full_path, name)
+                                      properties:
+                                        id:
+                                          type: string
+                                        full_path:
+                                          type: string
+                                        name:
+                                          type: string
                               pageInfo:
                                 type: object
                                 properties:
@@ -319,7 +333,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupdependencies
       x-stackQL-graphQL:
         id: gitlab.security.group_dependencies.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.dependencies.nodes[*]
@@ -327,15 +341,21 @@ paths:
           strategy: page_info
           jsonPath: $.data.group.dependencies.pageInfo.endCursor
           terminateOnJsonPath: $.data.group.dependencies.pageInfo.hasNextPage
-        query: 'query { group(fullPath: "{{ .full_path }}") { dependencies(first: 100{{ .cursor }}{{ if .sort }}, sort: {{ .sort }}{{ end }}) { nodes { id name packager reachability vulnerability_count: vulnerabilityCount } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { group(fullPath: "{{ .full_path }}") { dependencies(first: 100{{ .cursor }}{{ if .malware }}, malware: {{ .malware }}{{ end }}{{ if .sort }}, sort: {{ .sort }}{{ end }}) { nodes { id name packager reachability vulnerability_count: vulnerabilityCount } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
             type: string
+        - name: malware
+          in: query
+          required: false
+          description: 'Filter dependencies by malware status. Cannot be combined with `trackedRefsScope: ALL_REFS` or with `trackedRefIds` referring to a non-default-branch ref.'
+          schema:
+            type: boolean
         - name: sort
           in: query
           required: false
@@ -430,7 +450,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupprojectcompliancestandardsadherence
       x-stackQL-graphQL:
         id: gitlab.security.group_project_compliance_standards_adherence.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.projectComplianceStandardsAdherence.nodes[*]
@@ -442,7 +462,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
@@ -514,6 +534,92 @@ paths:
                                     type: boolean
                                   endCursor:
                                     type: string
+  /api/graphql?resource=group_project_compliance_violations&method=list:
+    post:
+      operationId: group_project_compliance_violations_list
+      summary: Compliance violations for the projects in a group and its subgroups.
+      description: Compliance violations for the projects in a group and its subgroups. Generated from the GitLab GraphQL schema field Group.projectComplianceViolations (connection of ProjectComplianceViolation nodes).
+      externalDocs:
+        description: 'GitLab GraphQL API reference: Group.projectComplianceViolations'
+        url: https://docs.gitlab.com/api/graphql/reference/#groupprojectcomplianceviolations
+      x-stackQL-graphQL:
+        id: gitlab.security.group_project_compliance_violations.list
+        url: https://{host}/api/graphql
+        httpVerb: POST
+        responseSelection:
+          jsonPath: $.data.group.projectComplianceViolations.nodes[*]
+        cursor:
+          strategy: page_info
+          jsonPath: $.data.group.projectComplianceViolations.pageInfo.endCursor
+          terminateOnJsonPath: $.data.group.projectComplianceViolations.pageInfo.hasNextPage
+        query: 'query { group(fullPath: "{{ .full_path }}") { projectComplianceViolations(first: 100{{ .cursor }}) { nodes { created_at: createdAt id name status web_url: webUrl project { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } } }'
+      x-stackql-protocol: graphql
+      parameters:
+        - name: full_path
+          in: path
+          required: true
+          description: Full path of the group, for example gitlab-org
+          schema:
+            type: string
+      responses:
+        '200':
+          description: GraphQL response envelope
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      group:
+                        type: object
+                        properties:
+                          projectComplianceViolations:
+                            type: object
+                            properties:
+                              nodes:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    created_at:
+                                      type: string
+                                      description: Timestamp when the violation was detected.
+                                    id:
+                                      type: string
+                                      description: Compliance violation ID.
+                                    name:
+                                      type: string
+                                      description: Name or title of the object.
+                                    status:
+                                      type: string
+                                      enum:
+                                        - DETECTED
+                                        - IN_REVIEW
+                                        - RESOLVED
+                                        - DISMISSED
+                                      description: Compliance violation status of the project.
+                                    web_url:
+                                      type: string
+                                      description: URL of the object.
+                                    project:
+                                      type: object
+                                      description: Project identity (id, full_path, name)
+                                      properties:
+                                        id:
+                                          type: string
+                                        full_path:
+                                          type: string
+                                        name:
+                                          type: string
+                              pageInfo:
+                                type: object
+                                properties:
+                                  hasNextPage:
+                                    type: boolean
+                                  endCursor:
+                                    type: string
   /api/graphql?resource=group_scan_execution_policies&method=list:
     post:
       operationId: group_scan_execution_policies_list
@@ -524,7 +630,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupscanexecutionpolicies
       x-stackQL-graphQL:
         id: gitlab.security.group_scan_execution_policies.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.scanExecutionPolicies.nodes[*]
@@ -536,7 +642,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
@@ -621,7 +727,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupsecuritypolicyprojectsuggestions
       x-stackQL-graphQL:
         id: gitlab.security.group_security_policy_project_suggestions.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.securityPolicyProjectSuggestions.nodes[*]
@@ -629,11 +735,11 @@ paths:
           strategy: page_info
           jsonPath: $.data.group.securityPolicyProjectSuggestions.pageInfo.endCursor
           terminateOnJsonPath: $.data.group.securityPolicyProjectSuggestions.pageInfo.hasNextPage
-        query: 'query { group(fullPath: "{{ .full_path }}") { securityPolicyProjectSuggestions(first: 100{{ .cursor }}, search: "{{ .search }}"{{ if .only_linked }}, onlyLinked: {{ .only_linked }}{{ end }}) { nodes { actual_repository_size_limit: actualRepositorySizeLimit admin_edit_path: adminEditPath admin_show_path: adminShowPath allow_merge_on_skipped_pipeline: allowMergeOnSkippedPipeline allows_multiple_merge_request_assignees: allowsMultipleMergeRequestAssignees allows_multiple_merge_request_reviewers: allowsMultipleMergeRequestReviewers archived autoclose_referenced_issues: autocloseReferencedIssues avatar_url: avatarUrl ci_config_path_or_default: ciConfigPathOrDefault container_registry_enabled: containerRegistryEnabled container_scanning_for_registry_enabled: containerScanningForRegistryEnabled created_at: createdAt description edit_path: editPath forks_count: forksCount full_path: fullPath has_jira_vulnerability_issue_creation_enabled: hasJiraVulnerabilityIssueCreationEnabled http_url_to_repo: httpUrlToRepo id import_status: importStatus is_forked: isForked issues_enabled: issuesEnabled jira_import_status: jiraImportStatus jobs_enabled: jobsEnabled last_activity_at: lastActivityAt lfs_enabled: lfsEnabled merge_commit_template: mergeCommitTemplate merge_request_title_regex: mergeRequestTitleRegex merge_request_title_regex_description: mergeRequestTitleRegexDescription merge_requests_disable_committers_approval: mergeRequestsDisableCommittersApproval merge_requests_enabled: mergeRequestsEnabled merge_requests_ff_only_enabled: mergeRequestsFfOnlyEnabled name name_with_namespace: nameWithNamespace only_allow_merge_if_all_discussions_are_resolved: onlyAllowMergeIfAllDiscussionsAreResolved only_allow_merge_if_all_status_checks_passed: onlyAllowMergeIfAllStatusChecksPassed only_allow_merge_if_pipeline_succeeds: onlyAllowMergeIfPipelineSucceeds open_issues_count: openIssuesCount open_merge_requests_count: openMergeRequestsCount pages_force_https: pagesForceHttps pages_use_unique_domain: pagesUseUniqueDomain path pre_receive_secret_detection_enabled: preReceiveSecretDetectionEnabled prevent_merge_without_jira_issue_enabled: preventMergeWithoutJiraIssueEnabled printing_merge_request_link_enabled: printingMergeRequestLinkEnabled public_jobs: publicJobs remove_source_branch_after_merge: removeSourceBranchAfterMerge repository_size_excess: repositorySizeExcess request_access_enabled: requestAccessEnabled secret_push_protection_enabled: secretPushProtectionEnabled security_configuration_path: securityConfigurationPath security_dashboard_path: securityDashboardPath service_desk_address: serviceDeskAddress service_desk_enabled: serviceDeskEnabled shared_runners_enabled: sharedRunnersEnabled snippets_enabled: snippetsEnabled squash_commit_template: squashCommitTemplate squash_read_only: squashReadOnly ssh_url_to_repo: sshUrlToRepo star_count: starCount suggestion_commit_message: suggestionCommitMessage topics updated_at: updatedAt visibility web_path: webPath web_url: webUrl wiki_enabled: wikiEnabled namespace { id full_path: fullPath name } group_: group { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { group(fullPath: "{{ .full_path }}") { securityPolicyProjectSuggestions(first: 100{{ .cursor }}, search: "{{ .search }}"{{ if .only_linked }}, onlyLinked: {{ .only_linked }}{{ end }}) { nodes { actual_repository_size_limit: actualRepositorySizeLimit admin_edit_path: adminEditPath admin_show_path: adminShowPath allow_merge_on_skipped_pipeline: allowMergeOnSkippedPipeline allows_multiple_merge_request_assignees: allowsMultipleMergeRequestAssignees allows_multiple_merge_request_reviewers: allowsMultipleMergeRequestReviewers archived autoclose_referenced_issues: autocloseReferencedIssues avatar_url: avatarUrl ci_config_path_or_default: ciConfigPathOrDefault container_registry_enabled: containerRegistryEnabled container_scanning_for_registry_enabled: containerScanningForRegistryEnabled created_at: createdAt description edit_path: editPath forks_count: forksCount full_path: fullPath has_jira_vulnerability_issue_creation_enabled: hasJiraVulnerabilityIssueCreationEnabled http_url_to_repo: httpUrlToRepo id import_status: importStatus is_forked: isForked issues_enabled: issuesEnabled jira_import_status: jiraImportStatus jobs_enabled: jobsEnabled last_activity_at: lastActivityAt lfs_enabled: lfsEnabled merge_commit_template: mergeCommitTemplate merge_request_title_regex: mergeRequestTitleRegex merge_request_title_regex_description: mergeRequestTitleRegexDescription merge_requests_default_target_self: mergeRequestsDefaultTargetSelf merge_requests_disable_committers_approval: mergeRequestsDisableCommittersApproval merge_requests_enabled: mergeRequestsEnabled merge_requests_ff_only_enabled: mergeRequestsFfOnlyEnabled name name_with_namespace: nameWithNamespace only_allow_merge_if_all_discussions_are_resolved: onlyAllowMergeIfAllDiscussionsAreResolved only_allow_merge_if_all_status_checks_passed: onlyAllowMergeIfAllStatusChecksPassed only_allow_merge_if_pipeline_succeeds: onlyAllowMergeIfPipelineSucceeds open_issues_count: openIssuesCount open_merge_requests_count: openMergeRequestsCount pages_force_https: pagesForceHttps pages_use_unique_domain: pagesUseUniqueDomain path pre_receive_secret_detection_enabled: preReceiveSecretDetectionEnabled prevent_merge_without_jira_issue_enabled: preventMergeWithoutJiraIssueEnabled printing_merge_request_link_enabled: printingMergeRequestLinkEnabled public_jobs: publicJobs remove_source_branch_after_merge: removeSourceBranchAfterMerge repository_size_excess: repositorySizeExcess request_access_enabled: requestAccessEnabled secret_push_protection_enabled: secretPushProtectionEnabled security_configuration_path: securityConfigurationPath security_dashboard_path: securityDashboardPath security_policy_pipeline_must_succeed: securityPolicyPipelineMustSucceed service_desk_address: serviceDeskAddress service_desk_enabled: serviceDeskEnabled shared_runners_enabled: sharedRunnersEnabled snippets_enabled: snippetsEnabled squash_commit_template: squashCommitTemplate squash_read_only: squashReadOnly ssh_url_to_repo: sshUrlToRepo star_count: starCount suggestion_commit_message: suggestionCommitMessage topics updated_at: updatedAt visibility web_path: webPath web_url: webUrl wiki_enabled: wikiEnabled namespace { id full_path: fullPath name } group_: group { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
@@ -701,7 +807,7 @@ paths:
                                       description: Avatar URL of the project.
                                     ci_config_path_or_default:
                                       type: string
-                                      description: Path of the CI configuration file.
+                                      description: Path of the CI configuration file. Returns an empty string if the user does not have permission to read the repository.
                                     container_registry_enabled:
                                       type: boolean
                                       description: Indicates if Container registry is enabled for the current user
@@ -762,6 +868,9 @@ paths:
                                     merge_request_title_regex_description:
                                       type: string
                                       description: Description of the regex used to validate the title of merge requests.
+                                    merge_requests_default_target_self:
+                                      type: boolean
+                                      description: Indicates if merge requests of a forked project target the fork itself by default instead of the upstream project.
                                     merge_requests_disable_committers_approval:
                                       type: boolean
                                       description: Indicates that committers of the given merge request cannot approve.
@@ -831,6 +940,9 @@ paths:
                                     security_dashboard_path:
                                       type: string
                                       description: Path to project's security dashboard.
+                                    security_policy_pipeline_must_succeed:
+                                      type: boolean
+                                      description: Indicates that all security policy pipelines must succeed before merge requests can be merged. Introduced in GitLab 18.11.
                                     service_desk_address:
                                       type: string
                                       description: E-mail address of the Service Desk.
@@ -915,17 +1027,17 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupsecuritypolicyproject
       x-stackQL-graphQL:
         id: gitlab.security.group_security_policy_project.get
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.*
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { group(fullPath: "{{ .full_path }}") { securityPolicyProject { actual_repository_size_limit: actualRepositorySizeLimit admin_edit_path: adminEditPath admin_show_path: adminShowPath allow_merge_on_skipped_pipeline: allowMergeOnSkippedPipeline allows_multiple_merge_request_assignees: allowsMultipleMergeRequestAssignees allows_multiple_merge_request_reviewers: allowsMultipleMergeRequestReviewers archived autoclose_referenced_issues: autocloseReferencedIssues avatar_url: avatarUrl ci_config_path_or_default: ciConfigPathOrDefault container_registry_enabled: containerRegistryEnabled container_scanning_for_registry_enabled: containerScanningForRegistryEnabled created_at: createdAt description edit_path: editPath forks_count: forksCount full_path: fullPath has_jira_vulnerability_issue_creation_enabled: hasJiraVulnerabilityIssueCreationEnabled http_url_to_repo: httpUrlToRepo id import_status: importStatus is_forked: isForked issues_enabled: issuesEnabled jira_import_status: jiraImportStatus jobs_enabled: jobsEnabled last_activity_at: lastActivityAt lfs_enabled: lfsEnabled merge_commit_template: mergeCommitTemplate merge_request_title_regex: mergeRequestTitleRegex merge_request_title_regex_description: mergeRequestTitleRegexDescription merge_requests_disable_committers_approval: mergeRequestsDisableCommittersApproval merge_requests_enabled: mergeRequestsEnabled merge_requests_ff_only_enabled: mergeRequestsFfOnlyEnabled name name_with_namespace: nameWithNamespace only_allow_merge_if_all_discussions_are_resolved: onlyAllowMergeIfAllDiscussionsAreResolved only_allow_merge_if_all_status_checks_passed: onlyAllowMergeIfAllStatusChecksPassed only_allow_merge_if_pipeline_succeeds: onlyAllowMergeIfPipelineSucceeds open_issues_count: openIssuesCount open_merge_requests_count: openMergeRequestsCount pages_force_https: pagesForceHttps pages_use_unique_domain: pagesUseUniqueDomain path pre_receive_secret_detection_enabled: preReceiveSecretDetectionEnabled prevent_merge_without_jira_issue_enabled: preventMergeWithoutJiraIssueEnabled printing_merge_request_link_enabled: printingMergeRequestLinkEnabled public_jobs: publicJobs remove_source_branch_after_merge: removeSourceBranchAfterMerge repository_size_excess: repositorySizeExcess request_access_enabled: requestAccessEnabled secret_push_protection_enabled: secretPushProtectionEnabled security_configuration_path: securityConfigurationPath security_dashboard_path: securityDashboardPath service_desk_address: serviceDeskAddress service_desk_enabled: serviceDeskEnabled shared_runners_enabled: sharedRunnersEnabled snippets_enabled: snippetsEnabled squash_commit_template: squashCommitTemplate squash_read_only: squashReadOnly ssh_url_to_repo: sshUrlToRepo star_count: starCount suggestion_commit_message: suggestionCommitMessage topics updated_at: updatedAt visibility web_path: webPath web_url: webUrl wiki_enabled: wikiEnabled namespace { id full_path: fullPath name } group_: group { id full_path: fullPath name } } } }'
+        query: 'query { group(fullPath: "{{ .full_path }}") { securityPolicyProject { actual_repository_size_limit: actualRepositorySizeLimit admin_edit_path: adminEditPath admin_show_path: adminShowPath allow_merge_on_skipped_pipeline: allowMergeOnSkippedPipeline allows_multiple_merge_request_assignees: allowsMultipleMergeRequestAssignees allows_multiple_merge_request_reviewers: allowsMultipleMergeRequestReviewers archived autoclose_referenced_issues: autocloseReferencedIssues avatar_url: avatarUrl ci_config_path_or_default: ciConfigPathOrDefault container_registry_enabled: containerRegistryEnabled container_scanning_for_registry_enabled: containerScanningForRegistryEnabled created_at: createdAt description edit_path: editPath forks_count: forksCount full_path: fullPath has_jira_vulnerability_issue_creation_enabled: hasJiraVulnerabilityIssueCreationEnabled http_url_to_repo: httpUrlToRepo id import_status: importStatus is_forked: isForked issues_enabled: issuesEnabled jira_import_status: jiraImportStatus jobs_enabled: jobsEnabled last_activity_at: lastActivityAt lfs_enabled: lfsEnabled merge_commit_template: mergeCommitTemplate merge_request_title_regex: mergeRequestTitleRegex merge_request_title_regex_description: mergeRequestTitleRegexDescription merge_requests_default_target_self: mergeRequestsDefaultTargetSelf merge_requests_disable_committers_approval: mergeRequestsDisableCommittersApproval merge_requests_enabled: mergeRequestsEnabled merge_requests_ff_only_enabled: mergeRequestsFfOnlyEnabled name name_with_namespace: nameWithNamespace only_allow_merge_if_all_discussions_are_resolved: onlyAllowMergeIfAllDiscussionsAreResolved only_allow_merge_if_all_status_checks_passed: onlyAllowMergeIfAllStatusChecksPassed only_allow_merge_if_pipeline_succeeds: onlyAllowMergeIfPipelineSucceeds open_issues_count: openIssuesCount open_merge_requests_count: openMergeRequestsCount pages_force_https: pagesForceHttps pages_use_unique_domain: pagesUseUniqueDomain path pre_receive_secret_detection_enabled: preReceiveSecretDetectionEnabled prevent_merge_without_jira_issue_enabled: preventMergeWithoutJiraIssueEnabled printing_merge_request_link_enabled: printingMergeRequestLinkEnabled public_jobs: publicJobs remove_source_branch_after_merge: removeSourceBranchAfterMerge repository_size_excess: repositorySizeExcess request_access_enabled: requestAccessEnabled secret_push_protection_enabled: secretPushProtectionEnabled security_configuration_path: securityConfigurationPath security_dashboard_path: securityDashboardPath security_policy_pipeline_must_succeed: securityPolicyPipelineMustSucceed service_desk_address: serviceDeskAddress service_desk_enabled: serviceDeskEnabled shared_runners_enabled: sharedRunnersEnabled snippets_enabled: snippetsEnabled squash_commit_template: squashCommitTemplate squash_read_only: squashReadOnly ssh_url_to_repo: sshUrlToRepo star_count: starCount suggestion_commit_message: suggestionCommitMessage topics updated_at: updatedAt visibility web_path: webPath web_url: webUrl wiki_enabled: wikiEnabled namespace { id full_path: fullPath name } group_: group { id full_path: fullPath name } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
@@ -976,7 +1088,7 @@ paths:
                                 description: Avatar URL of the project.
                               ci_config_path_or_default:
                                 type: string
-                                description: Path of the CI configuration file.
+                                description: Path of the CI configuration file. Returns an empty string if the user does not have permission to read the repository.
                               container_registry_enabled:
                                 type: boolean
                                 description: Indicates if Container registry is enabled for the current user
@@ -1037,6 +1149,9 @@ paths:
                               merge_request_title_regex_description:
                                 type: string
                                 description: Description of the regex used to validate the title of merge requests.
+                              merge_requests_default_target_self:
+                                type: boolean
+                                description: Indicates if merge requests of a forked project target the fork itself by default instead of the upstream project.
                               merge_requests_disable_committers_approval:
                                 type: boolean
                                 description: Indicates that committers of the given merge request cannot approve.
@@ -1106,6 +1221,9 @@ paths:
                               security_dashboard_path:
                                 type: string
                                 description: Path to project's security dashboard.
+                              security_policy_pipeline_must_succeed:
+                                type: boolean
+                                description: Indicates that all security policy pipelines must succeed before merge requests can be merged. Introduced in GitLab 18.11.
                               service_desk_address:
                                 type: string
                                 description: E-mail address of the Service Desk.
@@ -1183,7 +1301,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupvulnerabilitiescountbyday
       x-stackQL-graphQL:
         id: gitlab.security.group_vulnerabilities_count_by_day.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.vulnerabilitiesCountByDay.nodes[*]
@@ -1195,7 +1313,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
@@ -1275,7 +1393,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupvulnerabilities
       x-stackQL-graphQL:
         id: gitlab.security.group_vulnerabilities.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.vulnerabilities.nodes[*]
@@ -1283,11 +1401,11 @@ paths:
           strategy: page_info
           jsonPath: $.data.group.vulnerabilities.pageInfo.endCursor
           terminateOnJsonPath: $.data.group.vulnerabilities.pageInfo.hasNextPage
-        query: 'query { group(fullPath: "{{ .full_path }}") { vulnerabilities(first: 100{{ .cursor }}{{ if .has_ai_resolution }}, hasAiResolution: {{ .has_ai_resolution }}{{ end }}{{ if .has_issues }}, hasIssues: {{ .has_issues }}{{ end }}{{ if .has_merge_request }}, hasMergeRequest: {{ .has_merge_request }}{{ end }}{{ if .has_remediations }}, hasRemediations: {{ .has_remediations }}{{ end }}{{ if .has_resolution }}, hasResolution: {{ .has_resolution }}{{ end }}{{ if .identifier_name }}, identifierName: "{{ .identifier_name }}"{{ end }}{{ if .sort }}, sort: {{ .sort }}{{ end }}) { nodes { ai_resolution_available: aiResolutionAvailable ai_resolution_enabled: aiResolutionEnabled confirmed_at: confirmedAt description detected_at: detectedAt dismissal_reason: dismissalReason dismissed_at: dismissedAt false_positive: falsePositive has_remediations: hasRemediations id name present_on_default_branch: presentOnDefaultBranch removed_from_code: removedFromCode report_type: reportType resolved_at: resolvedAt resolved_on_default_branch: resolvedOnDefaultBranch severity solution state state_comment: stateComment title unverified updated_at: updatedAt user_notes_count: userNotesCount uuid vulnerability_path: vulnerabilityPath web_url: webUrl project { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { group(fullPath: "{{ .full_path }}") { vulnerabilities(first: 100{{ .cursor }}{{ if .has_ai_resolution }}, hasAiResolution: {{ .has_ai_resolution }}{{ end }}{{ if .has_issues }}, hasIssues: {{ .has_issues }}{{ end }}{{ if .has_merge_request }}, hasMergeRequest: {{ .has_merge_request }}{{ end }}{{ if .has_remediations }}, hasRemediations: {{ .has_remediations }}{{ end }}{{ if .has_resolution }}, hasResolution: {{ .has_resolution }}{{ end }}{{ if .identifier_name }}, identifierName: "{{ .identifier_name }}"{{ end }}{{ if .malware }}, malware: {{ .malware }}{{ end }}{{ if .sort }}, sort: {{ .sort }}{{ end }}) { nodes { ai_explanation_available: aiExplanationAvailable ai_resolution_available: aiResolutionAvailable ai_resolution_enabled: aiResolutionEnabled confirmed_at: confirmedAt description detected_at: detectedAt dismissal_reason: dismissalReason dismissed_at: dismissedAt due_date: dueDate false_positive: falsePositive has_remediations: hasRemediations id malware name present_on_default_branch: presentOnDefaultBranch removed_from_code: removedFromCode report_type: reportType resolved_at: resolvedAt resolved_on_default_branch: resolvedOnDefaultBranch severity solution state state_comment: stateComment title unverified updated_at: updatedAt user_notes_count: userNotesCount uuid vulnerability_path: vulnerabilityPath web_url: webUrl project { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
@@ -1328,6 +1446,12 @@ paths:
           description: Filter vulnerabilities by identifier name. Ignored when applied on instance security dashboard queries.
           schema:
             type: string
+        - name: malware
+          in: query
+          required: false
+          description: 'Filter vulnerabilities by malware status. When true, returns only malware vulnerabilities (identified by GLAM-* identifiers). When false, returns only non-malware vulnerabilities. To use this argument, you must have advanced search configured and advanced vulnerability management set up. Not supported on Instance Security Dashboard queries. Cannot be combined with `trackedRefsScope: ALL_REFS` or with `trackedRefIds` referring to a non-default-branch ref.'
+          schema:
+            type: boolean
         - name: sort
           in: query
           required: false
@@ -1361,6 +1485,9 @@ paths:
                                 items:
                                   type: object
                                   properties:
+                                    ai_explanation_available:
+                                      type: boolean
+                                      description: Indicates whether the type of vulnerability can be explained with AI.
                                     ai_resolution_available:
                                       type: boolean
                                       description: Indicates whether the type of vulnerability can be resolved with AI.
@@ -1388,6 +1515,9 @@ paths:
                                     dismissed_at:
                                       type: string
                                       description: Timestamp of when the vulnerability state was changed to dismissed.
+                                    due_date:
+                                      type: string
+                                      description: Vulnerability finding due date.
                                     false_positive:
                                       type: boolean
                                       description: Indicates whether the vulnerability is a false positive.
@@ -1397,6 +1527,9 @@ paths:
                                     id:
                                       type: string
                                       description: GraphQL ID of the vulnerability.
+                                    malware:
+                                      type: boolean
+                                      description: Indicates whether the vulnerability is associated with a malware package. Returns `true` if a malware package is identified. Returns `false` if the package is not a malware package.
                                     name:
                                       type: string
                                       description: Name or title of the object.
@@ -1499,7 +1632,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupvulnerabilitynamespacestatistic
       x-stackQL-graphQL:
         id: gitlab.security.group_vulnerability_namespace_statistic.get
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.*
@@ -1509,7 +1642,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
@@ -1568,7 +1701,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupvulnerabilityscanners
       x-stackQL-graphQL:
         id: gitlab.security.group_vulnerability_scanners.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.vulnerabilityScanners.nodes[*]
@@ -1576,11 +1709,11 @@ paths:
           strategy: page_info
           jsonPath: $.data.group.vulnerabilityScanners.pageInfo.endCursor
           terminateOnJsonPath: $.data.group.vulnerabilityScanners.pageInfo.hasNextPage
-        query: 'query { group(fullPath: "{{ .full_path }}") { vulnerabilityScanners(first: 100{{ .cursor }}) { nodes { external_id: externalId id name report_type: reportType report_type_humanized: reportTypeHumanized vendor } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { group(fullPath: "{{ .full_path }}") { vulnerabilityScanners(first: 100{{ .cursor }}) { nodes { external_id: externalId id is_gitlab_sbom_scanner: isGitlabSbomScanner name report_type: reportType report_type_humanized: reportTypeHumanized vendor } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
@@ -1613,6 +1746,9 @@ paths:
                                     id:
                                       type: string
                                       description: ID of the scanner.
+                                    is_gitlab_sbom_scanner:
+                                      type: boolean
+                                      description: Indicates whether the scanner is the GitLab SBOM vulnerability scanner, which checks SBOM components against security advisories.
                                     name:
                                       type: string
                                       description: Name of the vulnerability scanner.
@@ -1654,17 +1790,17 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupvulnerabilityseveritiescount
       x-stackQL-graphQL:
         id: gitlab.security.group_vulnerability_severities_count.get
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.*
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { group(fullPath: "{{ .full_path }}") { vulnerabilitySeveritiesCount{{ if or .capped .has_ai_resolution .has_issues .has_merge_request .has_remediations .has_resolution }}({{ if .capped }}, capped: {{ .capped }}{{ end }}{{ if .has_ai_resolution }}, hasAiResolution: {{ .has_ai_resolution }}{{ end }}{{ if .has_issues }}, hasIssues: {{ .has_issues }}{{ end }}{{ if .has_merge_request }}, hasMergeRequest: {{ .has_merge_request }}{{ end }}{{ if .has_remediations }}, hasRemediations: {{ .has_remediations }}{{ end }}{{ if .has_resolution }}, hasResolution: {{ .has_resolution }}{{ end }}){{ end }} { critical high info low medium unknown } } }'
+        query: 'query { group(fullPath: "{{ .full_path }}") { vulnerabilitySeveritiesCount{{ if or .capped .has_ai_resolution .has_issues .has_merge_request .has_remediations .has_resolution .malware }}({{ if .capped }}, capped: {{ .capped }}{{ end }}{{ if .has_ai_resolution }}, hasAiResolution: {{ .has_ai_resolution }}{{ end }}{{ if .has_issues }}, hasIssues: {{ .has_issues }}{{ end }}{{ if .has_merge_request }}, hasMergeRequest: {{ .has_merge_request }}{{ end }}{{ if .has_remediations }}, hasRemediations: {{ .has_remediations }}{{ end }}{{ if .has_resolution }}, hasResolution: {{ .has_resolution }}{{ end }}{{ if .malware }}, malware: {{ .malware }}{{ end }}){{ end }} { critical high info low medium unknown } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
@@ -1703,6 +1839,12 @@ paths:
           in: query
           required: false
           description: Filter vulnerabilities that do or do not have a resolution.
+          schema:
+            type: boolean
+        - name: malware
+          in: query
+          required: false
+          description: 'Filter vulnerabilities by malware status. When true, returns only malware vulnerabilities (identified by GLAM-* identifiers). When false, returns only non-malware vulnerabilities. To use this argument, you must have advanced search configured and advanced vulnerability management set up. Not supported on Instance Security Dashboard queries. Cannot be combined with `trackedRefsScope: ALL_REFS` or with `trackedRefIds` referring to a non-default-branch ref.'
           schema:
             type: boolean
       responses:
@@ -1750,7 +1892,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#querynamespacesecurityprojects
       x-stackQL-graphQL:
         id: gitlab.security.namespace_security_projects.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.namespaceSecurityProjects.nodes[*]
@@ -1758,7 +1900,7 @@ paths:
           strategy: page_info
           jsonPath: $.data.namespaceSecurityProjects.pageInfo.endCursor
           terminateOnJsonPath: $.data.namespaceSecurityProjects.pageInfo.hasNextPage
-        query: 'query { namespaceSecurityProjects(first: 100{{ .cursor }}, namespaceId: "{{ .namespace_id }}"{{ if .include_subgroups }}, includeSubgroups: {{ .include_subgroups }}{{ end }}{{ if .search }}, search: "{{ .search }}"{{ end }}) { nodes { actual_repository_size_limit: actualRepositorySizeLimit admin_edit_path: adminEditPath admin_show_path: adminShowPath allow_merge_on_skipped_pipeline: allowMergeOnSkippedPipeline allows_multiple_merge_request_assignees: allowsMultipleMergeRequestAssignees allows_multiple_merge_request_reviewers: allowsMultipleMergeRequestReviewers archived autoclose_referenced_issues: autocloseReferencedIssues avatar_url: avatarUrl ci_config_path_or_default: ciConfigPathOrDefault container_registry_enabled: containerRegistryEnabled container_scanning_for_registry_enabled: containerScanningForRegistryEnabled created_at: createdAt description edit_path: editPath forks_count: forksCount full_path: fullPath has_jira_vulnerability_issue_creation_enabled: hasJiraVulnerabilityIssueCreationEnabled http_url_to_repo: httpUrlToRepo id import_status: importStatus is_forked: isForked issues_enabled: issuesEnabled jira_import_status: jiraImportStatus jobs_enabled: jobsEnabled last_activity_at: lastActivityAt lfs_enabled: lfsEnabled merge_commit_template: mergeCommitTemplate merge_request_title_regex: mergeRequestTitleRegex merge_request_title_regex_description: mergeRequestTitleRegexDescription merge_requests_disable_committers_approval: mergeRequestsDisableCommittersApproval merge_requests_enabled: mergeRequestsEnabled merge_requests_ff_only_enabled: mergeRequestsFfOnlyEnabled name name_with_namespace: nameWithNamespace only_allow_merge_if_all_discussions_are_resolved: onlyAllowMergeIfAllDiscussionsAreResolved only_allow_merge_if_all_status_checks_passed: onlyAllowMergeIfAllStatusChecksPassed only_allow_merge_if_pipeline_succeeds: onlyAllowMergeIfPipelineSucceeds open_issues_count: openIssuesCount open_merge_requests_count: openMergeRequestsCount pages_force_https: pagesForceHttps pages_use_unique_domain: pagesUseUniqueDomain path pre_receive_secret_detection_enabled: preReceiveSecretDetectionEnabled prevent_merge_without_jira_issue_enabled: preventMergeWithoutJiraIssueEnabled printing_merge_request_link_enabled: printingMergeRequestLinkEnabled public_jobs: publicJobs remove_source_branch_after_merge: removeSourceBranchAfterMerge repository_size_excess: repositorySizeExcess request_access_enabled: requestAccessEnabled secret_push_protection_enabled: secretPushProtectionEnabled security_configuration_path: securityConfigurationPath security_dashboard_path: securityDashboardPath service_desk_address: serviceDeskAddress service_desk_enabled: serviceDeskEnabled shared_runners_enabled: sharedRunnersEnabled snippets_enabled: snippetsEnabled squash_commit_template: squashCommitTemplate squash_read_only: squashReadOnly ssh_url_to_repo: sshUrlToRepo star_count: starCount suggestion_commit_message: suggestionCommitMessage topics updated_at: updatedAt visibility web_path: webPath web_url: webUrl wiki_enabled: wikiEnabled namespace { id full_path: fullPath name } group_: group { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } }'
+        query: 'query { namespaceSecurityProjects(first: 100{{ .cursor }}, namespaceId: "{{ .namespace_id }}"{{ if .include_subgroups }}, includeSubgroups: {{ .include_subgroups }}{{ end }}{{ if .search }}, search: "{{ .search }}"{{ end }}) { nodes { actual_repository_size_limit: actualRepositorySizeLimit admin_edit_path: adminEditPath admin_show_path: adminShowPath allow_merge_on_skipped_pipeline: allowMergeOnSkippedPipeline allows_multiple_merge_request_assignees: allowsMultipleMergeRequestAssignees allows_multiple_merge_request_reviewers: allowsMultipleMergeRequestReviewers archived autoclose_referenced_issues: autocloseReferencedIssues avatar_url: avatarUrl ci_config_path_or_default: ciConfigPathOrDefault container_registry_enabled: containerRegistryEnabled container_scanning_for_registry_enabled: containerScanningForRegistryEnabled created_at: createdAt description edit_path: editPath forks_count: forksCount full_path: fullPath has_jira_vulnerability_issue_creation_enabled: hasJiraVulnerabilityIssueCreationEnabled http_url_to_repo: httpUrlToRepo id import_status: importStatus is_forked: isForked issues_enabled: issuesEnabled jira_import_status: jiraImportStatus jobs_enabled: jobsEnabled last_activity_at: lastActivityAt lfs_enabled: lfsEnabled merge_commit_template: mergeCommitTemplate merge_request_title_regex: mergeRequestTitleRegex merge_request_title_regex_description: mergeRequestTitleRegexDescription merge_requests_default_target_self: mergeRequestsDefaultTargetSelf merge_requests_disable_committers_approval: mergeRequestsDisableCommittersApproval merge_requests_enabled: mergeRequestsEnabled merge_requests_ff_only_enabled: mergeRequestsFfOnlyEnabled name name_with_namespace: nameWithNamespace only_allow_merge_if_all_discussions_are_resolved: onlyAllowMergeIfAllDiscussionsAreResolved only_allow_merge_if_all_status_checks_passed: onlyAllowMergeIfAllStatusChecksPassed only_allow_merge_if_pipeline_succeeds: onlyAllowMergeIfPipelineSucceeds open_issues_count: openIssuesCount open_merge_requests_count: openMergeRequestsCount pages_force_https: pagesForceHttps pages_use_unique_domain: pagesUseUniqueDomain path pre_receive_secret_detection_enabled: preReceiveSecretDetectionEnabled prevent_merge_without_jira_issue_enabled: preventMergeWithoutJiraIssueEnabled printing_merge_request_link_enabled: printingMergeRequestLinkEnabled public_jobs: publicJobs remove_source_branch_after_merge: removeSourceBranchAfterMerge repository_size_excess: repositorySizeExcess request_access_enabled: requestAccessEnabled secret_push_protection_enabled: secretPushProtectionEnabled security_configuration_path: securityConfigurationPath security_dashboard_path: securityDashboardPath security_policy_pipeline_must_succeed: securityPolicyPipelineMustSucceed service_desk_address: serviceDeskAddress service_desk_enabled: serviceDeskEnabled shared_runners_enabled: sharedRunnersEnabled snippets_enabled: snippetsEnabled squash_commit_template: squashCommitTemplate squash_read_only: squashReadOnly ssh_url_to_repo: sshUrlToRepo star_count: starCount suggestion_commit_message: suggestionCommitMessage topics updated_at: updatedAt visibility web_path: webPath web_url: webUrl wiki_enabled: wikiEnabled namespace { id full_path: fullPath name } group_: group { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: namespace_id
@@ -1827,7 +1969,7 @@ paths:
                                   description: Avatar URL of the project.
                                 ci_config_path_or_default:
                                   type: string
-                                  description: Path of the CI configuration file.
+                                  description: Path of the CI configuration file. Returns an empty string if the user does not have permission to read the repository.
                                 container_registry_enabled:
                                   type: boolean
                                   description: Indicates if Container registry is enabled for the current user
@@ -1888,6 +2030,9 @@ paths:
                                 merge_request_title_regex_description:
                                   type: string
                                   description: Description of the regex used to validate the title of merge requests.
+                                merge_requests_default_target_self:
+                                  type: boolean
+                                  description: Indicates if merge requests of a forked project target the fork itself by default instead of the upstream project.
                                 merge_requests_disable_committers_approval:
                                   type: boolean
                                   description: Indicates that committers of the given merge request cannot approve.
@@ -1957,6 +2102,9 @@ paths:
                                 security_dashboard_path:
                                   type: string
                                   description: Path to project's security dashboard.
+                                security_policy_pipeline_must_succeed:
+                                  type: boolean
+                                  description: Indicates that all security policy pipelines must succeed before merge requests can be merged. Introduced in GitLab 18.11.
                                 service_desk_address:
                                   type: string
                                   description: E-mail address of the Service Desk.
@@ -2041,7 +2189,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectapprovalpolicies
       x-stackQL-graphQL:
         id: gitlab.security.project_approval_policies.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.approvalPolicies.nodes[*]
@@ -2053,7 +2201,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -2157,7 +2305,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectcomplianceframeworks
       x-stackQL-graphQL:
         id: gitlab.security.project_compliance_frameworks.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.complianceFrameworks.nodes[*]
@@ -2165,11 +2313,11 @@ paths:
           strategy: page_info
           jsonPath: $.data.project.complianceFrameworks.pageInfo.endCursor
           terminateOnJsonPath: $.data.project.complianceFrameworks.pageInfo.hasNextPage
-        query: 'query { project(fullPath: "{{ .full_path }}") { complianceFrameworks(first: 100{{ .cursor }}{{ if .sort }}, sort: {{ .sort }}{{ end }}) { nodes { color default_: default description edit_path: editPath id name namespace_id: namespaceId updated_at: updatedAt } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { project(fullPath: "{{ .full_path }}") { complianceFrameworks(first: 100{{ .cursor }}{{ if .sort }}, sort: {{ .sort }}{{ end }}) { nodes { color default_: default description edit_path: editPath id name namespace_id: namespaceId updated_at: updatedAt namespace { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -2231,6 +2379,16 @@ paths:
                                     updated_at:
                                       type: string
                                       description: Timestamp of when the compliance framework was last updated.
+                                    namespace:
+                                      type: object
+                                      description: Namespace identity (id, full_path, name)
+                                      properties:
+                                        id:
+                                          type: string
+                                        full_path:
+                                          type: string
+                                        name:
+                                          type: string
                               pageInfo:
                                 type: object
                                 properties:
@@ -2248,7 +2406,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectcompliancestandardsadherence
       x-stackQL-graphQL:
         id: gitlab.security.project_compliance_standards_adherence.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.complianceStandardsAdherence.nodes[*]
@@ -2260,7 +2418,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -2342,7 +2500,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#queryprojectcomplianceviolation
       x-stackQL-graphQL:
         id: gitlab.security.project_compliance_violation.get
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.*
@@ -2411,7 +2569,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectcorpuses
       x-stackQL-graphQL:
         id: gitlab.security.project_corpuses.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.corpuses.nodes[*]
@@ -2423,7 +2581,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -2470,7 +2628,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectdastprofile
       x-stackQL-graphQL:
         id: gitlab.security.project_dast_profile.get
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.*
@@ -2480,7 +2638,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -2541,7 +2699,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectdastprofiles
       x-stackQL-graphQL:
         id: gitlab.security.project_dast_profiles.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.dastProfiles.nodes[*]
@@ -2553,7 +2711,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -2620,7 +2778,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectdastscannerprofiles
       x-stackQL-graphQL:
         id: gitlab.security.project_dast_scanner_profiles.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.dastScannerProfiles.nodes[*]
@@ -2632,7 +2790,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -2708,7 +2866,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectdastsiteprofile
       x-stackQL-graphQL:
         id: gitlab.security.project_dast_site_profile.get
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.*
@@ -2718,7 +2876,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -2819,7 +2977,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectdastsiteprofiles
       x-stackQL-graphQL:
         id: gitlab.security.project_dast_site_profiles.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.dastSiteProfiles.nodes[*]
@@ -2831,7 +2989,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -2938,7 +3096,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectdastsitevalidations
       x-stackQL-graphQL:
         id: gitlab.security.project_dast_site_validations.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.dastSiteValidations.nodes[*]
@@ -2950,7 +3108,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -3023,7 +3181,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectdependencies
       x-stackQL-graphQL:
         id: gitlab.security.project_dependencies.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.dependencies.nodes[*]
@@ -3031,15 +3189,21 @@ paths:
           strategy: page_info
           jsonPath: $.data.project.dependencies.pageInfo.endCursor
           terminateOnJsonPath: $.data.project.dependencies.pageInfo.hasNextPage
-        query: 'query { project(fullPath: "{{ .full_path }}") { dependencies(first: 100{{ .cursor }}{{ if .sort }}, sort: {{ .sort }}{{ end }}) { nodes { id name packager reachability vulnerability_count: vulnerabilityCount } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { project(fullPath: "{{ .full_path }}") { dependencies(first: 100{{ .cursor }}{{ if .malware }}, malware: {{ .malware }}{{ end }}{{ if .sort }}, sort: {{ .sort }}{{ end }}) { nodes { id name packager reachability vulnerability_count: vulnerabilityCount } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
             type: string
+        - name: malware
+          in: query
+          required: false
+          description: 'Filter dependencies by malware status. Cannot be combined with `trackedRefsScope: ALL_REFS` or with `trackedRefIds` referring to a non-default-branch ref.'
+          schema:
+            type: boolean
         - name: sort
           in: query
           required: false
@@ -3134,7 +3298,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectscanexecutionpolicies
       x-stackQL-graphQL:
         id: gitlab.security.project_scan_execution_policies.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.scanExecutionPolicies.nodes[*]
@@ -3146,7 +3310,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -3231,7 +3395,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectsecuritypolicyprojectlinkedgroups
       x-stackQL-graphQL:
         id: gitlab.security.project_security_policy_project_linked_groups.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.securityPolicyProjectLinkedGroups.nodes[*]
@@ -3239,11 +3403,11 @@ paths:
           strategy: page_info
           jsonPath: $.data.project.securityPolicyProjectLinkedGroups.pageInfo.endCursor
           terminateOnJsonPath: $.data.project.securityPolicyProjectLinkedGroups.pageInfo.hasNextPage
-        query: 'query { project(fullPath: "{{ .full_path }}") { securityPolicyProjectLinkedGroups(first: 100{{ .cursor }}{{ if .search }}, search: "{{ .search }}"{{ end }}{{ if .top_level_only }}, topLevelOnly: {{ .top_level_only }}{{ end }}) { nodes { actual_repository_size_limit: actualRepositorySizeLimit actual_size_limit: actualSizeLimit additional_purchased_storage_size: additionalPurchasedStorageSize admin_edit_path: adminEditPath admin_show_path: adminShowPath allow_stale_runner_pruning: allowStaleRunnerPruning archived auto_devops_enabled: autoDevopsEnabled avatar_url: avatarUrl billable_members_count: billableMembersCount contains_locked_projects: containsLockedProjects created_at: createdAt cross_project_pipeline_available: crossProjectPipelineAvailable dependency_proxy_blob_count: dependencyProxyBlobCount dependency_proxy_image_count: dependencyProxyImageCount dependency_proxy_image_prefix: dependencyProxyImagePrefix dependency_proxy_total_size: dependencyProxyTotalSize dependency_proxy_total_size_bytes: dependencyProxyTotalSizeBytes descendant_groups_count: descendantGroupsCount description edit_path: editPath emails_disabled: emailsDisabled emails_enabled: emailsEnabled enforce_free_user_cap: enforceFreeUserCap full_name: fullName full_path: fullPath group_members_count: groupMembersCount id is_linked_to_subscription: isLinkedToSubscription is_self_archived: isSelfArchived lfs_enabled: lfsEnabled lock_math_rendering_limits_enabled: lockMathRenderingLimitsEnabled math_rendering_limits_enabled: mathRenderingLimitsEnabled mentions_disabled: mentionsDisabled name path project_creation_level: projectCreationLevel projects_count: projectsCount repository_size_excess_project_count: repositorySizeExcessProjectCount request_access_enabled: requestAccessEnabled require_two_factor_authentication: requireTwoFactorAuthentication share_with_group_lock: shareWithGroupLock shared_runners_setting: sharedRunnersSetting storage_size_limit: storageSizeLimit subgroup_creation_level: subgroupCreationLevel total_repository_size: totalRepositorySize total_repository_size_excess: totalRepositorySizeExcess two_factor_grace_period: twoFactorGracePeriod updated_at: updatedAt visibility web_path: webPath web_url: webUrl } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { project(fullPath: "{{ .full_path }}") { securityPolicyProjectLinkedGroups(first: 100{{ .cursor }}{{ if .search }}, search: "{{ .search }}"{{ end }}{{ if .top_level_only }}, topLevelOnly: {{ .top_level_only }}{{ end }}) { nodes { achievements_path: achievementsPath actual_repository_size_limit: actualRepositorySizeLimit actual_size_limit: actualSizeLimit additional_purchased_storage_size: additionalPurchasedStorageSize admin_edit_path: adminEditPath admin_show_path: adminShowPath allow_stale_runner_pruning: allowStaleRunnerPruning archived auto_devops_enabled: autoDevopsEnabled avatar_url: avatarUrl billable_members_count: billableMembersCount contains_locked_projects: containsLockedProjects created_at: createdAt cross_project_pipeline_available: crossProjectPipelineAvailable dependency_proxy_blob_count: dependencyProxyBlobCount dependency_proxy_image_count: dependencyProxyImageCount dependency_proxy_image_prefix: dependencyProxyImagePrefix dependency_proxy_total_size: dependencyProxyTotalSize dependency_proxy_total_size_bytes: dependencyProxyTotalSizeBytes descendant_groups_count: descendantGroupsCount description edit_path: editPath emails_disabled: emailsDisabled emails_enabled: emailsEnabled enforce_free_user_cap: enforceFreeUserCap full_name: fullName full_path: fullPath group_members_count: groupMembersCount id is_linked_to_subscription: isLinkedToSubscription is_self_archived: isSelfArchived lfs_enabled: lfsEnabled lock_math_rendering_limits_enabled: lockMathRenderingLimitsEnabled math_rendering_limits_enabled: mathRenderingLimitsEnabled mentions_disabled: mentionsDisabled name path project_creation_level: projectCreationLevel projects_count: projectsCount repository_size_excess_project_count: repositorySizeExcessProjectCount request_access_enabled: requestAccessEnabled require_two_factor_authentication: requireTwoFactorAuthentication share_with_group_lock: shareWithGroupLock shared_runners_setting: sharedRunnersSetting storage_size_limit: storageSizeLimit subgroup_creation_level: subgroupCreationLevel total_repository_size: totalRepositorySize total_repository_size_excess: totalRepositorySizeExcess two_factor_grace_period: twoFactorGracePeriod updated_at: updatedAt visibility web_path: webPath web_url: webUrl } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -3282,6 +3446,9 @@ paths:
                                 items:
                                   type: object
                                   properties:
+                                    achievements_path:
+                                      type: string
+                                      description: Path for the namespace's achievements. Returns `null` if the namespace is not a group.
                                     actual_repository_size_limit:
                                       type: number
                                       description: Size limit for repositories in the namespace in bytes. This limit only applies to namespaces under Project limit enforcement.
@@ -3311,7 +3478,7 @@ paths:
                                       description: Avatar URL of the group.
                                     billable_members_count:
                                       type: integer
-                                      description: Number of billable users in the group.
+                                      description: Number of billable users in the group. Rate-limited for each user and top-level group. Each group in a query counts as one request. When the `enforce_billed_users_scan_rate_limits` feature flag is enabled, requests over the limit return `null` and an error. When the flag is disabled, requests are only logged.
                                     contains_locked_projects:
                                       type: boolean
                                       description: Includes at least one project where the repository size exceeds the limit. This only applies to namespaces under Project limit enforcement.
@@ -3459,7 +3626,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectsecuritypolicyprojectlinkedprojects
       x-stackQL-graphQL:
         id: gitlab.security.project_security_policy_project_linked_projects.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.securityPolicyProjectLinkedProjects.nodes[*]
@@ -3467,11 +3634,11 @@ paths:
           strategy: page_info
           jsonPath: $.data.project.securityPolicyProjectLinkedProjects.pageInfo.endCursor
           terminateOnJsonPath: $.data.project.securityPolicyProjectLinkedProjects.pageInfo.hasNextPage
-        query: 'query { project(fullPath: "{{ .full_path }}") { securityPolicyProjectLinkedProjects(first: 100{{ .cursor }}) { nodes { actual_repository_size_limit: actualRepositorySizeLimit admin_edit_path: adminEditPath admin_show_path: adminShowPath allow_merge_on_skipped_pipeline: allowMergeOnSkippedPipeline allows_multiple_merge_request_assignees: allowsMultipleMergeRequestAssignees allows_multiple_merge_request_reviewers: allowsMultipleMergeRequestReviewers archived autoclose_referenced_issues: autocloseReferencedIssues avatar_url: avatarUrl ci_config_path_or_default: ciConfigPathOrDefault container_registry_enabled: containerRegistryEnabled container_scanning_for_registry_enabled: containerScanningForRegistryEnabled created_at: createdAt description edit_path: editPath forks_count: forksCount full_path: fullPath has_jira_vulnerability_issue_creation_enabled: hasJiraVulnerabilityIssueCreationEnabled http_url_to_repo: httpUrlToRepo id import_status: importStatus is_forked: isForked issues_enabled: issuesEnabled jira_import_status: jiraImportStatus jobs_enabled: jobsEnabled last_activity_at: lastActivityAt lfs_enabled: lfsEnabled merge_commit_template: mergeCommitTemplate merge_request_title_regex: mergeRequestTitleRegex merge_request_title_regex_description: mergeRequestTitleRegexDescription merge_requests_disable_committers_approval: mergeRequestsDisableCommittersApproval merge_requests_enabled: mergeRequestsEnabled merge_requests_ff_only_enabled: mergeRequestsFfOnlyEnabled name name_with_namespace: nameWithNamespace only_allow_merge_if_all_discussions_are_resolved: onlyAllowMergeIfAllDiscussionsAreResolved only_allow_merge_if_all_status_checks_passed: onlyAllowMergeIfAllStatusChecksPassed only_allow_merge_if_pipeline_succeeds: onlyAllowMergeIfPipelineSucceeds open_issues_count: openIssuesCount open_merge_requests_count: openMergeRequestsCount pages_force_https: pagesForceHttps pages_use_unique_domain: pagesUseUniqueDomain path pre_receive_secret_detection_enabled: preReceiveSecretDetectionEnabled prevent_merge_without_jira_issue_enabled: preventMergeWithoutJiraIssueEnabled printing_merge_request_link_enabled: printingMergeRequestLinkEnabled public_jobs: publicJobs remove_source_branch_after_merge: removeSourceBranchAfterMerge repository_size_excess: repositorySizeExcess request_access_enabled: requestAccessEnabled secret_push_protection_enabled: secretPushProtectionEnabled security_configuration_path: securityConfigurationPath security_dashboard_path: securityDashboardPath service_desk_address: serviceDeskAddress service_desk_enabled: serviceDeskEnabled shared_runners_enabled: sharedRunnersEnabled snippets_enabled: snippetsEnabled squash_commit_template: squashCommitTemplate squash_read_only: squashReadOnly ssh_url_to_repo: sshUrlToRepo star_count: starCount suggestion_commit_message: suggestionCommitMessage topics updated_at: updatedAt visibility web_path: webPath web_url: webUrl wiki_enabled: wikiEnabled namespace { id full_path: fullPath name } group_: group { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { project(fullPath: "{{ .full_path }}") { securityPolicyProjectLinkedProjects(first: 100{{ .cursor }}) { nodes { actual_repository_size_limit: actualRepositorySizeLimit admin_edit_path: adminEditPath admin_show_path: adminShowPath allow_merge_on_skipped_pipeline: allowMergeOnSkippedPipeline allows_multiple_merge_request_assignees: allowsMultipleMergeRequestAssignees allows_multiple_merge_request_reviewers: allowsMultipleMergeRequestReviewers archived autoclose_referenced_issues: autocloseReferencedIssues avatar_url: avatarUrl ci_config_path_or_default: ciConfigPathOrDefault container_registry_enabled: containerRegistryEnabled container_scanning_for_registry_enabled: containerScanningForRegistryEnabled created_at: createdAt description edit_path: editPath forks_count: forksCount full_path: fullPath has_jira_vulnerability_issue_creation_enabled: hasJiraVulnerabilityIssueCreationEnabled http_url_to_repo: httpUrlToRepo id import_status: importStatus is_forked: isForked issues_enabled: issuesEnabled jira_import_status: jiraImportStatus jobs_enabled: jobsEnabled last_activity_at: lastActivityAt lfs_enabled: lfsEnabled merge_commit_template: mergeCommitTemplate merge_request_title_regex: mergeRequestTitleRegex merge_request_title_regex_description: mergeRequestTitleRegexDescription merge_requests_default_target_self: mergeRequestsDefaultTargetSelf merge_requests_disable_committers_approval: mergeRequestsDisableCommittersApproval merge_requests_enabled: mergeRequestsEnabled merge_requests_ff_only_enabled: mergeRequestsFfOnlyEnabled name name_with_namespace: nameWithNamespace only_allow_merge_if_all_discussions_are_resolved: onlyAllowMergeIfAllDiscussionsAreResolved only_allow_merge_if_all_status_checks_passed: onlyAllowMergeIfAllStatusChecksPassed only_allow_merge_if_pipeline_succeeds: onlyAllowMergeIfPipelineSucceeds open_issues_count: openIssuesCount open_merge_requests_count: openMergeRequestsCount pages_force_https: pagesForceHttps pages_use_unique_domain: pagesUseUniqueDomain path pre_receive_secret_detection_enabled: preReceiveSecretDetectionEnabled prevent_merge_without_jira_issue_enabled: preventMergeWithoutJiraIssueEnabled printing_merge_request_link_enabled: printingMergeRequestLinkEnabled public_jobs: publicJobs remove_source_branch_after_merge: removeSourceBranchAfterMerge repository_size_excess: repositorySizeExcess request_access_enabled: requestAccessEnabled secret_push_protection_enabled: secretPushProtectionEnabled security_configuration_path: securityConfigurationPath security_dashboard_path: securityDashboardPath security_policy_pipeline_must_succeed: securityPolicyPipelineMustSucceed service_desk_address: serviceDeskAddress service_desk_enabled: serviceDeskEnabled shared_runners_enabled: sharedRunnersEnabled snippets_enabled: snippetsEnabled squash_commit_template: squashCommitTemplate squash_read_only: squashReadOnly ssh_url_to_repo: sshUrlToRepo star_count: starCount suggestion_commit_message: suggestionCommitMessage topics updated_at: updatedAt visibility web_path: webPath web_url: webUrl wiki_enabled: wikiEnabled namespace { id full_path: fullPath name } group_: group { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -3527,7 +3694,7 @@ paths:
                                       description: Avatar URL of the project.
                                     ci_config_path_or_default:
                                       type: string
-                                      description: Path of the CI configuration file.
+                                      description: Path of the CI configuration file. Returns an empty string if the user does not have permission to read the repository.
                                     container_registry_enabled:
                                       type: boolean
                                       description: Indicates if Container registry is enabled for the current user
@@ -3588,6 +3755,9 @@ paths:
                                     merge_request_title_regex_description:
                                       type: string
                                       description: Description of the regex used to validate the title of merge requests.
+                                    merge_requests_default_target_self:
+                                      type: boolean
+                                      description: Indicates if merge requests of a forked project target the fork itself by default instead of the upstream project.
                                     merge_requests_disable_committers_approval:
                                       type: boolean
                                       description: Indicates that committers of the given merge request cannot approve.
@@ -3657,6 +3827,9 @@ paths:
                                     security_dashboard_path:
                                       type: string
                                       description: Path to project's security dashboard.
+                                    security_policy_pipeline_must_succeed:
+                                      type: boolean
+                                      description: Indicates that all security policy pipelines must succeed before merge requests can be merged. Introduced in GitLab 18.11.
                                     service_desk_address:
                                       type: string
                                       description: E-mail address of the Service Desk.
@@ -3741,7 +3914,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectsecuritypolicyprojectsuggestions
       x-stackQL-graphQL:
         id: gitlab.security.project_security_policy_project_suggestions.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.securityPolicyProjectSuggestions.nodes[*]
@@ -3749,11 +3922,11 @@ paths:
           strategy: page_info
           jsonPath: $.data.project.securityPolicyProjectSuggestions.pageInfo.endCursor
           terminateOnJsonPath: $.data.project.securityPolicyProjectSuggestions.pageInfo.hasNextPage
-        query: 'query { project(fullPath: "{{ .full_path }}") { securityPolicyProjectSuggestions(first: 100{{ .cursor }}, search: "{{ .search }}"{{ if .only_linked }}, onlyLinked: {{ .only_linked }}{{ end }}) { nodes { actual_repository_size_limit: actualRepositorySizeLimit admin_edit_path: adminEditPath admin_show_path: adminShowPath allow_merge_on_skipped_pipeline: allowMergeOnSkippedPipeline allows_multiple_merge_request_assignees: allowsMultipleMergeRequestAssignees allows_multiple_merge_request_reviewers: allowsMultipleMergeRequestReviewers archived autoclose_referenced_issues: autocloseReferencedIssues avatar_url: avatarUrl ci_config_path_or_default: ciConfigPathOrDefault container_registry_enabled: containerRegistryEnabled container_scanning_for_registry_enabled: containerScanningForRegistryEnabled created_at: createdAt description edit_path: editPath forks_count: forksCount full_path: fullPath has_jira_vulnerability_issue_creation_enabled: hasJiraVulnerabilityIssueCreationEnabled http_url_to_repo: httpUrlToRepo id import_status: importStatus is_forked: isForked issues_enabled: issuesEnabled jira_import_status: jiraImportStatus jobs_enabled: jobsEnabled last_activity_at: lastActivityAt lfs_enabled: lfsEnabled merge_commit_template: mergeCommitTemplate merge_request_title_regex: mergeRequestTitleRegex merge_request_title_regex_description: mergeRequestTitleRegexDescription merge_requests_disable_committers_approval: mergeRequestsDisableCommittersApproval merge_requests_enabled: mergeRequestsEnabled merge_requests_ff_only_enabled: mergeRequestsFfOnlyEnabled name name_with_namespace: nameWithNamespace only_allow_merge_if_all_discussions_are_resolved: onlyAllowMergeIfAllDiscussionsAreResolved only_allow_merge_if_all_status_checks_passed: onlyAllowMergeIfAllStatusChecksPassed only_allow_merge_if_pipeline_succeeds: onlyAllowMergeIfPipelineSucceeds open_issues_count: openIssuesCount open_merge_requests_count: openMergeRequestsCount pages_force_https: pagesForceHttps pages_use_unique_domain: pagesUseUniqueDomain path pre_receive_secret_detection_enabled: preReceiveSecretDetectionEnabled prevent_merge_without_jira_issue_enabled: preventMergeWithoutJiraIssueEnabled printing_merge_request_link_enabled: printingMergeRequestLinkEnabled public_jobs: publicJobs remove_source_branch_after_merge: removeSourceBranchAfterMerge repository_size_excess: repositorySizeExcess request_access_enabled: requestAccessEnabled secret_push_protection_enabled: secretPushProtectionEnabled security_configuration_path: securityConfigurationPath security_dashboard_path: securityDashboardPath service_desk_address: serviceDeskAddress service_desk_enabled: serviceDeskEnabled shared_runners_enabled: sharedRunnersEnabled snippets_enabled: snippetsEnabled squash_commit_template: squashCommitTemplate squash_read_only: squashReadOnly ssh_url_to_repo: sshUrlToRepo star_count: starCount suggestion_commit_message: suggestionCommitMessage topics updated_at: updatedAt visibility web_path: webPath web_url: webUrl wiki_enabled: wikiEnabled namespace { id full_path: fullPath name } group_: group { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { project(fullPath: "{{ .full_path }}") { securityPolicyProjectSuggestions(first: 100{{ .cursor }}, search: "{{ .search }}"{{ if .only_linked }}, onlyLinked: {{ .only_linked }}{{ end }}) { nodes { actual_repository_size_limit: actualRepositorySizeLimit admin_edit_path: adminEditPath admin_show_path: adminShowPath allow_merge_on_skipped_pipeline: allowMergeOnSkippedPipeline allows_multiple_merge_request_assignees: allowsMultipleMergeRequestAssignees allows_multiple_merge_request_reviewers: allowsMultipleMergeRequestReviewers archived autoclose_referenced_issues: autocloseReferencedIssues avatar_url: avatarUrl ci_config_path_or_default: ciConfigPathOrDefault container_registry_enabled: containerRegistryEnabled container_scanning_for_registry_enabled: containerScanningForRegistryEnabled created_at: createdAt description edit_path: editPath forks_count: forksCount full_path: fullPath has_jira_vulnerability_issue_creation_enabled: hasJiraVulnerabilityIssueCreationEnabled http_url_to_repo: httpUrlToRepo id import_status: importStatus is_forked: isForked issues_enabled: issuesEnabled jira_import_status: jiraImportStatus jobs_enabled: jobsEnabled last_activity_at: lastActivityAt lfs_enabled: lfsEnabled merge_commit_template: mergeCommitTemplate merge_request_title_regex: mergeRequestTitleRegex merge_request_title_regex_description: mergeRequestTitleRegexDescription merge_requests_default_target_self: mergeRequestsDefaultTargetSelf merge_requests_disable_committers_approval: mergeRequestsDisableCommittersApproval merge_requests_enabled: mergeRequestsEnabled merge_requests_ff_only_enabled: mergeRequestsFfOnlyEnabled name name_with_namespace: nameWithNamespace only_allow_merge_if_all_discussions_are_resolved: onlyAllowMergeIfAllDiscussionsAreResolved only_allow_merge_if_all_status_checks_passed: onlyAllowMergeIfAllStatusChecksPassed only_allow_merge_if_pipeline_succeeds: onlyAllowMergeIfPipelineSucceeds open_issues_count: openIssuesCount open_merge_requests_count: openMergeRequestsCount pages_force_https: pagesForceHttps pages_use_unique_domain: pagesUseUniqueDomain path pre_receive_secret_detection_enabled: preReceiveSecretDetectionEnabled prevent_merge_without_jira_issue_enabled: preventMergeWithoutJiraIssueEnabled printing_merge_request_link_enabled: printingMergeRequestLinkEnabled public_jobs: publicJobs remove_source_branch_after_merge: removeSourceBranchAfterMerge repository_size_excess: repositorySizeExcess request_access_enabled: requestAccessEnabled secret_push_protection_enabled: secretPushProtectionEnabled security_configuration_path: securityConfigurationPath security_dashboard_path: securityDashboardPath security_policy_pipeline_must_succeed: securityPolicyPipelineMustSucceed service_desk_address: serviceDeskAddress service_desk_enabled: serviceDeskEnabled shared_runners_enabled: sharedRunnersEnabled snippets_enabled: snippetsEnabled squash_commit_template: squashCommitTemplate squash_read_only: squashReadOnly ssh_url_to_repo: sshUrlToRepo star_count: starCount suggestion_commit_message: suggestionCommitMessage topics updated_at: updatedAt visibility web_path: webPath web_url: webUrl wiki_enabled: wikiEnabled namespace { id full_path: fullPath name } group_: group { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -3821,7 +3994,7 @@ paths:
                                       description: Avatar URL of the project.
                                     ci_config_path_or_default:
                                       type: string
-                                      description: Path of the CI configuration file.
+                                      description: Path of the CI configuration file. Returns an empty string if the user does not have permission to read the repository.
                                     container_registry_enabled:
                                       type: boolean
                                       description: Indicates if Container registry is enabled for the current user
@@ -3882,6 +4055,9 @@ paths:
                                     merge_request_title_regex_description:
                                       type: string
                                       description: Description of the regex used to validate the title of merge requests.
+                                    merge_requests_default_target_self:
+                                      type: boolean
+                                      description: Indicates if merge requests of a forked project target the fork itself by default instead of the upstream project.
                                     merge_requests_disable_committers_approval:
                                       type: boolean
                                       description: Indicates that committers of the given merge request cannot approve.
@@ -3951,6 +4127,9 @@ paths:
                                     security_dashboard_path:
                                       type: string
                                       description: Path to project's security dashboard.
+                                    security_policy_pipeline_must_succeed:
+                                      type: boolean
+                                      description: Indicates that all security policy pipelines must succeed before merge requests can be merged. Introduced in GitLab 18.11.
                                     service_desk_address:
                                       type: string
                                       description: E-mail address of the Service Desk.
@@ -4035,17 +4214,17 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectsecuritypolicyproject
       x-stackQL-graphQL:
         id: gitlab.security.project_security_policy_project.get
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.*
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { project(fullPath: "{{ .full_path }}") { securityPolicyProject { actual_repository_size_limit: actualRepositorySizeLimit admin_edit_path: adminEditPath admin_show_path: adminShowPath allow_merge_on_skipped_pipeline: allowMergeOnSkippedPipeline allows_multiple_merge_request_assignees: allowsMultipleMergeRequestAssignees allows_multiple_merge_request_reviewers: allowsMultipleMergeRequestReviewers archived autoclose_referenced_issues: autocloseReferencedIssues avatar_url: avatarUrl ci_config_path_or_default: ciConfigPathOrDefault container_registry_enabled: containerRegistryEnabled container_scanning_for_registry_enabled: containerScanningForRegistryEnabled created_at: createdAt description edit_path: editPath forks_count: forksCount full_path: fullPath has_jira_vulnerability_issue_creation_enabled: hasJiraVulnerabilityIssueCreationEnabled http_url_to_repo: httpUrlToRepo id import_status: importStatus is_forked: isForked issues_enabled: issuesEnabled jira_import_status: jiraImportStatus jobs_enabled: jobsEnabled last_activity_at: lastActivityAt lfs_enabled: lfsEnabled merge_commit_template: mergeCommitTemplate merge_request_title_regex: mergeRequestTitleRegex merge_request_title_regex_description: mergeRequestTitleRegexDescription merge_requests_disable_committers_approval: mergeRequestsDisableCommittersApproval merge_requests_enabled: mergeRequestsEnabled merge_requests_ff_only_enabled: mergeRequestsFfOnlyEnabled name name_with_namespace: nameWithNamespace only_allow_merge_if_all_discussions_are_resolved: onlyAllowMergeIfAllDiscussionsAreResolved only_allow_merge_if_all_status_checks_passed: onlyAllowMergeIfAllStatusChecksPassed only_allow_merge_if_pipeline_succeeds: onlyAllowMergeIfPipelineSucceeds open_issues_count: openIssuesCount open_merge_requests_count: openMergeRequestsCount pages_force_https: pagesForceHttps pages_use_unique_domain: pagesUseUniqueDomain path pre_receive_secret_detection_enabled: preReceiveSecretDetectionEnabled prevent_merge_without_jira_issue_enabled: preventMergeWithoutJiraIssueEnabled printing_merge_request_link_enabled: printingMergeRequestLinkEnabled public_jobs: publicJobs remove_source_branch_after_merge: removeSourceBranchAfterMerge repository_size_excess: repositorySizeExcess request_access_enabled: requestAccessEnabled secret_push_protection_enabled: secretPushProtectionEnabled security_configuration_path: securityConfigurationPath security_dashboard_path: securityDashboardPath service_desk_address: serviceDeskAddress service_desk_enabled: serviceDeskEnabled shared_runners_enabled: sharedRunnersEnabled snippets_enabled: snippetsEnabled squash_commit_template: squashCommitTemplate squash_read_only: squashReadOnly ssh_url_to_repo: sshUrlToRepo star_count: starCount suggestion_commit_message: suggestionCommitMessage topics updated_at: updatedAt visibility web_path: webPath web_url: webUrl wiki_enabled: wikiEnabled namespace { id full_path: fullPath name } group_: group { id full_path: fullPath name } } } }'
+        query: 'query { project(fullPath: "{{ .full_path }}") { securityPolicyProject { actual_repository_size_limit: actualRepositorySizeLimit admin_edit_path: adminEditPath admin_show_path: adminShowPath allow_merge_on_skipped_pipeline: allowMergeOnSkippedPipeline allows_multiple_merge_request_assignees: allowsMultipleMergeRequestAssignees allows_multiple_merge_request_reviewers: allowsMultipleMergeRequestReviewers archived autoclose_referenced_issues: autocloseReferencedIssues avatar_url: avatarUrl ci_config_path_or_default: ciConfigPathOrDefault container_registry_enabled: containerRegistryEnabled container_scanning_for_registry_enabled: containerScanningForRegistryEnabled created_at: createdAt description edit_path: editPath forks_count: forksCount full_path: fullPath has_jira_vulnerability_issue_creation_enabled: hasJiraVulnerabilityIssueCreationEnabled http_url_to_repo: httpUrlToRepo id import_status: importStatus is_forked: isForked issues_enabled: issuesEnabled jira_import_status: jiraImportStatus jobs_enabled: jobsEnabled last_activity_at: lastActivityAt lfs_enabled: lfsEnabled merge_commit_template: mergeCommitTemplate merge_request_title_regex: mergeRequestTitleRegex merge_request_title_regex_description: mergeRequestTitleRegexDescription merge_requests_default_target_self: mergeRequestsDefaultTargetSelf merge_requests_disable_committers_approval: mergeRequestsDisableCommittersApproval merge_requests_enabled: mergeRequestsEnabled merge_requests_ff_only_enabled: mergeRequestsFfOnlyEnabled name name_with_namespace: nameWithNamespace only_allow_merge_if_all_discussions_are_resolved: onlyAllowMergeIfAllDiscussionsAreResolved only_allow_merge_if_all_status_checks_passed: onlyAllowMergeIfAllStatusChecksPassed only_allow_merge_if_pipeline_succeeds: onlyAllowMergeIfPipelineSucceeds open_issues_count: openIssuesCount open_merge_requests_count: openMergeRequestsCount pages_force_https: pagesForceHttps pages_use_unique_domain: pagesUseUniqueDomain path pre_receive_secret_detection_enabled: preReceiveSecretDetectionEnabled prevent_merge_without_jira_issue_enabled: preventMergeWithoutJiraIssueEnabled printing_merge_request_link_enabled: printingMergeRequestLinkEnabled public_jobs: publicJobs remove_source_branch_after_merge: removeSourceBranchAfterMerge repository_size_excess: repositorySizeExcess request_access_enabled: requestAccessEnabled secret_push_protection_enabled: secretPushProtectionEnabled security_configuration_path: securityConfigurationPath security_dashboard_path: securityDashboardPath security_policy_pipeline_must_succeed: securityPolicyPipelineMustSucceed service_desk_address: serviceDeskAddress service_desk_enabled: serviceDeskEnabled shared_runners_enabled: sharedRunnersEnabled snippets_enabled: snippetsEnabled squash_commit_template: squashCommitTemplate squash_read_only: squashReadOnly ssh_url_to_repo: sshUrlToRepo star_count: starCount suggestion_commit_message: suggestionCommitMessage topics updated_at: updatedAt visibility web_path: webPath web_url: webUrl wiki_enabled: wikiEnabled namespace { id full_path: fullPath name } group_: group { id full_path: fullPath name } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -4096,7 +4275,7 @@ paths:
                                 description: Avatar URL of the project.
                               ci_config_path_or_default:
                                 type: string
-                                description: Path of the CI configuration file.
+                                description: Path of the CI configuration file. Returns an empty string if the user does not have permission to read the repository.
                               container_registry_enabled:
                                 type: boolean
                                 description: Indicates if Container registry is enabled for the current user
@@ -4157,6 +4336,9 @@ paths:
                               merge_request_title_regex_description:
                                 type: string
                                 description: Description of the regex used to validate the title of merge requests.
+                              merge_requests_default_target_self:
+                                type: boolean
+                                description: Indicates if merge requests of a forked project target the fork itself by default instead of the upstream project.
                               merge_requests_disable_committers_approval:
                                 type: boolean
                                 description: Indicates that committers of the given merge request cannot approve.
@@ -4226,6 +4408,9 @@ paths:
                               security_dashboard_path:
                                 type: string
                                 description: Path to project's security dashboard.
+                              security_policy_pipeline_must_succeed:
+                                type: boolean
+                                description: Indicates that all security policy pipelines must succeed before merge requests can be merged. Introduced in GitLab 18.11.
                               service_desk_address:
                                 type: string
                                 description: E-mail address of the Service Desk.
@@ -4303,7 +4488,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectsecurityscanners
       x-stackQL-graphQL:
         id: gitlab.security.project_security_scanners.get
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.*
@@ -4313,7 +4498,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -4350,6 +4535,8 @@ paths:
                                     - COVERAGE_FUZZING
                                     - API_FUZZING
                                     - CLUSTER_IMAGE_SCANNING
+                                    - BUSINESS_LOGIC
+                                    - SKILLGUARD
                                   description: List of analyzers which are available for the project.
                               enabled:
                                 type: array
@@ -4366,6 +4553,8 @@ paths:
                                     - COVERAGE_FUZZING
                                     - API_FUZZING
                                     - CLUSTER_IMAGE_SCANNING
+                                    - BUSINESS_LOGIC
+                                    - SKILLGUARD
                                   description: List of analyzers which are enabled for the project.
                               pipeline_run:
                                 type: array
@@ -4382,6 +4571,8 @@ paths:
                                     - COVERAGE_FUZZING
                                     - API_FUZZING
                                     - CLUSTER_IMAGE_SCANNING
+                                    - BUSINESS_LOGIC
+                                    - SKILLGUARD
                                   description: List of analyzers which ran successfully in the latest pipeline.
   /api/graphql?resource=project_vulnerabilities_count_by_day&method=list:
     post:
@@ -4393,7 +4584,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectvulnerabilitiescountbyday
       x-stackQL-graphQL:
         id: gitlab.security.project_vulnerabilities_count_by_day.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.vulnerabilitiesCountByDay.nodes[*]
@@ -4405,7 +4596,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -4485,7 +4676,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectvulnerabilities
       x-stackQL-graphQL:
         id: gitlab.security.project_vulnerabilities.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.vulnerabilities.nodes[*]
@@ -4493,11 +4684,11 @@ paths:
           strategy: page_info
           jsonPath: $.data.project.vulnerabilities.pageInfo.endCursor
           terminateOnJsonPath: $.data.project.vulnerabilities.pageInfo.hasNextPage
-        query: 'query { project(fullPath: "{{ .full_path }}") { vulnerabilities(first: 100{{ .cursor }}{{ if .has_ai_resolution }}, hasAiResolution: {{ .has_ai_resolution }}{{ end }}{{ if .has_issues }}, hasIssues: {{ .has_issues }}{{ end }}{{ if .has_merge_request }}, hasMergeRequest: {{ .has_merge_request }}{{ end }}{{ if .has_remediations }}, hasRemediations: {{ .has_remediations }}{{ end }}{{ if .has_resolution }}, hasResolution: {{ .has_resolution }}{{ end }}{{ if .identifier_name }}, identifierName: "{{ .identifier_name }}"{{ end }}{{ if .sort }}, sort: {{ .sort }}{{ end }}) { nodes { ai_resolution_available: aiResolutionAvailable ai_resolution_enabled: aiResolutionEnabled confirmed_at: confirmedAt description detected_at: detectedAt dismissal_reason: dismissalReason dismissed_at: dismissedAt false_positive: falsePositive has_remediations: hasRemediations id name present_on_default_branch: presentOnDefaultBranch removed_from_code: removedFromCode report_type: reportType resolved_at: resolvedAt resolved_on_default_branch: resolvedOnDefaultBranch severity solution state state_comment: stateComment title unverified updated_at: updatedAt user_notes_count: userNotesCount uuid vulnerability_path: vulnerabilityPath web_url: webUrl project { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { project(fullPath: "{{ .full_path }}") { vulnerabilities(first: 100{{ .cursor }}{{ if .has_ai_resolution }}, hasAiResolution: {{ .has_ai_resolution }}{{ end }}{{ if .has_issues }}, hasIssues: {{ .has_issues }}{{ end }}{{ if .has_merge_request }}, hasMergeRequest: {{ .has_merge_request }}{{ end }}{{ if .has_remediations }}, hasRemediations: {{ .has_remediations }}{{ end }}{{ if .has_resolution }}, hasResolution: {{ .has_resolution }}{{ end }}{{ if .identifier_name }}, identifierName: "{{ .identifier_name }}"{{ end }}{{ if .malware }}, malware: {{ .malware }}{{ end }}{{ if .sort }}, sort: {{ .sort }}{{ end }}) { nodes { ai_explanation_available: aiExplanationAvailable ai_resolution_available: aiResolutionAvailable ai_resolution_enabled: aiResolutionEnabled confirmed_at: confirmedAt description detected_at: detectedAt dismissal_reason: dismissalReason dismissed_at: dismissedAt due_date: dueDate false_positive: falsePositive has_remediations: hasRemediations id malware name present_on_default_branch: presentOnDefaultBranch removed_from_code: removedFromCode report_type: reportType resolved_at: resolvedAt resolved_on_default_branch: resolvedOnDefaultBranch severity solution state state_comment: stateComment title unverified updated_at: updatedAt user_notes_count: userNotesCount uuid vulnerability_path: vulnerabilityPath web_url: webUrl project { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -4538,6 +4729,12 @@ paths:
           description: Filter vulnerabilities by identifier name. Ignored when applied on instance security dashboard queries.
           schema:
             type: string
+        - name: malware
+          in: query
+          required: false
+          description: 'Filter vulnerabilities by malware status. When true, returns only malware vulnerabilities (identified by GLAM-* identifiers). When false, returns only non-malware vulnerabilities. To use this argument, you must have advanced search configured and advanced vulnerability management set up. Not supported on Instance Security Dashboard queries. Cannot be combined with `trackedRefsScope: ALL_REFS` or with `trackedRefIds` referring to a non-default-branch ref.'
+          schema:
+            type: boolean
         - name: sort
           in: query
           required: false
@@ -4571,6 +4768,9 @@ paths:
                                 items:
                                   type: object
                                   properties:
+                                    ai_explanation_available:
+                                      type: boolean
+                                      description: Indicates whether the type of vulnerability can be explained with AI.
                                     ai_resolution_available:
                                       type: boolean
                                       description: Indicates whether the type of vulnerability can be resolved with AI.
@@ -4598,6 +4798,9 @@ paths:
                                     dismissed_at:
                                       type: string
                                       description: Timestamp of when the vulnerability state was changed to dismissed.
+                                    due_date:
+                                      type: string
+                                      description: Vulnerability finding due date.
                                     false_positive:
                                       type: boolean
                                       description: Indicates whether the vulnerability is a false positive.
@@ -4607,6 +4810,9 @@ paths:
                                     id:
                                       type: string
                                       description: GraphQL ID of the vulnerability.
+                                    malware:
+                                      type: boolean
+                                      description: Indicates whether the vulnerability is associated with a malware package. Returns `true` if a malware package is identified. Returns `false` if the package is not a malware package.
                                     name:
                                       type: string
                                       description: Name or title of the object.
@@ -4709,7 +4915,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectvulnerabilityimages
       x-stackQL-graphQL:
         id: gitlab.security.project_vulnerability_images.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.vulnerabilityImages.nodes[*]
@@ -4721,7 +4927,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -4768,7 +4974,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectvulnerabilityscanners
       x-stackQL-graphQL:
         id: gitlab.security.project_vulnerability_scanners.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.vulnerabilityScanners.nodes[*]
@@ -4776,11 +4982,11 @@ paths:
           strategy: page_info
           jsonPath: $.data.project.vulnerabilityScanners.pageInfo.endCursor
           terminateOnJsonPath: $.data.project.vulnerabilityScanners.pageInfo.hasNextPage
-        query: 'query { project(fullPath: "{{ .full_path }}") { vulnerabilityScanners(first: 100{{ .cursor }}) { nodes { external_id: externalId id name report_type: reportType report_type_humanized: reportTypeHumanized vendor } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { project(fullPath: "{{ .full_path }}") { vulnerabilityScanners(first: 100{{ .cursor }}) { nodes { external_id: externalId id is_gitlab_sbom_scanner: isGitlabSbomScanner name report_type: reportType report_type_humanized: reportTypeHumanized vendor } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -4813,6 +5019,9 @@ paths:
                                     id:
                                       type: string
                                       description: ID of the scanner.
+                                    is_gitlab_sbom_scanner:
+                                      type: boolean
+                                      description: Indicates whether the scanner is the GitLab SBOM vulnerability scanner, which checks SBOM components against security advisories.
                                     name:
                                       type: string
                                       description: Name of the vulnerability scanner.
@@ -4854,17 +5063,17 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectvulnerabilityseveritiescount
       x-stackQL-graphQL:
         id: gitlab.security.project_vulnerability_severities_count.get
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.*
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { project(fullPath: "{{ .full_path }}") { vulnerabilitySeveritiesCount{{ if or .capped .has_ai_resolution .has_issues .has_merge_request .has_remediations .has_resolution }}({{ if .capped }}, capped: {{ .capped }}{{ end }}{{ if .has_ai_resolution }}, hasAiResolution: {{ .has_ai_resolution }}{{ end }}{{ if .has_issues }}, hasIssues: {{ .has_issues }}{{ end }}{{ if .has_merge_request }}, hasMergeRequest: {{ .has_merge_request }}{{ end }}{{ if .has_remediations }}, hasRemediations: {{ .has_remediations }}{{ end }}{{ if .has_resolution }}, hasResolution: {{ .has_resolution }}{{ end }}){{ end }} { critical high info low medium unknown } } }'
+        query: 'query { project(fullPath: "{{ .full_path }}") { vulnerabilitySeveritiesCount{{ if or .capped .has_ai_resolution .has_issues .has_merge_request .has_remediations .has_resolution .malware }}({{ if .capped }}, capped: {{ .capped }}{{ end }}{{ if .has_ai_resolution }}, hasAiResolution: {{ .has_ai_resolution }}{{ end }}{{ if .has_issues }}, hasIssues: {{ .has_issues }}{{ end }}{{ if .has_merge_request }}, hasMergeRequest: {{ .has_merge_request }}{{ end }}{{ if .has_remediations }}, hasRemediations: {{ .has_remediations }}{{ end }}{{ if .has_resolution }}, hasResolution: {{ .has_resolution }}{{ end }}{{ if .malware }}, malware: {{ .malware }}{{ end }}){{ end }} { critical high info low medium unknown } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -4903,6 +5112,12 @@ paths:
           in: query
           required: false
           description: Filter vulnerabilities that do or do not have a resolution.
+          schema:
+            type: boolean
+        - name: malware
+          in: query
+          required: false
+          description: 'Filter vulnerabilities by malware status. When true, returns only malware vulnerabilities (identified by GLAM-* identifiers). When false, returns only non-malware vulnerabilities. To use this argument, you must have advanced search configured and advanced vulnerability management set up. Not supported on Instance Security Dashboard queries. Cannot be combined with `trackedRefsScope: ALL_REFS` or with `trackedRefIds` referring to a non-default-branch ref.'
           schema:
             type: boolean
       responses:
@@ -4950,7 +5165,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectvulnerabilitystatistic
       x-stackQL-graphQL:
         id: gitlab.security.project_vulnerability_statistic.get
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.*
@@ -4960,7 +5175,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:
@@ -5009,6 +5224,98 @@ paths:
                               updated_at:
                                 type: string
                                 description: Date that data was last updated.
+  /api/graphql?resource=project_vulnerability_workflow_execution&method=get:
+    post:
+      operationId: project_vulnerability_workflow_execution_get
+      summary: Returns a vulnerability workflow execution.
+      description: Returns a vulnerability workflow execution. Generated from the GitLab GraphQL schema field Project.vulnerabilityWorkflowExecution (VulnerabilityWorkflowExecution).
+      externalDocs:
+        description: 'GitLab GraphQL API reference: Project.vulnerabilityWorkflowExecution'
+        url: https://docs.gitlab.com/api/graphql/reference/#projectvulnerabilityworkflowexecution
+      x-stackQL-graphQL:
+        id: gitlab.security.project_vulnerability_workflow_execution.get
+        url: https://{host}/api/graphql
+        httpVerb: POST
+        responseSelection:
+          jsonPath: $.data.project.*
+        cursor:
+          jsonPath: $.stackql_gql_get_sentinel
+        query: 'query { project(fullPath: "{{ .full_path }}") { vulnerabilityWorkflowExecution(workflow: {{ .workflow }}{{ if .execution_id }}, executionId: "{{ .execution_id }}"{{ end }}) { batch_size: batchSize cancel_requested: cancelRequested created_at: createdAt ended_at: endedAt execution_id: executionId started_at: startedAt status workflow } } }'
+      x-stackql-protocol: graphql
+      parameters:
+        - name: full_path
+          in: path
+          required: true
+          description: Full path of the project, for example gitlab-org/gitlab
+          schema:
+            type: string
+        - name: workflow
+          in: query
+          required: true
+          description: Duo workflow associated with the execution.
+          schema:
+            type: string
+            enum:
+              - SAST_FP_DETECTION_V1
+              - SECRETS_FP_DETECTION_V1
+              - RESOLVE_SAST_VULNERABILITY_V1
+        - name: execution_id
+          in: query
+          required: false
+          description: Execution identifier. When omitted, returns the latest execution.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: GraphQL response envelope
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      project:
+                        type: object
+                        properties:
+                          vulnerabilityWorkflowExecution:
+                            type: object
+                            properties:
+                              batch_size:
+                                type: integer
+                                description: Maximum number of vulnerabilities processed per batch.
+                              cancel_requested:
+                                type: boolean
+                                description: Whether cancellation has been requested.
+                              created_at:
+                                type: string
+                                description: Time the execution was created.
+                              ended_at:
+                                type: string
+                                description: Time the execution completed.
+                              execution_id:
+                                type: string
+                                description: Execution identifier.
+                              started_at:
+                                type: string
+                                description: Time the execution started.
+                              status:
+                                type: string
+                                enum:
+                                  - CREATED
+                                  - RUNNING
+                                  - COMPLETED
+                                  - FAILED
+                                  - CANCELLED
+                                description: Current execution status.
+                              workflow:
+                                type: string
+                                enum:
+                                  - SAST_FP_DETECTION_V1
+                                  - SECRETS_FP_DETECTION_V1
+                                  - RESOLVE_SAST_VULNERABILITY_V1
+                                description: Duo workflow being executed.
   /api/graphql?resource=security_configuration&method=get:
     post:
       operationId: security_configuration_get
@@ -5019,7 +5326,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#querysecurityconfiguration
       x-stackQL-graphQL:
         id: gitlab.security.security_configuration.get
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.*
@@ -5145,7 +5452,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#queryvulnerabilitiescountbyday
       x-stackQL-graphQL:
         id: gitlab.security.vulnerabilities_count_by_day.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.vulnerabilitiesCountByDay.nodes[*]
@@ -5228,7 +5535,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#queryvulnerabilities
       x-stackQL-graphQL:
         id: gitlab.security.vulnerabilities.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.vulnerabilities.nodes[*]
@@ -5236,7 +5543,7 @@ paths:
           strategy: page_info
           jsonPath: $.data.vulnerabilities.pageInfo.endCursor
           terminateOnJsonPath: $.data.vulnerabilities.pageInfo.hasNextPage
-        query: 'query { vulnerabilities(first: 100{{ .cursor }}{{ if .has_ai_resolution }}, hasAiResolution: {{ .has_ai_resolution }}{{ end }}{{ if .has_issues }}, hasIssues: {{ .has_issues }}{{ end }}{{ if .has_merge_request }}, hasMergeRequest: {{ .has_merge_request }}{{ end }}{{ if .has_remediations }}, hasRemediations: {{ .has_remediations }}{{ end }}{{ if .has_resolution }}, hasResolution: {{ .has_resolution }}{{ end }}{{ if .identifier_name }}, identifierName: "{{ .identifier_name }}"{{ end }}{{ if .sort }}, sort: {{ .sort }}{{ end }}) { nodes { ai_resolution_available: aiResolutionAvailable ai_resolution_enabled: aiResolutionEnabled confirmed_at: confirmedAt description detected_at: detectedAt dismissal_reason: dismissalReason dismissed_at: dismissedAt false_positive: falsePositive has_remediations: hasRemediations id name present_on_default_branch: presentOnDefaultBranch removed_from_code: removedFromCode report_type: reportType resolved_at: resolvedAt resolved_on_default_branch: resolvedOnDefaultBranch severity solution state state_comment: stateComment title unverified updated_at: updatedAt user_notes_count: userNotesCount uuid vulnerability_path: vulnerabilityPath web_url: webUrl project { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } }'
+        query: 'query { vulnerabilities(first: 100{{ .cursor }}{{ if .has_ai_resolution }}, hasAiResolution: {{ .has_ai_resolution }}{{ end }}{{ if .has_issues }}, hasIssues: {{ .has_issues }}{{ end }}{{ if .has_merge_request }}, hasMergeRequest: {{ .has_merge_request }}{{ end }}{{ if .has_remediations }}, hasRemediations: {{ .has_remediations }}{{ end }}{{ if .has_resolution }}, hasResolution: {{ .has_resolution }}{{ end }}{{ if .identifier_name }}, identifierName: "{{ .identifier_name }}"{{ end }}{{ if .malware }}, malware: {{ .malware }}{{ end }}{{ if .sort }}, sort: {{ .sort }}{{ end }}) { nodes { ai_explanation_available: aiExplanationAvailable ai_resolution_available: aiResolutionAvailable ai_resolution_enabled: aiResolutionEnabled confirmed_at: confirmedAt description detected_at: detectedAt dismissal_reason: dismissalReason dismissed_at: dismissedAt due_date: dueDate false_positive: falsePositive has_remediations: hasRemediations id malware name present_on_default_branch: presentOnDefaultBranch removed_from_code: removedFromCode report_type: reportType resolved_at: resolvedAt resolved_on_default_branch: resolvedOnDefaultBranch severity solution state state_comment: stateComment title unverified updated_at: updatedAt user_notes_count: userNotesCount uuid vulnerability_path: vulnerabilityPath web_url: webUrl project { id full_path: fullPath name } } pageInfo { hasNextPage endCursor } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: has_ai_resolution
@@ -5275,6 +5582,12 @@ paths:
           description: Filter vulnerabilities by identifier name. Ignored when applied on instance security dashboard queries.
           schema:
             type: string
+        - name: malware
+          in: query
+          required: false
+          description: 'Filter vulnerabilities by malware status. When true, returns only malware vulnerabilities (identified by GLAM-* identifiers). When false, returns only non-malware vulnerabilities. To use this argument, you must have advanced search configured and advanced vulnerability management set up. Not supported on Instance Security Dashboard queries. Cannot be combined with `trackedRefsScope: ALL_REFS` or with `trackedRefIds` referring to a non-default-branch ref.'
+          schema:
+            type: boolean
         - name: sort
           in: query
           required: false
@@ -5305,6 +5618,9 @@ paths:
                             items:
                               type: object
                               properties:
+                                ai_explanation_available:
+                                  type: boolean
+                                  description: Indicates whether the type of vulnerability can be explained with AI.
                                 ai_resolution_available:
                                   type: boolean
                                   description: Indicates whether the type of vulnerability can be resolved with AI.
@@ -5332,6 +5648,9 @@ paths:
                                 dismissed_at:
                                   type: string
                                   description: Timestamp of when the vulnerability state was changed to dismissed.
+                                due_date:
+                                  type: string
+                                  description: Vulnerability finding due date.
                                 false_positive:
                                   type: boolean
                                   description: Indicates whether the vulnerability is a false positive.
@@ -5341,6 +5660,9 @@ paths:
                                 id:
                                   type: string
                                   description: GraphQL ID of the vulnerability.
+                                malware:
+                                  type: boolean
+                                  description: Indicates whether the vulnerability is associated with a malware package. Returns `true` if a malware package is identified. Returns `false` if the package is not a malware package.
                                 name:
                                   type: string
                                   description: Name or title of the object.
@@ -5443,13 +5765,13 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#queryvulnerability
       x-stackQL-graphQL:
         id: gitlab.security.vulnerability.get
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.*
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { vulnerability(id: "{{ .id }}") { ai_resolution_available: aiResolutionAvailable ai_resolution_enabled: aiResolutionEnabled confirmed_at: confirmedAt description detected_at: detectedAt dismissal_reason: dismissalReason dismissed_at: dismissedAt false_positive: falsePositive has_remediations: hasRemediations id name present_on_default_branch: presentOnDefaultBranch removed_from_code: removedFromCode report_type: reportType resolved_at: resolvedAt resolved_on_default_branch: resolvedOnDefaultBranch severity solution state state_comment: stateComment title unverified updated_at: updatedAt user_notes_count: userNotesCount uuid vulnerability_path: vulnerabilityPath web_url: webUrl project { id full_path: fullPath name } } }'
+        query: 'query { vulnerability(id: "{{ .id }}") { ai_explanation_available: aiExplanationAvailable ai_resolution_available: aiResolutionAvailable ai_resolution_enabled: aiResolutionEnabled confirmed_at: confirmedAt description detected_at: detectedAt dismissal_reason: dismissalReason dismissed_at: dismissedAt due_date: dueDate false_positive: falsePositive has_remediations: hasRemediations id malware name present_on_default_branch: presentOnDefaultBranch removed_from_code: removedFromCode report_type: reportType resolved_at: resolvedAt resolved_on_default_branch: resolvedOnDefaultBranch severity solution state state_comment: stateComment title unverified updated_at: updatedAt user_notes_count: userNotesCount uuid vulnerability_path: vulnerabilityPath web_url: webUrl project { id full_path: fullPath name } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: id
@@ -5472,6 +5794,9 @@ paths:
                       vulnerability:
                         type: object
                         properties:
+                          ai_explanation_available:
+                            type: boolean
+                            description: Indicates whether the type of vulnerability can be explained with AI.
                           ai_resolution_available:
                             type: boolean
                             description: Indicates whether the type of vulnerability can be resolved with AI.
@@ -5499,6 +5824,9 @@ paths:
                           dismissed_at:
                             type: string
                             description: Timestamp of when the vulnerability state was changed to dismissed.
+                          due_date:
+                            type: string
+                            description: Vulnerability finding due date.
                           false_positive:
                             type: boolean
                             description: Indicates whether the vulnerability is a false positive.
@@ -5508,6 +5836,9 @@ paths:
                           id:
                             type: string
                             description: GraphQL ID of the vulnerability.
+                          malware:
+                            type: boolean
+                            description: Indicates whether the vulnerability is associated with a malware package. Returns `true` if a malware package is identified. Returns `false` if the package is not a malware package.
                           name:
                             type: string
                             description: Name or title of the object.
@@ -5687,6 +6018,25 @@ components:
       sqlVerbs:
         select:
           - $ref: '#/components/x-stackQL-resources/group_project_compliance_standards_adherence/methods/list'
+        insert: []
+        update: []
+        delete: []
+    group_project_compliance_violations:
+      id: gitlab.security.group_project_compliance_violations
+      name: group_project_compliance_violations
+      title: Group Project Compliance Violations
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1api~1graphql?resource=group_project_compliance_violations&method=list/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.data.group.projectComplianceViolations.nodes
+          x-stackql-protocol: graphql
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/group_project_compliance_violations/methods/list'
         insert: []
         update: []
         delete: []
@@ -6314,6 +6664,25 @@ components:
       sqlVerbs:
         select:
           - $ref: '#/components/x-stackQL-resources/project_vulnerability_statistic/methods/get'
+        insert: []
+        update: []
+        delete: []
+    project_vulnerability_workflow_execution:
+      id: gitlab.security.project_vulnerability_workflow_execution
+      name: project_vulnerability_workflow_execution
+      title: Project Vulnerability Workflow Execution
+      methods:
+        get:
+          operation:
+            $ref: '#/paths/~1api~1graphql?resource=project_vulnerability_workflow_execution&method=get/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.data.project.vulnerabilityWorkflowExecution
+          x-stackql-protocol: graphql
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/project_vulnerability_workflow_execution/methods/get'
         insert: []
         update: []
         delete: []

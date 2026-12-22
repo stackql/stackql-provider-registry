@@ -8,8 +8,12 @@ servers:
     variables:
       host:
         default: gitlab.com
-        description: 'GitLab host, with an optional port (default gitlab.com). Resolved from the GITLAB_HOST environment variable when it is set (x-stackQL-envVar); a WHERE host value always takes precedence. Self-managed instances: the provider is generated from the gitlab.com schema, so older instances may reject fields they do not serve.'
+        description: 'GitLab host, with an optional port (default gitlab.com). Resolved from the GITLAB_HOST environment variable when it is set (x-stackQL-envVar), otherwise gitlab.com (the x-stackQL-envVarSelector default); a WHERE host value always takes precedence. Self-managed instances: the provider is generated from the gitlab.com schema, so older instances may reject fields they do not serve.'
         x-stackQL-envVar: GITLAB_HOST
+        x-stackQL-envVarSelector:
+          default: gitlab.com
+          values:
+            gitlab.com: gitlab.com
 paths:
   /api/graphql?resource=group_work_item_state_counts&method=get:
     post:
@@ -21,7 +25,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupworkitemstatecounts
       x-stackQL-graphQL:
         id: gitlab.work_items.group_work_item_state_counts.get
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.*
@@ -31,7 +35,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
@@ -280,7 +284,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupworkitemtypes
       x-stackQL-graphQL:
         id: gitlab.work_items.group_work_item_types.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.workItemTypes.nodes[*]
@@ -292,7 +296,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
@@ -345,17 +349,17 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupworkitem
       x-stackQL-graphQL:
         id: gitlab.work_items.group_work_item.get
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.*
         cursor:
           jsonPath: $.stackql_gql_get_sentinel
-        query: 'query { group(fullPath: "{{ .full_path }}") { workItem(iid: "{{ .iid }}") { closed_at: closedAt confidential create_note_email: createNoteEmail created_at: createdAt description duplicated_to_work_item_url: duplicatedToWorkItemUrl hidden id iid imported lock_version: lockVersion moved_to_work_item_url: movedToWorkItemUrl name promoted_to_epic_url: promotedToEpicUrl reference state title updated_at: updatedAt user_discussions_count: userDiscussionsCount web_path: webPath web_url: webUrl } } }'
+        query: 'query { group(fullPath: "{{ .full_path }}") { workItem(iid: "{{ .iid }}") { blocked_by_count: blockedByCount blocking_count: blockingCount closed_at: closedAt confidential create_note_email: createNoteEmail created_at: createdAt description duplicated_to_work_item_url: duplicatedToWorkItemUrl hidden id iid imported lock_version: lockVersion moved_to_id: movedToId moved_to_work_item_url: movedToWorkItemUrl name promoted_to_epic_url: promotedToEpicUrl reference state title updated_at: updatedAt user_discussions_count: userDiscussionsCount web_path: webPath web_url: webUrl } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
@@ -383,6 +387,12 @@ paths:
                           workItem:
                             type: object
                             properties:
+                              blocked_by_count:
+                                type: integer
+                                description: Count of items blocking the work item.
+                              blocking_count:
+                                type: integer
+                                description: Count of items the work item is blocking.
                               closed_at:
                                 type: string
                                 description: Timestamp of when the work item was closed.
@@ -415,7 +425,10 @@ paths:
                                 description: Indicates whether the work item was imported.
                               lock_version:
                                 type: integer
-                                description: Lock version of the work item. Incremented each time the work item is updated.
+                                description: Version of the title and description of the work item, incremented when either changes. Pass it as `lockVersion` when updating the work item to detect concurrent edits.
+                              moved_to_id:
+                                type: string
+                                description: ID of the work item that the work item was moved to. Null if the work item was not moved, or the current user cannot read the work item it was moved to.
                               moved_to_work_item_url:
                                 type: string
                                 description: URL of the work item that the work item was moved to.
@@ -459,7 +472,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#groupworkitems
       x-stackQL-graphQL:
         id: gitlab.work_items.group_work_items.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.group.workItems.nodes[*]
@@ -467,11 +480,11 @@ paths:
           strategy: page_info
           jsonPath: $.data.group.workItems.pageInfo.endCursor
           terminateOnJsonPath: $.data.group.workItems.pageInfo.hasNextPage
-        query: 'query { group(fullPath: "{{ .full_path }}") { workItems(first: 100{{ .cursor }}{{ if .assignee_wildcard_id }}, assigneeWildcardId: {{ .assignee_wildcard_id }}{{ end }}{{ if .author_username }}, authorUsername: "{{ .author_username }}"{{ end }}{{ if .closed_after }}, closedAfter: "{{ .closed_after }}"{{ end }}{{ if .closed_before }}, closedBefore: "{{ .closed_before }}"{{ end }}{{ if .confidential }}, confidential: {{ .confidential }}{{ end }}{{ if .created_after }}, createdAfter: "{{ .created_after }}"{{ end }}{{ if .created_before }}, createdBefore: "{{ .created_before }}"{{ end }}{{ if .crm_contact_id }}, crmContactId: "{{ .crm_contact_id }}"{{ end }}{{ if .crm_organization_id }}, crmOrganizationId: "{{ .crm_organization_id }}"{{ end }}{{ if .due_after }}, dueAfter: "{{ .due_after }}"{{ end }}{{ if .due_before }}, dueBefore: "{{ .due_before }}"{{ end }}{{ if .health_status_filter }}, healthStatusFilter: {{ .health_status_filter }}{{ end }}{{ if .iid }}, iid: "{{ .iid }}"{{ end }}{{ if .include_ancestors }}, includeAncestors: {{ .include_ancestors }}{{ end }}{{ if .include_descendants }}, includeDescendants: {{ .include_descendants }}{{ end }}{{ if .iteration_wildcard_id }}, iterationWildcardId: {{ .iteration_wildcard_id }}{{ end }}{{ if .milestone_wildcard_id }}, milestoneWildcardId: {{ .milestone_wildcard_id }}{{ end }}{{ if .my_reaction_emoji }}, myReactionEmoji: "{{ .my_reaction_emoji }}"{{ end }}{{ if .release_tag_wildcard_id }}, releaseTagWildcardId: {{ .release_tag_wildcard_id }}{{ end }}{{ if .search }}, search: "{{ .search }}"{{ end }}{{ if .sort }}, sort: {{ .sort }}{{ end }}{{ if .state }}, state: {{ .state }}{{ end }}{{ if .subscribed }}, subscribed: {{ .subscribed }}{{ end }}{{ if .updated_after }}, updatedAfter: "{{ .updated_after }}"{{ end }}{{ if .updated_before }}, updatedBefore: "{{ .updated_before }}"{{ end }}{{ if .weight }}, weight: "{{ .weight }}"{{ end }}{{ if .weight_wildcard_id }}, weightWildcardId: {{ .weight_wildcard_id }}{{ end }}) { nodes { closed_at: closedAt confidential create_note_email: createNoteEmail created_at: createdAt description duplicated_to_work_item_url: duplicatedToWorkItemUrl hidden id iid imported lock_version: lockVersion moved_to_work_item_url: movedToWorkItemUrl name promoted_to_epic_url: promotedToEpicUrl reference state title updated_at: updatedAt user_discussions_count: userDiscussionsCount web_path: webPath web_url: webUrl } pageInfo { hasNextPage endCursor } } } }'
+        query: 'query { group(fullPath: "{{ .full_path }}") { workItems(first: 100{{ .cursor }}{{ if .assignee_wildcard_id }}, assigneeWildcardId: {{ .assignee_wildcard_id }}{{ end }}{{ if .author_username }}, authorUsername: "{{ .author_username }}"{{ end }}{{ if .closed_after }}, closedAfter: "{{ .closed_after }}"{{ end }}{{ if .closed_before }}, closedBefore: "{{ .closed_before }}"{{ end }}{{ if .confidential }}, confidential: {{ .confidential }}{{ end }}{{ if .created_after }}, createdAfter: "{{ .created_after }}"{{ end }}{{ if .created_before }}, createdBefore: "{{ .created_before }}"{{ end }}{{ if .crm_contact_id }}, crmContactId: "{{ .crm_contact_id }}"{{ end }}{{ if .crm_organization_id }}, crmOrganizationId: "{{ .crm_organization_id }}"{{ end }}{{ if .due_after }}, dueAfter: "{{ .due_after }}"{{ end }}{{ if .due_before }}, dueBefore: "{{ .due_before }}"{{ end }}{{ if .health_status_filter }}, healthStatusFilter: {{ .health_status_filter }}{{ end }}{{ if .iid }}, iid: "{{ .iid }}"{{ end }}{{ if .include_ancestors }}, includeAncestors: {{ .include_ancestors }}{{ end }}{{ if .include_descendants }}, includeDescendants: {{ .include_descendants }}{{ end }}{{ if .iteration_wildcard_id }}, iterationWildcardId: {{ .iteration_wildcard_id }}{{ end }}{{ if .milestone_wildcard_id }}, milestoneWildcardId: {{ .milestone_wildcard_id }}{{ end }}{{ if .my_reaction_emoji }}, myReactionEmoji: "{{ .my_reaction_emoji }}"{{ end }}{{ if .release_tag_wildcard_id }}, releaseTagWildcardId: {{ .release_tag_wildcard_id }}{{ end }}{{ if .search }}, search: "{{ .search }}"{{ end }}{{ if .sort }}, sort: {{ .sort }}{{ end }}{{ if .state }}, state: {{ .state }}{{ end }}{{ if .subscribed }}, subscribed: {{ .subscribed }}{{ end }}{{ if .updated_after }}, updatedAfter: "{{ .updated_after }}"{{ end }}{{ if .updated_before }}, updatedBefore: "{{ .updated_before }}"{{ end }}{{ if .weight }}, weight: "{{ .weight }}"{{ end }}{{ if .weight_wildcard_id }}, weightWildcardId: {{ .weight_wildcard_id }}{{ end }}) { nodes { blocked_by_count: blockedByCount blocking_count: blockingCount closed_at: closedAt confidential create_note_email: createNoteEmail created_at: createdAt description duplicated_to_work_item_url: duplicatedToWorkItemUrl hidden id iid imported lock_version: lockVersion moved_to_id: movedToId moved_to_work_item_url: movedToWorkItemUrl name promoted_to_epic_url: promotedToEpicUrl reference state title updated_at: updatedAt user_discussions_count: userDiscussionsCount web_path: webPath web_url: webUrl } pageInfo { hasNextPage endCursor } } } }'
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the group, for example gitlab-org
           schema:
@@ -706,6 +719,12 @@ paths:
                                 items:
                                   type: object
                                   properties:
+                                    blocked_by_count:
+                                      type: integer
+                                      description: Count of items blocking the work item.
+                                    blocking_count:
+                                      type: integer
+                                      description: Count of items the work item is blocking.
                                     closed_at:
                                       type: string
                                       description: Timestamp of when the work item was closed.
@@ -738,7 +757,10 @@ paths:
                                       description: Indicates whether the work item was imported.
                                     lock_version:
                                       type: integer
-                                      description: Lock version of the work item. Incremented each time the work item is updated.
+                                      description: Version of the title and description of the work item, incremented when either changes. Pass it as `lockVersion` when updating the work item to detect concurrent edits.
+                                    moved_to_id:
+                                      type: string
+                                      description: ID of the work item that the work item was moved to. Null if the work item was not moved, or the current user cannot read the work item it was moved to.
                                     moved_to_work_item_url:
                                       type: string
                                       description: URL of the work item that the work item was moved to.
@@ -789,7 +811,7 @@ paths:
         url: https://docs.gitlab.com/api/graphql/reference/#projectworkitemtypes
       x-stackQL-graphQL:
         id: gitlab.work_items.project_work_item_types.list
-        url: https://gitlab.com/api/graphql
+        url: https://{host}/api/graphql
         httpVerb: POST
         responseSelection:
           jsonPath: $.data.project.workItemTypes.nodes[*]
@@ -801,7 +823,7 @@ paths:
       x-stackql-protocol: graphql
       parameters:
         - name: full_path
-          in: query
+          in: path
           required: true
           description: Full path of the project, for example gitlab-org/gitlab
           schema:

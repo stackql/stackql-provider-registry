@@ -1,7 +1,7 @@
 openapi: 3.1.1
 info:
   title: GoDaddy Domains
-  description: 'Registered domain inventory, settings and lifecycle: domain details, contacts, nameservers, renewal, cancellation, registrant changes, privacy forwarding, pending actions and notifications (Domains v1 and v2), the v3 domain list and asynchronous operations, and monthly API usage.'
+  description: 'Registered domain inventory, settings and lifecycle: domain details, contacts, nameservers, renewal, cancellation, registrant changes, privacy forwarding, pending actions and notifications (Domains v1 and v2), the v3 domain list, auto-renew and transfer-lock settings, renewal quotes, renewals and asynchronous operations, and monthly API usage.'
   version: v00.00.00000
 servers:
   - url: https://api.godaddy.com
@@ -2618,14 +2618,367 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       operationId: getDomainsUsageByYyyymm
+  /v3/domains/renewal-quotes:
+    post:
+      operationId: quoteRenewal
+      tags:
+        - Renewal Quotes
+      summary: Quote a single-domain renewal (no commitment)
+      description: |
+        Prices the renewal, checks domain eligibility and ownership, computes
+        the projected new expiry date, and mints a single-use quoteToken with
+        a 10-minute TTL. Free and read-only; safe to call speculatively. A
+        200 is returned only when a quoteToken is issued.
+
+        Attached add-on products (e.g. Domain Protection, Privacy) that are
+        active on the domain at quote time renew with the domain; their cost
+        is included in the quoted price. Add-on renewal is automatic and
+        cannot be suppressed via this endpoint. To exclude an add-on from
+        the renewal, cancel its subscription before quoting. If add-on
+        subscriptions change after quoting, obtain a fresh quote to reflect
+        the updated state.
+
+        Evaluation order:
+        (1) Unsupported TLD: 422.
+        (2) Domain not found or not owned by the caller: 404 (collapsed to
+            avoid ownership enumeration).
+        (3) Domain found but cannot be renewed as requested: 422; the issue
+            field names the specific constraint: period out of range, too early
+            in the renewal window, or domain status prevents renewal (e.g.
+            expired, in RGP redemption, or pending deletion).
+        (4) Otherwise: 200 with a locked quoteToken.
+
+        The quoteToken hash binds domain + period + price + currency +
+        currentExpiresAt + iscCode (empty string when not supplied). The
+        currentExpiresAt binding serves as the expiry guard: if the domain is
+        renewed by another operation between quote and execute, the re-hash
+        mismatches and execute returns QUOTE_MISMATCH, preventing a double
+        renewal.
+      parameters:
+        - $ref: '#/components/parameters/xRequestId'
+        - $ref: '#/components/parameters/iscCode'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - domain
+              properties:
+                domain:
+                  type: string
+                  description: The owned domain name to quote for renewal, in punycode A-label form.
+                  example: example.com
+                period:
+                  type: integer
+                  minimum: 1
+                  maximum: 10
+                  default: 1
+                  description: Renewal period in years.
+            examples:
+              minimal:
+                summary: Minimal — renew for 1 year at default pricing
+                value:
+                  domain: example.com
+              withPeriod:
+                summary: Multi-year renewal with ISC pricing context
+                value:
+                  domain: example.com
+                  period: 2
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: |
+            Eligible renewal quote. A quoteToken is always present on 200.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/xRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenewalQuote'
+              examples:
+                eligible:
+                  summary: Eligible domain — quoteToken issued
+                  value:
+                    domain: example.com
+                    period: 1
+                    price:
+                      currencyCode: USD
+                      value: 1159
+                    currentExpiresAt: '2027-03-15T00:00:00Z'
+                    resolvedNewExpiresAt: '2028-03-15T00:00:00Z'
+                    quoteToken: 7f3a2b1c-9d8e-4012-a5b6-c1d2e3f4a5b6
+                    expiresAt: '2026-09-01T14:10:00Z'
+                    irreversible: true
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          description: |
+            Domain was not found, or is not owned by the authenticated identity. Both cases return name DOMAIN_NOT_FOUND.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/xRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error_v3'
+              examples:
+                notFound:
+                  summary: Domain not found or not owned
+                  value:
+                    name: DOMAIN_NOT_FOUND
+                    correlationId: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                    message: Domain example.com was not found.
+        '422':
+          description: |
+            Business-rule failure. name UNSUPPORTED_TLD when the TLD is not supported for renewal. name VALIDATION_ERROR with details[].issue INVALID_PERIOD_RANGE, OUTSIDE_RENEWAL_WINDOW, or NOT_RENEWABLE when the domain is owned but cannot be renewed as requested.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/xRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error_v3'
+              examples:
+                unsupportedTld:
+                  summary: TLD is not supported for renewal
+                  value:
+                    name: UNSUPPORTED_TLD
+                    correlationId: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                    message: .comedy is not a supported TLD
+                invalidPeriodRange:
+                  summary: Period is not valid for this TLD
+                  value:
+                    name: VALIDATION_ERROR
+                    correlationId: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                    message: Request failed validation
+                    details:
+                      - field: /period
+                        issue: INVALID_PERIOD_RANGE
+                        description: period 7 is not valid for .de
+                outsideRenewalWindow:
+                  summary: Domain is too far from expiry to renew yet
+                  value:
+                    name: VALIDATION_ERROR
+                    correlationId: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                    message: Request failed validation
+                    details:
+                      - field: /domain
+                        issue: OUTSIDE_RENEWAL_WINDOW
+                        description: Domain is outside the renewal window
+                notRenewable:
+                  summary: Domain status does not permit renewal
+                  value:
+                    name: VALIDATION_ERROR
+                    correlationId: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                    message: Request failed validation
+                    details:
+                      - field: /domain
+                        issue: NOT_RENEWABLE
+                        description: Domain status does not permit renewal
+        '429':
+          $ref: '#/components/responses/429'
+  /v3/domains/renewals:
+    post:
+      operationId: renewDomain
+      tags:
+        - Renewals
+      summary: Renew a domain (requires quoteToken)
+      description: |
+        Executes a previously quoted domain renewal. Irreversible once
+        accepted; creates a charge and extends the domain expiry. Requires a
+        valid unexpired quoteToken from quoteRenewal, an Idempotency-Key
+        header, and a consent record. The target domain and period are in the
+        request body alongside the quoteToken.
+
+        Attached add-on products active at quote time renew with the domain;
+        their cost is locked into the quoteToken and included in the charged
+        price. Add-on renewal is automatic and cannot be suppressed via this
+        endpoint.
+
+        Idempotency takes precedence over the single-use check: retrying with
+        the same Idempotency-Key replays the original operation even after
+        the token is consumed.
+
+        Returns a Renewal entity. Poll links[rel=self] (GET /renewals/{renewalId})
+        until status is COMPLETED or FAILED. The operationId field is also
+        provided for clients that prefer GET /operations/{operationId}; both
+        resolve the same resource.
+
+        On execute, supply consent.agreedAt. agreedBy is server-derived.
+        Period must match the preceding quote; if omitted it defaults to 1.
+
+        Evaluation order (after auth and structural validation):
+        (1) Quote lifecycle: expired or already-consumed token returns 409.
+        (2) Domain not found or not owned by the caller: 404.
+        (3) Re-hash the quoteToken: any bound-value drift returns 422 (quote
+            mismatch). Obtain a fresh quote and retry.
+        (4) Domain still owned but no longer renewable as requested: 422
+            (validation error).
+        (5) Otherwise: 202 with the Renewal entity.
+      parameters:
+        - $ref: '#/components/parameters/xRequestId'
+        - $ref: '#/components/parameters/idempotencyKey'
+        - $ref: '#/components/parameters/iscCode'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Renewal'
+            examples:
+              standard:
+                summary: Renew for the quoted period
+                value:
+                  domain: example.com
+                  period: 1
+                  quoteToken: 7f3a2b1c-9d8e-4012-a5b6-c1d2e3f4a5b6
+                  consent:
+                    agreedAt: '2026-09-01T14:02:00Z'
+      security:
+        - bearerAuth: []
+      responses:
+        '202':
+          description: |
+            Renewal accepted. Poll the self link for status until COMPLETED or FAILED.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/xRequestId'
+            Location:
+              $ref: '#/components/headers/location'
+            Retry-After:
+              $ref: '#/components/headers/retryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Renewal'
+              examples:
+                accepted:
+                  summary: Renewal accepted, status CONFIRMED
+                  value:
+                    renewalId: 4b2f9e1a-8c7d-4a3b-b2d1-e3f4a5b6c7d8
+                    domain: example.com
+                    period: 1
+                    price:
+                      currencyCode: USD
+                      value: 1159
+                    consent:
+                      agreedAt: '2026-09-01T14:02:00Z'
+                      agreedBy:
+                        type: DIRECT
+                        principal: 550e8400-e29b-41d4-a716-446655440000
+                        ip: 203.0.113.7
+                    status: CONFIRMED
+                    operationId: 9f1c2e7a-4b3d-4e8f-a1c2-3d4e5f6a7b8c
+                    createdAt: '2026-09-01T14:02:05Z'
+                    updatedAt: '2026-09-01T14:02:05Z'
+                    links:
+                      - rel: self
+                        href: /v3/domains/renewals/4b2f9e1a-8c7d-4a3b-b2d1-e3f4a5b6c7d8
+                      - rel: operation
+                        href: /v3/domains/operations/9f1c2e7a-4b3d-4e8f-a1c2-3d4e5f6a7b8c
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          description: |
+            Domain was not found, or is not owned by the authenticated identity (including post-quote transfer or cancel). Both cases return name DOMAIN_NOT_FOUND.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/xRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error_v3'
+              examples:
+                notFound:
+                  summary: Domain not found or not owned
+                  value:
+                    name: DOMAIN_NOT_FOUND
+                    correlationId: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                    message: domain not found
+        '409':
+          $ref: '#/components/responses/409'
+        '422':
+          description: |
+            Business-rule failure. name QUOTE_MISMATCH when a bound quote field no longer matches (domain, period, price, currency, currentExpiresAt, or iscCode). name VALIDATION_ERROR with details[].issue INVALID_PERIOD_RANGE, OUTSIDE_RENEWAL_WINDOW, or NOT_RENEWABLE when the domain is owned but cannot be renewed as requested.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/xRequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error_v3'
+              examples:
+                quoteMismatch:
+                  summary: Bound quote field no longer matches
+                  value:
+                    name: QUOTE_MISMATCH
+                    correlationId: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                    message: request does not match the quoted domain/period/price/expiry; obtain a new quote
+                notRenewable:
+                  summary: Domain status no longer permits renewal
+                  value:
+                    name: VALIDATION_ERROR
+                    correlationId: a1b2c3d4-e5f6-7890-abcd-ef1234567890
+                    message: Request failed validation
+                    details:
+                      - field: /domain
+                        issue: NOT_RENEWABLE
+                        description: Domain status does not permit renewal
+        '429':
+          $ref: '#/components/responses/429'
+  /v3/domains/renewals/{renewalId}:
+    get:
+      operationId: getRenewal
+      tags:
+        - Renewals
+      summary: Get a renewal record
+      description: |
+        Returns a single renewal record by its server-assigned renewalId, including the current execution status and the domain's new expiry date once the renewal completes. This is the concrete poll endpoint for renewal operations; the abstract equivalent is GET /operations/{operationId}.
+        Poll until status is COMPLETED or FAILED. Non-terminal statuses (CONFIRMED, EXECUTING) indicate the operation is still in progress; use the Retry-After response header to pace polling.
+      parameters:
+        - $ref: '#/components/parameters/xRequestId'
+        - $ref: '#/components/parameters/renewalId'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Renewal record returned.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/xRequestId'
+            Retry-After:
+              $ref: '#/components/headers/retryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Renewal'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
   /v3/domains/domain-names:
     get:
       operationId: listDomains
       tags:
         - Domains
       summary: List registered domains
-      description: |
-        Returns a paginated collection of domain names owned by the authenticated account. Supports filtering by statuses and cursor-based pagination. The statuses and lifecycleGroups parameters are mutually exclusive; supplying both returns 400 Bad Request. An unrecognized value for statuses or lifecycleGroups returns 400 Bad Request.
+      description: Returns a paginated collection of domain names owned by the authenticated account. Supports filtering by statuses or lifecycleGroups (mutually exclusive; supplying both returns 400). An unrecognized status or lifecycle group value also returns 400.
       parameters:
         - $ref: '#/components/parameters/xRequestId'
         - $ref: '#/components/parameters/pageToken'
@@ -2833,27 +3186,163 @@ paths:
           $ref: '#/components/responses/422'
         '429':
           $ref: '#/components/responses/429'
+  /v3/domains/domain-names/{domain_name}/auto-renew:
+    post:
+      operationId: setAutoRenew
+      tags:
+        - Domain Management
+      summary: Set auto-renew setting for a domain
+      description: |
+        Sets the auto-renewal preference for the domain. When enabled, the domain will be automatically renewed before expiration using the payment method on file. Returns a DomainOperation; propagation to the registry is asynchronous.
+      parameters:
+        - $ref: '#/components/parameters/xRequestId'
+        - $ref: '#/components/parameters/domainNamePath'
+        - $ref: '#/components/parameters/idempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - autoRenew
+              properties:
+                autoRenew:
+                  type: boolean
+                  description: Whether the domain renews automatically before it expires (the request body boolean).
+            examples:
+              enableAutoRenew:
+                summary: Enable auto-renewal
+                value: true
+              disableAutoRenew:
+                summary: Disable auto-renewal
+                value: false
+      security:
+        - bearerAuth: []
+      responses:
+        '202':
+          description: Auto-renew update accepted; poll the operation for completion.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/xRequestId'
+            Location:
+              $ref: '#/components/headers/location'
+            Retry-After:
+              $ref: '#/components/headers/retryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainOperation'
+        '400':
+          $ref: '#/components/responses/400'
+          description: |
+            Malformed request body (must be a boolean value: true or false).
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+          description: |
+            Forbidden. The authenticated user does not have permission to modify this domain's auto-renew settings.
+        '404':
+          $ref: '#/components/responses/404'
+          description: |
+            Domain not found in the authenticated account.
+        '409':
+          $ref: '#/components/responses/409'
+          description: |
+            Domain state conflict. The domain cannot be modified while in certain states (e.g., transfer in progress, domain locked or held).
+        '422':
+          $ref: '#/components/responses/422'
+          description: |
+            Unprocessable request. Possible reasons: - Domain status is not ACTIVE (e.g., HELD_REGISTRAR, LOCKED_REGISTRAR,
+              PENDING_TRANSFER, SUSPENDED, EXPIRED)
+            - Requested auto-renew state already matches the current setting - Registry or TLD-specific restrictions prevent the change
+        '429':
+          $ref: '#/components/responses/429'
+          description: |
+            Too many requests. Rate limit exceeded; retry after the time specified in the Retry-After header.
+  /v3/domains/domain-names/{domain_name}/transfer-lock:
+    post:
+      operationId: setTransferLock
+      tags:
+        - Domain Management
+      summary: Set transfer-lock setting for a domain
+      description: |
+        Sets the transfer lock (also known as registrar lock) for the domain. When enabled, the domain cannot be transferred to another registrar without first unlocking it. Disabling transfer lock is typically a prerequisite step for initiating an outbound domain transfer. Returns a DomainOperation; propagation to the registry is asynchronous.
+      parameters:
+        - $ref: '#/components/parameters/xRequestId'
+        - $ref: '#/components/parameters/domainNamePath'
+        - $ref: '#/components/parameters/idempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - transferLock
+              properties:
+                transferLock:
+                  type: boolean
+                  description: Whether the domain is locked against transfer to another registrar (the request body boolean).
+            examples:
+              enableTransferLock:
+                summary: Enable transfer lock
+                value: true
+              disableTransferLock:
+                summary: Disable transfer lock
+                value: false
+      security:
+        - bearerAuth: []
+      responses:
+        '202':
+          description: Transfer lock update accepted; poll the operation for completion.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/xRequestId'
+            Location:
+              $ref: '#/components/headers/location'
+            Retry-After:
+              $ref: '#/components/headers/retryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainOperation'
+        '400':
+          $ref: '#/components/responses/400'
+          description: |
+            Malformed request body (must be a boolean value: true or false).
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+          description: |
+            Forbidden. The authenticated user does not have permission to modify this domain's transfer lock settings.
+        '404':
+          $ref: '#/components/responses/404'
+          description: |
+            Domain not found in the authenticated account.
+        '409':
+          $ref: '#/components/responses/409'
+          description: |
+            Domain state conflict. The domain cannot be modified while in certain states (e.g., transfer in progress, domain held).
+        '422':
+          $ref: '#/components/responses/422'
+          description: |
+            Unprocessable request. Possible reasons: - Domain status is not ACTIVE (e.g., HELD_REGISTRAR, PENDING_TRANSFER,
+              SUSPENDED, EXPIRED)
+            - Requested transfer lock state already matches the current setting - TLD does not support transfer locking (some TLDs do not offer this feature) - Registry or TLD-specific restrictions prevent the change
+        '429':
+          $ref: '#/components/responses/429'
+          description: |
+            Too many requests. Rate limit exceeded; retry after the time specified in the Retry-After header.
   /v3/domains/operations/{operationId}:
     get:
       operationId: getOperation
       tags:
         - Operations
       summary: Poll an async domain operation
-      description: |
-        Universal poll endpoint for all asynchronous domain mutations. Returns
-        the current state of the operation. Non-terminal responses include a
-        `Retry-After` header.
-
-        Terminal statuses:
-        - `COMPLETED` — operation succeeded; `result` contains the final outcome.
-        - `FAILED` — operation terminated with an error; `error` contains detail.
-
-        While status is non-terminal (`CONFIRMED`, `EXECUTING`), neither
-        `result` nor `error` is present. Poll until a terminal status is reached.
-
-        The poll URL is provided in the `Location` header of the initiating 202
-        response and in `links[rel=self]`. Clients must not construct this URL
-        independently.
+      description: Universal poll endpoint for all asynchronous domain mutations. Non-terminal responses include a Retry-After header. Terminal statuses are COMPLETED (result field present) and FAILED (error field present). Poll using the URL from the initiating 202 Location header or links[rel=self].
       parameters:
         - $ref: '#/components/parameters/xRequestId'
         - $ref: '#/components/parameters/operationId'
@@ -4910,6 +5399,254 @@ components:
         - postalCode
         - country
       type: object
+    RenewalQuote:
+      title: Renewal Quote
+      description: |
+        A price quote for renewing a single owned domain. Contains the locked renewal price, current and projected new expiry dates, and a short-lived single-use quoteToken that must be presented on the subsequent renewal execute call. Returned only when the domain is eligible to renew for the requested period; ineligibility is an HTTP error, not a negative 200.
+        The quoteToken hash binds domain + period + price + currency + currentExpiresAt + iscCode (empty string when not supplied). Binding currentExpiresAt folds in an expiry guard: if the domain is renewed or its expiry changes between quote and execute, the re-hash mismatches and the execute returns QUOTE_MISMATCH, preventing a double renewal. Binding iscCode ensures the locked price applies only when the same pricing context is presented on execute.
+      type: object
+      required:
+        - domain
+        - period
+        - price
+        - currentExpiresAt
+        - resolvedNewExpiresAt
+        - quoteToken
+        - expiresAt
+        - irreversible
+      properties:
+        domain:
+          type: string
+          description: |
+            The domain name being quoted for renewal, in punycode A-label form for IDNs.
+          example: example.com
+        period:
+          type: integer
+          minimum: 1
+          maximum: 10
+          description: |
+            Renewal period in years for which the price is quoted. Defaults to 1 when not supplied on the quote request.
+          example: 1
+        price:
+          type: object
+          title: Simple Money
+          description: The currency and amount for a financial transaction, such as a balance or payment due. Use for value representations with default transactable-value precision.
+          properties:
+            currencyCode:
+              $ref: '#/components/schemas/CurrencyCode'
+            value:
+              type: integer
+              format: int64
+              description: The value, which might represent intergrals for currencies like `JPY` that are not typically fractional; or, with an implied decimal fraction for currencies like `TND` that are subdivided into thousandths. For the implied number of decimal places for a currency code, see [ISO-4217 Currency Codes](https://en.wikipedia.org/wiki/ISO_4217).
+          required:
+            - currencyCode
+            - value
+        currentExpiresAt:
+          description: 'A date and time, in [Internet date and time format](https://tools.ietf.org/html/rfc3339#section-5.6). Note: The regular expression provides static schematic guidance but does not reject all invalid dates.'
+          type: string
+          minLength: 20
+          maxLength: 64
+          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[1-2][0-9]|3[0-1])[T,t]([0-1][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)([.][0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$
+          readOnly: true
+        resolvedNewExpiresAt:
+          description: 'A date and time, in [Internet date and time format](https://tools.ietf.org/html/rfc3339#section-5.6). Note: The regular expression provides static schematic guidance but does not reject all invalid dates.'
+          type: string
+          minLength: 20
+          maxLength: 64
+          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[1-2][0-9]|3[0-1])[T,t]([0-1][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)([.][0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$
+          readOnly: true
+        quoteToken:
+          description: A universally unique identifier (UUID) in [RFC-4122 format](https://tools.ietf.org/html/rfc4122).
+          type: string
+          format: uuid
+          example: 7f3a2b1c-9d8e-4012-a5b6-c1d2e3f4a5b6
+        expiresAt:
+          description: 'A date and time, in [Internet date and time format](https://tools.ietf.org/html/rfc3339#section-5.6). Note: The regular expression provides static schematic guidance but does not reject all invalid dates.'
+          type: string
+          minLength: 20
+          maxLength: 64
+          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[1-2][0-9]|3[0-1])[T,t]([0-1][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)([.][0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$
+        irreversible:
+          type: boolean
+          description: |
+            Whether executing this quote is irreversible once accepted. Always true for renewal — a charge is created and the domain's expiry is extended. Provided so agents can calibrate the explicitness of any confirmation step before directing the user to execute.
+          example: true
+    Error_v3:
+      type: object
+      title: Error
+      description: The error information.
+      properties:
+        name:
+          type: string
+          description: The human-readable, unique name of the error.
+        correlationId:
+          type: string
+          description: Internal identifier used for correlation purposes.
+        message:
+          type: string
+          description: The message that describes the error.
+        informationLink:
+          type: string
+          description: The URI for detailed information related to this error for the developer.
+        details:
+          type: array
+          description: An array of additional details about the error. Required for client-side `4XX` errors.
+          additionalItems: false
+          items:
+            $ref: '#/components/schemas/ErrorDetails'
+        links:
+          type: array
+          description: An array of error-related HATEOAS links.
+          readOnly: true
+          items:
+            $ref: '#/components/schemas/LinkDescription'
+            readOnly: true
+      required:
+        - name
+        - correlationId
+        - message
+    Renewal:
+      title: Renewal
+      description: |
+        A domain renewal entity created when a POST /renewals request is accepted. Renewals are a top-level resource with their own stable renewalId; the domain relationship is captured in the representation.
+        On POST /renewals, supply the writable fields (domain, quoteToken, and consent; period is optional). The server returns the full Renewal with readOnly fields populated. Poll links[rel=self] (GET /renewals/{renewalId}) until status reaches COMPLETED or FAILED. The same resource is also reachable via GET /operations/{operationId} for clients operating at the abstract level; operationId is included in the representation for that purpose.
+        The price commitment rides in the quoteToken; consent records when the customer confirmed the charge. Renewals have no legal-agreement or fee acknowledgment surface — use RenewalConsent, not Consent.
+      type: object
+      required:
+        - domain
+        - quoteToken
+        - consent
+      properties:
+        renewalId:
+          description: A universally unique identifier (UUID) in [RFC-4122 format](https://tools.ietf.org/html/rfc4122).
+          type: string
+          format: uuid
+          readOnly: true
+        domain:
+          type: string
+          description: |
+            The domain name to renew, in punycode A-label form for IDNs. Must match the domain in the quoteToken.
+          example: example.com
+        orderId:
+          type: string
+          description: |
+            The orderId of the order that processed this renewal. Present only when status is COMPLETED. Not present for failed or in-progress renewals.
+          readOnly: true
+        period:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 1
+          description: |
+            Renewal period in years. Must match the period in the preceding quote. If omitted, defaults to 1 — so omit only when the quote was for 1 year; otherwise echo the quoted period.
+          example: 1
+        price:
+          type: object
+          title: Simple Money
+          description: The currency and amount for a financial transaction, such as a balance or payment due. Use for value representations with default transactable-value precision.
+          properties:
+            currencyCode:
+              $ref: '#/components/schemas/CurrencyCode'
+            value:
+              type: integer
+              format: int64
+              description: The value, which might represent intergrals for currencies like `JPY` that are not typically fractional; or, with an implied decimal fraction for currencies like `TND` that are subdivided into thousandths. For the implied number of decimal places for a currency code, see [ISO-4217 Currency Codes](https://en.wikipedia.org/wiki/ISO_4217).
+          required:
+            - currencyCode
+            - value
+          readOnly: true
+        quoteToken:
+          description: A universally unique identifier (UUID) in [RFC-4122 format](https://tools.ietf.org/html/rfc4122).
+          type: string
+          format: uuid
+          writeOnly: true
+          example: 7f3a2b1c-9d8e-4012-a5b6-c1d2e3f4a5b6
+        consent:
+          title: Renewal Consent
+          description: |
+            Customer confirmation for a domain renewal. Distinct from Consent: renewals have no legal-agreement set and no purchase fees, so agreementTypes and acknowledgedFees are not part of this type. The caller supplies agreedAt; the server derives agreedBy from the authenticated request context.
+          type: object
+          required:
+            - agreedAt
+          properties:
+            agreedAt:
+              description: 'A date and time, in [Internet date and time format](https://tools.ietf.org/html/rfc3339#section-5.6). Note: The regular expression provides static schematic guidance but does not reject all invalid dates.'
+              type: string
+              minLength: 20
+              maxLength: 64
+              pattern: ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[1-2][0-9]|3[0-1])[T,t]([0-1][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)([.][0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$
+            agreedBy:
+              title: Consent Actor
+              description: |
+                Identifies who gave consent and who transmitted it. One uniform schema for all actor types. Self-reported by the caller and treated as supplementary attestation; the server verifies principal against the resolved auth identity (OAuth token + X-Shopper-Id) and rejects with consent_principal_mismatch on disagreement. The persisted consent record is the union of this block and the verified auth context.
+                principal identifies the account holder whose consent is being recorded. actor identifies the automated or intermediary party that transmitted the consent when different from the principal. For DIRECT, actor is omitted.
+              type: object
+              required:
+                - type
+                - principal
+              properties:
+                type:
+                  title: Consent Actor Type
+                  description: |
+                    Who transmitted consent on behalf of the principal. DIRECT — the principal acted directly; actor is omitted. AGENT — an AI or automation acted on behalf of the principal. RESELLER — a reseller acted on behalf of a shopper.
+                  type: string
+                  example: DIRECT
+                principal:
+                  type: string
+                  description: |
+                    The shopper or account ID whose consent is being recorded. Must match the shopper resolved from the OAuth token and X-Shopper-Id header; mismatch returns consent_principal_mismatch.
+                  example: shopper_123
+                actor:
+                  type: string
+                  description: |
+                    The automated agent or system that transmitted the consent. Omitted for DIRECT. For AGENT, identifies the specific agent instance. For RESELLER, may identify the reseller when distinct from the OAuth token subject.
+                  example: agent:claude/atlas-1
+                ip:
+                  type: string
+                  description: |
+                    The IP address of the principal at the time consent was expressed, if known. Optional — an absent IP with a verified principal is preferred over a fabricated one.
+                  example: 203.0.113.7
+              readOnly: true
+        status:
+          title: Domain Operation Status
+          description: |
+            The execution state of an asynchronous domain operation. CONFIRMED — operation has been accepted and is queued for execution. EXECUTING — operation is actively being processed by the registry or downstream systems. COMPLETED — operation finished successfully; result data is available. FAILED — operation terminated with an unrecoverable error; error detail is attached.
+          type: string
+          readOnly: true
+        operationId:
+          description: A universally unique identifier (UUID) in [RFC-4122 format](https://tools.ietf.org/html/rfc4122).
+          type: string
+          format: uuid
+          readOnly: true
+          example: 9f1c2e7a-4b3d-4e8f-a1c2-3d4e5f6a7b8c
+        expiresAt:
+          description: 'A date and time, in [Internet date and time format](https://tools.ietf.org/html/rfc3339#section-5.6). Note: The regular expression provides static schematic guidance but does not reject all invalid dates.'
+          type: string
+          minLength: 20
+          maxLength: 64
+          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[1-2][0-9]|3[0-1])[T,t]([0-1][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)([.][0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$
+          readOnly: true
+        createdAt:
+          description: 'A date and time, in [Internet date and time format](https://tools.ietf.org/html/rfc3339#section-5.6). Note: The regular expression provides static schematic guidance but does not reject all invalid dates.'
+          type: string
+          minLength: 20
+          maxLength: 64
+          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[1-2][0-9]|3[0-1])[T,t]([0-1][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)([.][0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$
+          readOnly: true
+        updatedAt:
+          description: 'A date and time, in [Internet date and time format](https://tools.ietf.org/html/rfc3339#section-5.6). Note: The regular expression provides static schematic guidance but does not reject all invalid dates.'
+          type: string
+          minLength: 20
+          maxLength: 64
+          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[1-2][0-9]|3[0-1])[T,t]([0-1][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)([.][0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$
+          readOnly: true
+        links:
+          type: array
+          items:
+            $ref: '#/components/schemas/LinkDescription'
+          description: |
+            HATEOAS link relations for this renewal. rel=self — the canonical URL for this renewal record (GET /renewals/{renewalId}). rel=domain — the renewed domain-name resource once status is COMPLETED. rel=operation — the abstract operation at GET /operations/{operationId}.
+          readOnly: true
     DomainStatus:
       title: Domain Status
       description: |
@@ -5030,7 +5767,6 @@ components:
           type: boolean
           description: |
             Whether the registry transfer-lock (clientTransferProhibited) is engaged. When true, outbound transfers to another registrar are blocked at the registry.
-          readOnly: true
         nameServers:
           title: Name Servers
           description: |
@@ -5048,7 +5784,7 @@ components:
           items:
             $ref: '#/components/schemas/LinkDescription'
           description: |
-            HATEOAS links for domain sub-resources. rel=self — canonical URL for this domain resource. rel=nameservers — nameserver management sub-resource. rel=contacts — contact management sub-resource. rel=privacy — privacy toggle sub-resource.
+            HATEOAS links for domain sub-resources. rel=self — canonical URL for this domain resource. rel=nameservers — nameserver management sub-resource. rel=contacts — contact management sub-resource. rel=privacy — privacy toggle sub-resource. rel=auto-renew — auto-renewal setting sub-resource. rel=transfer-lock — transfer lock setting sub-resource.
           readOnly: true
     NameServers:
       title: Name Servers
@@ -5189,6 +5925,49 @@ components:
       description: A universally unique identifier (UUID) in [RFC-4122 format](https://tools.ietf.org/html/rfc4122).
       type: string
       format: uuid
+    SimpleMoney:
+      type: object
+      title: Simple Money
+      description: The currency and amount for a financial transaction, such as a balance or payment due. Use for value representations with default transactable-value precision.
+      properties:
+        currencyCode:
+          $ref: '#/components/schemas/CurrencyCode'
+        value:
+          type: integer
+          format: int64
+          description: The value, which might represent intergrals for currencies like `JPY` that are not typically fractional; or, with an implied decimal fraction for currencies like `TND` that are subdivided into thousandths. For the implied number of decimal places for a currency code, see [ISO-4217 Currency Codes](https://en.wikipedia.org/wiki/ISO_4217).
+      required:
+        - currencyCode
+        - value
+    DateTime:
+      description: 'A date and time, in [Internet date and time format](https://tools.ietf.org/html/rfc3339#section-5.6). Note: The regular expression provides static schematic guidance but does not reject all invalid dates.'
+      type: string
+      minLength: 20
+      maxLength: 64
+      pattern: ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[1-2][0-9]|3[0-1])[T,t]([0-1][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)([.][0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$
+    ErrorDetails:
+      title: Error Details
+      type: object
+      description: The error details. Required for client-side `4XX` errors.
+      properties:
+        field:
+          type: string
+          description: The field that caused the error. If the field is in the body, set this value to the JSON pointer to that field. Required for client-side errors.
+        value:
+          type: string
+          description: The value of the field that caused the error.
+        location:
+          type: string
+          description: The location of the field that caused the error. Value is `body`, `path`, or `query`.
+          default: body
+        issue:
+          type: string
+          description: The unique fine-grained application-level error code.
+        description:
+          type: string
+          description: The human-readable description for an issue. The description MAY change over the lifetime of an API, so clients MUST NOT depend on this value.
+      required:
+        - issue
     LinkDescription:
       title: Link Description
       type: object
@@ -5221,46 +6000,57 @@ components:
       required:
         - rel
         - href
-    Error_v3:
+    RenewalConsent:
+      title: Renewal Consent
+      description: |
+        Customer confirmation for a domain renewal. Distinct from Consent: renewals have no legal-agreement set and no purchase fees, so agreementTypes and acknowledgedFees are not part of this type. The caller supplies agreedAt; the server derives agreedBy from the authenticated request context.
       type: object
-      title: Error
-      description: The error information.
-      properties:
-        name:
-          type: string
-          description: The human-readable, unique name of the error.
-        correlationId:
-          type: string
-          description: Internal identifier used for correlation purposes.
-        message:
-          type: string
-          description: The message that describes the error.
-        informationLink:
-          type: string
-          description: The URI for detailed information related to this error for the developer.
-        details:
-          type: array
-          description: An array of additional details about the error. Required for client-side `4XX` errors.
-          additionalItems: false
-          items:
-            $ref: '#/components/schemas/ErrorDetails'
-        links:
-          type: array
-          description: An array of error-related HATEOAS links.
-          readOnly: true
-          items:
-            $ref: '#/components/schemas/LinkDescription'
-            readOnly: true
       required:
-        - name
-        - correlationId
-        - message
-    DateTime:
-      description: 'A date and time, in [Internet date and time format](https://tools.ietf.org/html/rfc3339#section-5.6). Note: The regular expression provides static schematic guidance but does not reject all invalid dates.'
+        - agreedAt
+      properties:
+        agreedAt:
+          description: 'A date and time, in [Internet date and time format](https://tools.ietf.org/html/rfc3339#section-5.6). Note: The regular expression provides static schematic guidance but does not reject all invalid dates.'
+          type: string
+          minLength: 20
+          maxLength: 64
+          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[1-2][0-9]|3[0-1])[T,t]([0-1][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)([.][0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$
+        agreedBy:
+          title: Consent Actor
+          description: |
+            Identifies who gave consent and who transmitted it. One uniform schema for all actor types. Self-reported by the caller and treated as supplementary attestation; the server verifies principal against the resolved auth identity (OAuth token + X-Shopper-Id) and rejects with consent_principal_mismatch on disagreement. The persisted consent record is the union of this block and the verified auth context.
+            principal identifies the account holder whose consent is being recorded. actor identifies the automated or intermediary party that transmitted the consent when different from the principal. For DIRECT, actor is omitted.
+          type: object
+          required:
+            - type
+            - principal
+          properties:
+            type:
+              title: Consent Actor Type
+              description: |
+                Who transmitted consent on behalf of the principal. DIRECT — the principal acted directly; actor is omitted. AGENT — an AI or automation acted on behalf of the principal. RESELLER — a reseller acted on behalf of a shopper.
+              type: string
+              example: DIRECT
+            principal:
+              type: string
+              description: |
+                The shopper or account ID whose consent is being recorded. Must match the shopper resolved from the OAuth token and X-Shopper-Id header; mismatch returns consent_principal_mismatch.
+              example: shopper_123
+            actor:
+              type: string
+              description: |
+                The automated agent or system that transmitted the consent. Omitted for DIRECT. For AGENT, identifies the specific agent instance. For RESELLER, may identify the reseller when distinct from the OAuth token subject.
+              example: agent:claude/atlas-1
+            ip:
+              type: string
+              description: |
+                The IP address of the principal at the time consent was expressed, if known. Optional — an absent IP with a verified principal is preferred over a fabricated one.
+              example: 203.0.113.7
+          readOnly: true
+    DomainOperationStatus:
+      title: Domain Operation Status
+      description: |
+        The execution state of an asynchronous domain operation. CONFIRMED — operation has been accepted and is queued for execution. EXECUTING — operation is actively being processed by the registry or downstream systems. COMPLETED — operation finished successfully; result data is available. FAILED — operation terminated with an unrecoverable error; error detail is attached.
       type: string
-      minLength: 20
-      maxLength: 64
-      pattern: ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[1-2][0-9]|3[0-1])[T,t]([0-1][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)([.][0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$
     NameserverHostname:
       title: Nameserver Hostname
       description: A fully qualified domain name for an authoritative nameserver.
@@ -5272,11 +6062,6 @@ components:
       title: Domain Operation Type
       description: |
         The type of asynchronous domain operation. Used to distinguish which workflow is being polled on the /operations/{operationId} endpoint. REGISTER — new domain registration.
-      type: string
-    DomainOperationStatus:
-      title: Domain Operation Status
-      description: |
-        The execution state of an asynchronous domain operation. CONFIRMED — operation has been accepted and is queued for execution. EXECUTING — operation is actively being processed by the registry or downstream systems. COMPLETED — operation finished successfully; result data is available. FAILED — operation terminated with an unrecoverable error; error detail is attached.
       type: string
     DomainOperationResult:
       title: Domain Operation Result
@@ -5304,29 +6089,48 @@ components:
           minLength: 20
           maxLength: 64
           pattern: ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[1-2][0-9]|3[0-1])[T,t]([0-1][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)([.][0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$
-    ErrorDetails:
-      title: Error Details
+    CurrencyCode:
+      type: string
+      title: Currency Code
+      description: A three-character ISO-4217 currency code.
+      minLength: 3
+      maxLength: 3
+    ConsentActor:
+      title: Consent Actor
+      description: |
+        Identifies who gave consent and who transmitted it. One uniform schema for all actor types. Self-reported by the caller and treated as supplementary attestation; the server verifies principal against the resolved auth identity (OAuth token + X-Shopper-Id) and rejects with consent_principal_mismatch on disagreement. The persisted consent record is the union of this block and the verified auth context.
+        principal identifies the account holder whose consent is being recorded. actor identifies the automated or intermediary party that transmitted the consent when different from the principal. For DIRECT, actor is omitted.
       type: object
-      description: The error details. Required for client-side `4XX` errors.
-      properties:
-        field:
-          type: string
-          description: The field that caused the error. If the field is in the body, set this value to the JSON pointer to that field. Required for client-side errors.
-        value:
-          type: string
-          description: The value of the field that caused the error.
-        location:
-          type: string
-          description: The location of the field that caused the error. Value is `body`, `path`, or `query`.
-          default: body
-        issue:
-          type: string
-          description: The unique fine-grained application-level error code.
-        description:
-          type: string
-          description: The human-readable description for an issue. The description MAY change over the lifetime of an API, so clients MUST NOT depend on this value.
       required:
-        - issue
+        - type
+        - principal
+      properties:
+        type:
+          title: Consent Actor Type
+          description: |
+            Who transmitted consent on behalf of the principal. DIRECT — the principal acted directly; actor is omitted. AGENT — an AI or automation acted on behalf of the principal. RESELLER — a reseller acted on behalf of a shopper.
+          type: string
+          example: DIRECT
+        principal:
+          type: string
+          description: |
+            The shopper or account ID whose consent is being recorded. Must match the shopper resolved from the OAuth token and X-Shopper-Id header; mismatch returns consent_principal_mismatch.
+          example: shopper_123
+        actor:
+          type: string
+          description: |
+            The automated agent or system that transmitted the consent. Omitted for DIRECT. For AGENT, identifies the specific agent instance. For RESELLER, may identify the reseller when distinct from the OAuth token subject.
+          example: agent:claude/atlas-1
+        ip:
+          type: string
+          description: |
+            The IP address of the principal at the time consent was expressed, if known. Optional — an absent IP with a verified principal is preferred over a fabricated one.
+          example: 203.0.113.7
+    ConsentActorType:
+      title: Consent Actor Type
+      description: |
+        Who transmitted consent on behalf of the principal. DIRECT — the principal acted directly; actor is omitted. AGENT — an AI or automation acted on behalf of the principal. RESELLER — a reseller acted on behalf of a shopper.
+      type: string
   parameters:
     xRequestId:
       name: X-Request-Id
@@ -5334,6 +6138,33 @@ components:
       description: |
         Optional client-generated request correlation identifier, propagated across services and returned in the response X-Request-Id header.
       required: false
+      schema:
+        $ref: '#/components/schemas/Uuid'
+    iscCode:
+      name: iscCode
+      in: query
+      description: |
+        ISC (International Shopper Code) for pricing context. When provided, prices reflect the applicable rates for this ISC.
+      required: false
+      schema:
+        type: string
+      example: ISC_PARTNER_001
+    idempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: |
+        Client-generated unique key (UUID recommended). Retrying a mutating request with the same Idempotency-Key returns the original response without creating a duplicate side effect. Required on all execute endpoints.
+      required: true
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 64
+      example: 9f1c2e7a-4b3d-4e8f-a1c2-3d4e5f6a7b8c
+    renewalId:
+      name: renewalId
+      in: path
+      description: Server-assigned renewal identifier.
+      required: true
       schema:
         $ref: '#/components/schemas/Uuid'
     pageToken:
@@ -5365,17 +6196,6 @@ components:
       schema:
         type: string
       example: example.com
-    idempotencyKey:
-      name: Idempotency-Key
-      in: header
-      description: |
-        Client-generated unique key (UUID recommended). Retrying a mutating request with the same Idempotency-Key returns the original response without creating a duplicate side effect. Required on all execute endpoints.
-      required: true
-      schema:
-        type: string
-        minLength: 16
-        maxLength: 64
-      example: 9f1c2e7a-4b3d-4e8f-a1c2-3d4e5f6a7b8c
     operationId:
       name: operationId
       in: path
@@ -5415,6 +6235,16 @@ components:
             $ref: '#/components/schemas/Error_v3'
     '404':
       description: The requested resource was not found.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/xRequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error_v3'
+    '409':
+      description: |
+        Conflict — the request cannot be completed in the current state. Used for quote lifecycle errors (quote_expired, quote_consumed), domain state conflicts such as domain_already_exists, and immutable DNS records (dns_record_not_mutable) such as GoDaddy-managed SOA and NS records.
       headers:
         X-Request-Id:
           $ref: '#/components/headers/xRequestId'
@@ -5786,6 +6616,63 @@ components:
         delete: []
         replace: []
       description: GoDaddy Domains v2 API (account-level, not customer-scoped). Accepts a Personal Access Token (Bearer) or a classic sso-key credential.
+    renewal_quotes_v3:
+      id: godaddy.domains.renewal_quotes_v3
+      name: renewal_quotes_v3
+      title: Renewal Quotes (Domains v3)
+      methods:
+        create:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v3~1domains~1renewal-quotes/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select: []
+        insert:
+          - $ref: '#/components/x-stackQL-resources/renewal_quotes_v3/methods/create'
+        update: []
+        delete: []
+        replace: []
+      description: GoDaddy Domains v3 API (Personal Access Token only). Mutations are asynchronous and return an operation to poll via domains.operations_v3.
+    renewals_v3:
+      id: godaddy.domains.renewals_v3
+      name: renewals_v3
+      title: Renewals (Domains v3)
+      methods:
+        create:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v3~1domains~1renewals/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '202'
+          request:
+            nativeCasing: camel
+        get:
+          operation:
+            $ref: '#/paths/~1v3~1domains~1renewals~1{renewalId}/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/renewals_v3/methods/get'
+        insert:
+          - $ref: '#/components/x-stackQL-resources/renewals_v3/methods/create'
+        update: []
+        delete: []
+        replace: []
+      description: GoDaddy Domains v3 API (Personal Access Token only). Mutations are asynchronous and return an operation to poll via domains.operations_v3.
     domains_v3:
       id: godaddy.domains.domains_v3
       name: domains_v3
@@ -5830,6 +6717,36 @@ components:
             transform:
               type: golang_template_json_v0.3.0
               body: '{{ if eq (kindOf .nameServers) "string" }}{{ .nameServers }}{{ else }}{{ toJson .nameServers }}{{ end }}'
+            nativeCasing: camel
+        set_auto_renew:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v3~1domains~1domain-names~1{domain_name}~1auto-renew/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '202'
+          request:
+            mediaType: application/json
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{{ if eq (kindOf .autoRenew) "string" }}{{ .autoRenew }}{{ else }}{{ toJson .autoRenew }}{{ end }}'
+            nativeCasing: camel
+        set_transfer_lock:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v3~1domains~1domain-names~1{domain_name}~1transfer-lock/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '202'
+          request:
+            mediaType: application/json
+            transform:
+              type: golang_template_json_v0.3.0
+              body: '{{ if eq (kindOf .transferLock) "string" }}{{ .transferLock }}{{ else }}{{ toJson .transferLock }}{{ end }}'
             nativeCasing: camel
       sqlVerbs:
         select:
