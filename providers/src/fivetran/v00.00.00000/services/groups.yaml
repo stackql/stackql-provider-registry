@@ -219,7 +219,7 @@ paths:
             type: string
         - name: schema
           in: query
-          description: The name used both as the connection's name within the Fivetran system and as the source schema's name within your destination.
+          description: 'Filter the list by connection name. The value is matched against the `schema` field of each connection in the response of this endpoint, for example `hubspot` or `gsheets.sales`. Without `*`, the match is exact. To match part of the name, use `*` for any sequence of characters: for example, `*sales*` returns connections whose `schema` value contains `sales`. Matching is case-sensitive.'
           required: false
           schema:
             type: string
@@ -604,12 +604,6 @@ components:
               description: The UTC timestamp of the next scheduled sync attempt. Non-null only when `sync_state` is `"rescheduled"`. If `schedule_type` is `manual`, the connection expects the sync to be triggered at the designated time through the [Sync Connection Data](https://fivetran.com/docs/rest-api/api-reference/connections/sync-connection) endpoint.
               format: date-time
               example: '2024-12-01T15:43:29.013729Z'
-        config:
-          type: object
-          additionalProperties:
-            type: string
-            description: (opaque JSON object)
-          description: The connection setup configuration.
         schedule:
           $ref: '#/components/schemas/ConnectorSchedule'
         group_id:
@@ -623,7 +617,11 @@ components:
           example: 0
         connected_by:
           type: string
-          description: The unique identifier of the user who has created the connection in your account.
+          description: The unique identifier of the user who most recently set up or edited the connection. Shown as **Last edited by** on the connection's Settings page in the Fivetran dashboard.
+          example: user_id
+        created_by:
+          type: string
+          description: The unique identifier of the user who originally created the connection. Shown as **First connected by** on the connection's Settings page in the Fivetran dashboard. Unlike `connected_by`, this value doesn't change when the connection is edited. `null` if the creating user is unknown.
           example: user_id
         created_at:
           type: string
@@ -708,6 +706,8 @@ components:
           type: object
           additionalProperties:
             type: string
+        data_checks:
+          type: boolean
     GroupSshKeyResponse:
       required:
         - public_key
@@ -767,6 +767,7 @@ components:
           type: boolean
           description: The field indicates if the user is an active Fivetran account user.
           example: true
+          x-terraform-ignore: set through SCIM provisioning, not the REST API
         given_name:
           type: string
           description: The first name of the user.
@@ -792,10 +793,12 @@ components:
           enum:
             - REGULAR_USER
             - SERVICE_ACCOUNT
+          x-terraform-ignore: user_type is not a public input yet (hidden on create); review for inclusion when it is
         has_api_key:
           type: boolean
           description: 'Indicates whether the user has an assigned API key, including expired keys. Accepted values: `true` or `false`.'
           example: true
+          x-terraform-ignore: reported by the server, not user-managed configuration
     AddUserToGroupRequest:
       type: object
       properties:
@@ -855,14 +858,16 @@ components:
       properties:
         cron:
           type: string
+          description: A UNIX cron expression defining the sync schedule. Applies when `schedule_type` is `CRON`.
+          example: 0 */6 * * *
         interval:
           type: integer
-          description: The sync interval in minutes
+          description: 'The sync interval in minutes. Applies when `schedule_type` is `INTERVAL`. To run at a specific time on each configured day, use `schedule_type: TIME_OF_DAY` and `time_of_day` instead; this corresponds to the dashboard''s 24-hour (1440-minute) Custom schedule.'
           format: int32
           example: 360
         schedule_type:
           type: string
-          description: 'The schedule type. Possible values: INTERVAL, TIME_OF_DAY'
+          description: 'The type of sync schedule. Determines which other `schedule` fields apply. Possible values: `INTERVAL` - syncs repeat on a fixed cadence; `interval` is set. `TIME_OF_DAY` - syncs run once on each configured day at `time_of_day`; corresponds to a Custom schedule with a 24-hour (1440-minute) frequency in the dashboard. The `interval` field does not apply. `CRON` - syncs run on a cron expression (requires an Enterprise or Business Critical plan); `cron` is set. `MANUAL` - automatic scheduling is disabled; syncs run only when triggered via the Sync Connection endpoint; `days_of_week` and `interval` are not set.'
           example: INTERVAL
           enum:
             - TIME_OF_DAY
@@ -872,7 +877,7 @@ components:
         days_of_week:
           uniqueItems: true
           type: array
-          description: The days of the week on which the connection syncs
+          description: The days of the week on which the connection syncs. Applies only when `schedule_type` is `INTERVAL` or `TIME_OF_DAY`. When omitted or empty in a request with these schedule types set, the connection syncs on all days.
           example:
             - MONDAY
             - TUESDAY
@@ -893,6 +898,12 @@ components:
               - SUNDAY
         time_of_day:
           type: string
+          description: 'The time of day at which the connection syncs, in `HH:MM` format. Interpreted in the destination group''s configured UTC offset. Applies when `schedule_type` is `TIME_OF_DAY`, with one sync per configured day. In the dashboard, this is available only for a Custom schedule with a 24-hour (1440-minute) frequency. In the API, use `TIME_OF_DAY` rather than `INTERVAL`; `interval: 1440` is not required.'
+          example: '14:00'
+        time_zone:
+          type: string
+          description: The IANA time zone in which the `cron` expression is evaluated, for example `Europe/Prague`. Daylight saving transitions are applied automatically. Only supported when `schedule_type` is `CRON`. When omitted from an update request, the connection's existing time zone is preserved; when it has never been set, the destination group's configured UTC offset is used. A connection that has a transformation scheduled on it cannot be given a time zone it is not already syncing in, whether by setting this field or by switching `schedule_type` back to `auto`, which restores the time zone the connection had before it was set to `manual`.
+          example: Europe/Prague
     SetupTestResultResponse:
       required:
         - status
@@ -949,6 +960,7 @@ components:
           type: boolean
           description: An optional parameter that lets you show all fields on Connect Card including those that are hidden by default for certain connectors.
           example: true
+      description: The [Connect Card](https://fivetran.com/docs/developer-resources/rest-api/getting-started/connect-card) configuration for this connection. Connect Card is a Fivetran-hosted user interface that lets your end users authorize connections without accessing the Fivetran dashboard. `redirect_uri` controls where users land after completing setup.
     DestinationConfiguration:
       type: object
       properties:
@@ -956,6 +968,7 @@ components:
           type: string
           description: Snowflake's virtual warehouse used in the connection
           example: virtual_warehouse
+      description: Destination-specific configuration for the connection. The accepted fields depend on the destination type. For Snowflake destinations, use `virtual_warehouse` to specify the warehouse used for this connection.
     ConnectionTask:
       type: object
       properties:
