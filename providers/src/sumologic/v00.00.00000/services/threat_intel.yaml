@@ -1,13 +1,13 @@
 openapi: 3.0.0
 info:
   title: Sumo Logic Threat Intel API
-  description: Threat intelligence datastore, data sources, retention and indicator ingestion.
+  description: Threat intelligence datastore, data sources, retention, indicator ingestion and the threat indicator catalog (list, read, update, delete).
   version: 1.0.0
 paths:
   /v1/threatIntel/datastore/db:
     get:
       tags:
-        - threatIntelIngest
+        - threatIndicatorIngest
       summary: Get threat intel indicators DB information
       description: Get threat intel indicators DB information, such as storage utilization and indicator counts
       operationId: datastoreGet
@@ -26,7 +26,7 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
     delete:
       tags:
-        - threatIntelIngest
+        - threatIndicatorIngest
       summary: Remove the threat intel indicators DB
       description: Removes the entire database and all indicators associated with this tenant
       operationId: removeDatastore
@@ -35,53 +35,6 @@ paths:
           description: Removing the indicator database succeeded
         default:
           description: Operation failed with an error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-  /v1/threatIntel/datastore/retentionPeriod:
-    get:
-      tags:
-        - threatIntelIngest
-      summary: Get threat intel indicators store retention period in terms of days.
-      description: Get the threat intel indicators store retention period in terms of days.
-      operationId: retentionPeriod
-      responses:
-        '200':
-          description: Threat intel indicators store retention period.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DatastoreRetentionPeriod'
-        default:
-          description: Operation failed with an error.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-    post:
-      tags:
-        - threatIntelIngest
-      summary: Set the threat intel indicators store retention period in terms of days.
-      description: Sets the threat intel indicators store retention period in terms of days.
-      operationId: setRetentionPeriod
-      parameters: []
-      requestBody:
-        description: The threat intel indicators store retention period in terms of days.
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DatastoreRetentionPeriod'
-        required: true
-      responses:
-        '200':
-          description: Threat intel indicators store retention period.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DatastoreRetentionPeriod'
-        default:
-          description: Operation failed with an error.
           content:
             application/json:
               schema:
@@ -165,7 +118,7 @@ paths:
   /v1/threatIntel/datastore/dataSource/{dataSourceName}:
     put:
       tags:
-        - threatIntelIngest
+        - threatIndicatorIngest
       summary: Updates source properties
       description: Updates source properties
       operationId: dataSourcePropertiesUpdate
@@ -185,7 +138,343 @@ paths:
         required: true
       responses:
         '204':
-          description: Data source properties successfuly updated.
+          description: Data source properties successfully updated.
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/threatIndicators:
+    get:
+      tags:
+        - threatIndicatorQuery
+      summary: List and search indicators
+      description: Paginated listing of threat indicators (IOCs) ingested from custom, tenant-configured sources. Supports free-text search on indicatorValue, filtering by type/source/confidence, and sorting.
+      operationId: listIndicators
+      parameters:
+        - name: q
+          in: query
+          description: |
+            Free-text, case-insensitive match against `indicatorValue` only (substring, prefix, exact, or wildcard). Does not match `threatType` in the MVP.
+          required: false
+          schema:
+            type: string
+          example: 192.168.1
+        - name: indicatorType
+          in: query
+          description: |
+            Filter to one or more indicator types (OR semantics within the param). Values are matched exactly against the stored indicatorType.
+          required: false
+          style: form
+          explode: false
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/IndicatorType'
+        - name: source
+          in: query
+          description: |
+            Filter to one or more source Names - OR within the param; AND with other filters.
+          required: false
+          style: form
+          explode: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: beginConfidence
+          in: query
+          description: |
+            Inclusive lower bound on effective confidence. Range queries via operators are not supported; range filtering is expressed as beginConfidence/endConfidence query parameters, both inclusive. If both beginConfidence and endConfidence are supplied, beginConfidence must be <= endConfidence or the server returns 400 validation:invalid_confidence_range.
+          required: false
+          schema:
+            maximum: 100
+            minimum: 0
+            type: integer
+        - name: endConfidence
+          in: query
+          description: |
+            Inclusive upper bound on effective confidence. Range queries via operators are not supported; range filtering is expressed as beginConfidence/endConfidence query parameters, both inclusive. If both beginConfidence and endConfidence are supplied, endConfidence must be >= beginConfidence or the server returns 400 validation:invalid_confidence_range.
+          required: false
+          schema:
+            maximum: 100
+            minimum: 0
+            type: integer
+        - name: sort
+          in: query
+          description: |
+            Single sort param, per the guideline's sortBy convention: ascending by default, prefix the field name with - for descending. Only one sort field is supported per request. Defaults to -modifiedAt (i.e. modifiedAt descending). For validUntil, indicators that never expire (null) sort as furthest in the future: last when ascending, first when descending.
+          required: false
+          schema:
+            pattern: ^-?(confidence|modifiedAt|validUntil|indicatorType|source)$
+            type: string
+        - name: page
+          in: query
+          description: |
+            Zero-based page number. page * size must not exceed the maximum allowed pagination depth (50000, e.g. up to page 500 at the maximum size of 100), or the server returns 400 validation:invalid_pagination_depth.
+          required: false
+          schema:
+            minimum: 0
+            type: integer
+            default: 0
+        - name: size
+          in: query
+          description: |
+            Requested page size. The server may cap the effective size below the requested value. See PageParam for the combined page * size depth limit.
+          required: false
+          schema:
+            maximum: 100
+            minimum: 1
+            type: integer
+            default: 50
+      responses:
+        '200':
+          description: A page of matching indicators.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IndicatorListResponse'
+              example:
+                data:
+                  - id: 15090_9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08
+                    primaryDbId: 000000000000BC55
+                    indicatorId: 8f14e45f-ceea-467e-bd5c-1b8a9c163e10
+                    tenantId: 0000000000ABCDEF
+                    indicatorValue: 185.220.101.7
+                    indicatorType: IP
+                    confidence: 82
+                    threatType: Malware C2
+                    actor: null
+                    validFrom: 2026-06-01T09:00:00.000Z
+                    validUntil: 2026-09-08T14:32:00.000Z
+                    importedAt: 2026-08-09T14:32:00.000Z
+                    threatSourceId: 0000000000003AF2
+                    source: ThreatQ - Tier1 Feed
+                    createdAt: 2026-06-01T09:00:00.000Z
+                    modifiedAt: 2026-08-09T14:32:00.000Z
+                  - id: 37358_2C624232CDD221771294DFBB310ACA000A0DF6AC8B66B696D90EF06FDEFB64A
+                    primaryDbId: 000000000000BC56
+                    indicatorId: 3fbb6c9e-2d55-4a1a-9c2e-7a2b6d9f0a11
+                    tenantId: 0000000000ABCDEF
+                    indicatorValue: evil-c2.example.net
+                    indicatorType: Domain
+                    confidence: null
+                    threatType: null
+                    actor: null
+                    validFrom: null
+                    validUntil: null
+                    importedAt: 2026-08-08T02:11:00.000Z
+                    threatSourceId: 00000000000091EE
+                    source: TAXII 2.x - OSINT Collection
+                    createdAt: 2026-08-08T02:11:00.000Z
+                    modifiedAt: 2026-08-08T02:11:00.000Z
+                pagination:
+                  page: 0
+                  size: 50
+                  totalElements: 128340
+                  totalPages: 2567
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/threatIndicators/bulkDelete:
+    post:
+      tags:
+        - threatIndicatorQuery
+      summary: Delete up to 100 indicators in one call
+      description: Deletes the indicators with the provided IDs, up to a limit of 100 per call. The call succeeds (200) even if some ids fail; inspect each result. An id with no active indicator for the caller's tenant (unknown, already deleted, or belonging to another tenant) is reported as failed with validation:unknown_indicator_id, unlike the single delete, which is idempotent.
+      operationId: bulkDeleteIndicators
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkDeleteRequest'
+            example:
+              ids:
+                - 000000000000BC55
+                - 000000000000BC56
+        required: true
+      responses:
+        '200':
+          description: Per-id outcome.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BulkDeleteResponse'
+              example:
+                results:
+                  - id: 000000000000BC55
+                    status: deleted
+                  - id: 000000000000BC56
+                    status: deleted
+                  - id: 000000000000BCFF
+                    status: failed
+                    error:
+                      code: validation:unknown_indicator_id
+                      message: No indicator found with this id.
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/threatIndicators/indicatorTypes:
+    get:
+      tags:
+        - threatIndicatorQuery
+      summary: Get distinct threat indicator types
+      description: Get the number of distinct indicator types and the distinct set of indicator types stored for the tenant. At most 100 distinct types are returned; if the tenant has more, only the 100 most frequent are included.
+      operationId: getIndicatorTypes
+      responses:
+        '200':
+          description: The tenant's indicator type summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IndicatorTypesResponse'
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/threatIndicators/{id}:
+    get:
+      tags:
+        - threatIndicatorQuery
+      summary: Get a single indicator by id
+      description: Returns the threat indicator with the given id.
+      operationId: getIndicatorById
+      parameters:
+        - name: id
+          in: path
+          description: The id of the indicator.
+          required: true
+          schema:
+            pattern: ^[0-9A-F]{16}$
+            type: string
+          example: 000000000000BC55
+      responses:
+        '200':
+          description: The indicator.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Indicator'
+              example:
+                id: 000000000000BC55
+                indicatorId: 8f14e45f-ceea-467e-bd5c-1b8a9c163e10
+                tenantId: 0000000000ABCDEF
+                indicatorValue: 185.220.101.7
+                indicatorType: IP
+                confidence: 82
+                threatType: Malware C2
+                actor: null
+                validFrom: 2026-06-01T09:00:00.000Z
+                validUntil: 2026-09-08T14:32:00.000Z
+                importedAt: 2026-08-09T14:32:00.000Z
+                threatSourceId: 0000000000003AF2
+                source: ThreatQ - Tier1 Feed
+                createdAt: 2026-06-01T09:00:00.000Z
+                modifiedAt: 2026-08-09T14:32:00.000Z
+        default:
+          description: Operation failed with an error -- including 400 (user:invalid_object_id) when the id is not a valid hex id, and 404 (validation:unknown_indicator_id) when no indicator exists with this id for the caller's tenant, or it has been soft-deleted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      tags:
+        - threatIndicatorQuery
+      summary: Override confidence and/or expiration (TTL)
+      description: Overrides the confidence and/or the expiration of the indicator with the provided id (Requires ManageThreatIntelDataStore otherwise 403). Applied asynchronously, so two updates sent before the first has been applied can revert each other.
+      operationId: updateIndicator
+      parameters:
+        - name: id
+          in: path
+          description: The id of the indicator.
+          required: true
+          schema:
+            pattern: ^[0-9A-F]{16}$
+            type: string
+          example: 000000000000BC55
+      requestBody:
+        description: At least one of confidence and validUntil is required; a key that is left out keeps its current value. confidence is an integer 0-100; validUntil is a future ISO-8601 date-time, or null for never-expires. Other keys are ignored.
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              properties:
+                confidence:
+                  type: integer
+                  minimum: 0
+                  maximum: 100
+                  description: Confidence override, an integer 0-100. Leave out to keep the current value.
+                validUntil:
+                  type: string
+                  format: date-time
+                  nullable: true
+                  description: Expiration override, a future ISO-8601 date-time, or null for never expires. Leave out to keep the current value.
+            examples:
+              overrideBoth:
+                value:
+                  confidence: 40
+                  validUntil: 2026-12-01T00:00:00.000Z
+              confidenceOnly:
+                summary: Change only the confidence, keeping the current expiration
+                value:
+                  confidence: 60
+              validUntilOnly:
+                summary: Change only the expiration, keeping the current confidence
+                value:
+                  validUntil: 2027-03-01T00:00:00.000Z
+              neverExpires:
+                summary: Clear the expiration (never expires), keeping the current confidence
+                value:
+                  validUntil: null
+              neverExpiresWithConfidence:
+                value:
+                  confidence: 80
+                  validUntil: null
+        required: true
+      responses:
+        '202':
+          description: The write was accepted and will be applied asynchronously.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UpdateIndicatorAcceptedResponse'
+              example:
+                id: 000000000000BC55
+                status: accepted
+        default:
+          description: Operation failed with an error -- including 400 with user:invalid_object_id (id is not a valid hex id), validation:missing_update_fields (neither confidence nor validUntil was sent), validation:invalid_confidence, validation:invalid_valid_until, or validation:unknown_indicator_id (no active indicator with this id for the caller's tenant).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags:
+        - threatIndicatorQuery
+      summary: Delete a single indicator
+      description: Deletes the indicator with provided ID.
+      operationId: deleteIndicator
+      parameters:
+        - name: id
+          in: path
+          description: The id of the indicator.
+          required: true
+          schema:
+            pattern: ^[0-9A-F]{16}$
+            type: string
+          example: 000000000000BC55
+      responses:
+        '202':
+          description: 'The delete request was accepted (no body). The delete is applied asynchronously by the ingest pipeline. Idempotent: an unknown or already-deleted id also returns 202 (never 404).'
         default:
           description: Operation failed with an error.
           content:
@@ -196,17 +485,11 @@ components:
   schemas:
     DatastoreStatusResponse:
       required:
-        - diskSize
         - indicatorCount
         - indicatorLimit
         - sourceStatus
       type: object
       properties:
-        diskSize:
-          type: integer
-          description: Total DB size in terms of disk bytes
-          format: int64
-          example: 1024
         indicatorCount:
           type: integer
           description: Total number of indicators in the DB
@@ -242,16 +525,6 @@ components:
               message: Your password did not contain any non-alphanumeric characters
           items:
             $ref: '#/components/schemas/ErrorDescription'
-    DatastoreRetentionPeriod:
-      required:
-        - retentionPeriod
-      type: object
-      properties:
-        retentionPeriod:
-          type: integer
-          description: Retention period in days.
-          format: int64
-          example: 120
     UploadNormalizedIndicatorRequest:
       required:
         - indicators
@@ -319,6 +592,159 @@ components:
           type: string
           description: The data source description.
           example: This is a stix1.2 data source.
+    IndicatorType:
+      type: string
+      description: |
+        Indicator type as stored at ingest, returned as-is (e.g. ipv4-addr, domain-name, url, file:hashes.MD5, email-addr, etc.).
+      example: ipv4-addr
+    IndicatorListResponse:
+      required:
+        - data
+        - pagination
+      type: object
+      properties:
+        data:
+          type: array
+          description: The page of matching indicators.
+          items:
+            $ref: '#/components/schemas/IndicatorSummary'
+        pagination:
+          $ref: '#/components/schemas/PageInfo'
+    BulkDeleteRequest:
+      required:
+        - ids
+      type: object
+      properties:
+        ids:
+          minItems: 1
+          type: array
+          description: |
+            Up to 100 indicator ids to delete in one call.
+          items:
+            type: string
+    BulkDeleteResponse:
+      required:
+        - results
+      type: object
+      properties:
+        results:
+          type: array
+          description: One entry per distinct requested id, in request order.
+          items:
+            $ref: '#/components/schemas/BulkDeleteResult'
+    IndicatorTypesResponse:
+      required:
+        - totalCount
+        - types
+      type: object
+      properties:
+        totalCount:
+          type: integer
+          description: Number of indicator types returned in `types` (at most 100)
+          format: int64
+          example: 2
+        types:
+          type: array
+          description: Distinct raw indicatorType values, sorted, returned verbatim. Limited to the 100 most frequent types for the tenant.
+          example:
+            - ipv4-addr
+            - file:hashes.MD5
+          items:
+            type: string
+    Indicator:
+      required:
+        - createdAt
+        - id
+        - indicatorId
+        - indicatorType
+        - indicatorValue
+        - modifiedAt
+        - source
+        - tenantId
+        - threatSourceId
+      type: object
+      properties:
+        id:
+          pattern: ^[0-9A-F]{16}$
+          type: string
+          description: Unique identifier of the indicator, as 16 uppercase hex characters.
+          example: 000000000000BC55
+        indicatorId:
+          type: string
+          description: Identifier of the indicator.
+        tenantId:
+          type: string
+          description: Hex-encoded tenant/customer identifier the indicator belongs to.
+        indicatorValue:
+          type: string
+          description: The indicator's raw value (e.g. an IP address, domain, or hash).
+        indicatorType:
+          $ref: '#/components/schemas/IndicatorType'
+        confidence:
+          maximum: 100
+          minimum: 0
+          type: integer
+          description: Effective confidence. Not every source reports one.
+          nullable: true
+        threatType:
+          type: string
+          description: The category of threat this indicator represents.
+          nullable: true
+          example: Malware C2
+        actor:
+          type: string
+          description: The threat actor associated with this indicator, if known.
+          nullable: true
+        validFrom:
+          type: string
+          description: When the indicator becomes valid, if the source reports one.
+          format: date-time
+          nullable: true
+        validUntil:
+          type: string
+          description: null means the indicator never expires.
+          format: date-time
+          nullable: true
+        importedAt:
+          type: string
+          description: When the indicator was imported from its source.
+          format: date-time
+          nullable: true
+        threatSourceId:
+          type: string
+          description: Identifier of the threat source this indicator came from.
+        source:
+          type: string
+          description: Source display name.
+        createdAt:
+          type: string
+          description: When this indicator record was first created.
+          format: date-time
+        modifiedAt:
+          type: string
+          description: When this indicator record was last modified.
+          format: date-time
+        fields:
+          type: string
+          description: |
+            Source-provided custom metadata, as a stringified JSON object. Absent or null when the indicator has none.
+          nullable: true
+      description: A threat indicator.
+    UpdateIndicatorAcceptedResponse:
+      required:
+        - id
+        - status
+      type: object
+      properties:
+        id:
+          type: string
+          description: The id of the indicator this write targets.
+          example: 000000000000BC55
+        status:
+          pattern: ^(accepted)$
+          type: string
+          description: Always accepted.
+          x-pattern-message: Must be `accepted`
     DatastoreSourceStatusResponse:
       required:
         - source
@@ -332,11 +758,6 @@ components:
           type: string
           description: The source description
           example: This is a stix1.2 indicators source
-        diskSize:
-          type: integer
-          description: Disk utilization in bytes estimate for the indicator source
-          format: int64
-          example: 1024
         indicatorCount:
           type: integer
           description: Number of indicators for the indicator source
@@ -354,6 +775,28 @@ components:
           type: boolean
           description: True if enabled
           example: true
+        health:
+          maxLength: 16
+          minLength: 5
+          pattern: ^(Healthy|Error|Unknown)$
+          type: string
+          description: 'Health of the source, from the Collection C2C sources that feed it: Healthy if they are working, Error if any of them is failing (for example an authentication or API error), Unknown if it can''t be determined yet. Absent for sources no C2C source feeds, such as sources uploaded through the API and Sumo Logic provided sources. If the Collection lookup fails, it is Unknown for every custom source, including those that would otherwise be absent, until the lookup works again.'
+          example: Healthy
+          x-pattern-message: Must be one of `Healthy`, `Error` or `Unknown`
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
+        collectionSourceId:
+          maxLength: 32
+          minLength: 1
+          type: string
+          description: ID of the Collection source that feeds this source (the failing one, if any), to look up its details on the Collection page. Absent for sources no C2C source feeds, such as sources uploaded through the API and Sumo Logic provided sources, and when health is Unknown because it could not be looked up.
+          example: '123456789'
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
+        lastSuccessfulPullAt:
+          type: string
+          description: When the source last ingested indicators successfully. Absent until it first does. It does not affect `health`.
+          format: date-time
+          example: '2026-12-04T10:15:30.000Z'
+          x-field-extra-annotation: '@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)'
       description: DB sizes and indicator counts for an individual source
     ErrorDescription:
       required:
@@ -564,6 +1007,126 @@ components:
           description: The list of Kill Chain Phases for which this Attack Pattern is used
           items:
             $ref: '#/components/schemas/KillChainPhase'
+    IndicatorSummary:
+      required:
+        - createdAt
+        - id
+        - indicatorId
+        - indicatorType
+        - indicatorValue
+        - modifiedAt
+        - source
+        - tenantId
+        - threatSourceId
+      type: object
+      properties:
+        id:
+          type: string
+          description: |
+            Elasticsearch document id (see IndicatorIndexMapping.documentIdFor in threat-indicator-redis-consumer): `{threatSourceId}_{uppercase hex SHA-256 of threatKeySha+indicatorType}`. threatSourceId here is plain decimal, not hex -- this is not the hex-encoded database primary key convention, use primaryDbId for that.
+          example: 15090_9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08
+        primaryDbId:
+          pattern: ^[0-9A-F]{16}$
+          type: string
+          description: |
+            Numeric database primary key, hex-encoded to 16 uppercase characters (zero-padded) per Sumo Logic's standard ID convention. Field name matches the primaryDbId field on the ES document (see threat-indicator-redis-consumer's IndicatorIndexMapping).
+          nullable: true
+          example: 000000000000BC55
+        indicatorId:
+          type: string
+          description: |
+            The identifier populated by the collector/source at ingestion time -- this, not id, is the stable business/dedupe key for the indicator. Deliberately kept separate from id, which is an internal Elasticsearch document key derived from threatSourceId plus a content hash and is not something the originating collector assigns.
+        tenantId:
+          type: string
+          description: Hex-encoded tenant/customer identifier the indicator belongs to.
+        indicatorValue:
+          type: string
+          description: The indicator's raw value (e.g. an IP address, domain, or hash).
+        indicatorType:
+          $ref: '#/components/schemas/IndicatorType'
+        confidence:
+          maximum: 100
+          minimum: 0
+          type: integer
+          description: Effective confidence (override value if set, else source value).
+          nullable: true
+        threatType:
+          type: string
+          description: The category of threat this indicator represents.
+          nullable: true
+          example: Malware C2
+        actor:
+          type: string
+          description: The threat actor associated with this indicator, if known.
+          nullable: true
+        validFrom:
+          type: string
+          description: When the indicator becomes valid, if the source reports one.
+          format: date-time
+          nullable: true
+        validUntil:
+          type: string
+          description: null means the indicator never expires.
+          format: date-time
+          nullable: true
+        importedAt:
+          type: string
+          description: When the indicator was imported from its source.
+          format: date-time
+          nullable: true
+        threatSourceId:
+          type: string
+          description: Foreign key to the tenant_sources row this indicator came from.
+        source:
+          type: string
+          description: Source display name.
+        createdAt:
+          type: string
+          description: When this indicator record was first created.
+          format: date-time
+        modifiedAt:
+          type: string
+          description: When this indicator record was last modified.
+          format: date-time
+      description: Row shape returned by GET /threatIndicators.
+    PageInfo:
+      required:
+        - page
+        - size
+        - totalElements
+        - totalPages
+      type: object
+      properties:
+        page:
+          type: integer
+          description: The zero-based page number returned.
+        size:
+          type: integer
+          description: The page size used for this response.
+        totalElements:
+          type: integer
+          description: Total number of matching indicators across all pages.
+          format: int64
+        totalPages:
+          type: integer
+          description: Total number of pages available.
+          format: int64
+    BulkDeleteResult:
+      required:
+        - id
+        - status
+      type: object
+      properties:
+        id:
+          type: string
+          description: The id as supplied in the request.
+        status:
+          pattern: ^(deleted|failed)$
+          type: string
+          description: |
+            deleted: the delete was accepted. failed: see error -- validation:unknown_indicator_id when no active indicator exists with this id for the caller's tenant, user:invalid_object_id for a malformed id, or internal:unexpected_error. If the failure was a timeout, the outcome is unknown and the delete may still be applied; retrying is safe because deletes are idempotent.
+        error:
+          $ref: '#/components/schemas/ErrorDescription'
     ExternalReference:
       required:
         - source_name
@@ -753,39 +1316,6 @@ components:
         delete:
           - $ref: '#/components/x-stackQL-resources/datastore/methods/delete'
         replace: []
-    retention_period:
-      id: sumologic.threat_intel.retention_period
-      name: retention_period
-      title: Retention Period
-      methods:
-        get:
-          operation:
-            $ref: '#/paths/~1v1~1threatIntel~1datastore~1retentionPeriod/get'
-          response:
-            mediaType: application/json
-            openAPIDocKey: '200'
-          request:
-            nativeCasing: camel
-        update:
-          config:
-            requestBodyTranslate:
-              algorithm: naive
-          operation:
-            $ref: '#/paths/~1v1~1threatIntel~1datastore~1retentionPeriod/post'
-          response:
-            mediaType: application/json
-            openAPIDocKey: '200'
-          request:
-            mediaType: application/json
-            nativeCasing: camel
-      sqlVerbs:
-        select:
-          - $ref: '#/components/x-stackQL-resources/retention_period/methods/get'
-        insert: []
-        update:
-          - $ref: '#/components/x-stackQL-resources/retention_period/methods/update'
-        delete: []
-        replace: []
     indicators:
       id: sumologic.threat_intel.indicators
       name: indicators
@@ -835,7 +1365,7 @@ components:
       name: data_sources
       title: Data Sources
       methods:
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -850,8 +1380,92 @@ components:
       sqlVerbs:
         select: []
         insert: []
-        update:
-          - $ref: '#/components/x-stackQL-resources/data_sources/methods/update'
+        update: []
+        delete: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/data_sources/methods/replace'
+    threat_indicators:
+      id: sumologic.threat_intel.threat_indicators
+      name: threat_indicators
+      title: Threat Indicators
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1v1~1threatIndicators/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.data
+          request:
+            nativeCasing: camel
+        bulk_delete:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v1~1threatIndicators~1bulkDelete/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+        get:
+          operation:
+            $ref: '#/paths/~1v1~1threatIndicators~1{id}/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        replace:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v1~1threatIndicators~1{id}/put'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '202'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+        delete:
+          operation:
+            $ref: '#/paths/~1v1~1threatIndicators~1{id}/delete'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '202'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/threat_indicators/methods/get'
+          - $ref: '#/components/x-stackQL-resources/threat_indicators/methods/list'
+        insert: []
+        update: []
+        delete:
+          - $ref: '#/components/x-stackQL-resources/threat_indicators/methods/delete'
+        replace:
+          - $ref: '#/components/x-stackQL-resources/threat_indicators/methods/replace'
+    indicator_types:
+      id: sumologic.threat_intel.indicator_types
+      name: indicator_types
+      title: Indicator Types
+      methods:
+        get:
+          operation:
+            $ref: '#/paths/~1v1~1threatIndicators~1indicatorTypes/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/indicator_types/methods/get'
+        insert: []
+        update: []
         delete: []
         replace: []
 servers:

@@ -1,7 +1,7 @@
 openapi: 3.0.0
 info:
   title: Sumo Logic Account API
-  description: Account status, owner, subdomain, plan update requests, usage reports and usage forecasts.
+  description: Account status, owner, subdomain, plan update requests, usage reports, usage forecasts and the granular usage dashboard configuration.
   version: 1.0.0
 paths:
   /v1/account/accountOwner:
@@ -271,6 +271,82 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /v1/account/usages/granular/config:
+    get:
+      tags:
+        - granularUsage
+      summary: Get GUV attribution configuration.
+      description: |
+        Returns the current GUV configuration for the customer including configured tags, dashboard ID, lookup mapping info, and breakdown options.
+      operationId: getGranularUsageConfig
+      responses:
+        '200':
+          description: Current GUV configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GranularUsageConfig'
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      tags:
+        - granularUsage
+      summary: Update GUV attribution configuration.
+      description: |
+        Update the custom tags for GUV attribution. Writes to DynamoDB config store and propagates to forge via dynamic properties. Re-provisions the dashboard.
+      operationId: updateGranularUsageConfig
+      requestBody:
+        description: New configuration
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GranularUsageConfigUpdateRequest'
+        required: true
+      responses:
+        '200':
+          description: Updated configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GranularUsageConfig'
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/account/usages/granular/provision:
+    post:
+      tags:
+        - granularUsage
+      summary: Provision or re-provision the GUV dashboard.
+      description: |
+        Rebuilds the dashboard with the specified filter values baked into queries. Called by the frontend on every filter change.
+      operationId: provisionGranularUsageDashboard
+      requestBody:
+        description: Filter values to bake into dashboard queries
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GranularUsageProvisionRequest'
+        required: true
+      responses:
+        '200':
+          description: Provisioned dashboard info
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GranularUsageProvisionResponse'
+        default:
+          description: Operation failed with an error.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 components:
   schemas:
     ErrorResponse:
@@ -415,6 +491,12 @@ components:
           description: Deployment charges will be applied to the returned usages csv if this is set to true and the organization  is a part of Sumo Organizations as a child organization.
           example: false
           default: false
+        productType:
+          pattern: ^(PLATFORM|DOJO_AI)$
+          type: string
+          description: Selects which credit pool the report is exported for. `PLATFORM` (used when the parameter is omitted) exports the existing Platform usage report. `DOJO_AI` exports the report for the usages attributed to the Dojo AI credit blocks.
+          example: DOJO_AI
+          default: PLATFORM
       description: Usage Export Report Request
     UsageReportResponse:
       type: object
@@ -504,6 +586,114 @@ components:
         plan:
           $ref: '#/components/schemas/CurrentPlan'
       description: The pending plan update request for the account
+    GranularUsageConfig:
+      required:
+        - enabled
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: Whether GUV is enabled for this customer
+        dashboardId:
+          type: string
+          description: ID of the provisioned dashboard
+        templateVersion:
+          type: integer
+          description: Current dashboard template version
+          format: int32
+        standardTags:
+          type: array
+          description: Standard tags (always available)
+          items:
+            $ref: '#/components/schemas/GuvTag'
+        customTags:
+          type: array
+          description: Customer-configured custom tags
+          items:
+            $ref: '#/components/schemas/GuvTag'
+        lookupTableId:
+          type: string
+          description: ID of the ownership mapping lookup table
+        lookupKeyField:
+          type: string
+          description: Which raw tag the lookup maps from
+        lookupColumns:
+          type: array
+          description: Columns discovered from the lookup CSV
+          items:
+            type: string
+        breakdownByOptions:
+          type: array
+          description: All available breakdown options (raw tags + lookup columns)
+          items:
+            type: string
+        enabledAt:
+          type: string
+          description: When GUV was first enabled
+          format: date-time
+        tagFilters:
+          maxProperties: 20
+          type: object
+          additionalProperties:
+            type: string
+          description: |
+            Tag filters applied to the dashboard by the last provision call. Map of tag name to filter value; tags without an entry are unfiltered (*).
+        tierFilter:
+          type: string
+          description: Tier filter applied to the dashboard by the last provision call (* for all)
+          default: '*'
+        breakdownBy:
+          type: string
+          description: |
+            Breakdown the dashboard opens with: the value from the last provision call if it is still one of breakdownByOptions, otherwise sourceCategory.
+          example: sourceCategory
+      description: GUV attribution configuration for a customer
+    GranularUsageConfigUpdateRequest:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: Enable or disable GUV for this customer. Defaults to true if omitted.
+          example: true
+        customTags:
+          type: array
+          description: List of custom tags to configure
+          items:
+            $ref: '#/components/schemas/GuvTag'
+      description: Request to update GUV configuration
+    GranularUsageProvisionRequest:
+      type: object
+      properties:
+        tagFilters:
+          maxProperties: 20
+          type: object
+          additionalProperties:
+            type: string
+          description: |
+            Map of tag name to filter value. Use * for all, specific value for exact match, pattern* for wildcard, or comma-separated values for multi-select.
+        tierFilter:
+          type: string
+          description: Tier filter value (* for all, or specific tier name)
+          default: '*'
+        breakdownBy:
+          maxLength: 255
+          type: string
+          description: |
+            Breakdown to open the dashboard with. Must be one of breakdownByOptions from GET /config. Omit to use the default (sourceCategory).
+          example: team
+      description: Request to provision/re-provision dashboard with filter values
+    GranularUsageProvisionResponse:
+      type: object
+      properties:
+        dashboardId:
+          type: string
+          description: ID of the provisioned/updated dashboard
+        status:
+          pattern: ^(CREATED|UPDATED)$
+          type: string
+          description: Provisioning status
+          x-pattern-message: Must be `CREATED` or `UPDATED`
+      description: Response after dashboard provisioning
     ErrorDescription:
       required:
         - code
@@ -588,6 +778,20 @@ components:
         prorationDetails:
           $ref: '#/components/schemas/ProrationDetails'
       description: Current plan of the account.
+    GuvTag:
+      required:
+        - name
+      type: object
+      properties:
+        name:
+          type: string
+          description: Tag field name
+          example: sourceCategory
+        enabled:
+          type: boolean
+          description: Whether this tag is active
+          default: true
+      description: A tag dimension with its name and enabled status
     Consumable:
       required:
         - consumableId
@@ -873,7 +1077,7 @@ components:
             openAPIDocKey: '200'
           request:
             nativeCasing: camel
-        update:
+        replace:
           config:
             requestBodyTranslate:
               algorithm: naive
@@ -916,11 +1120,11 @@ components:
           - $ref: '#/components/x-stackQL-resources/subdomain/methods/get'
         insert:
           - $ref: '#/components/x-stackQL-resources/subdomain/methods/create'
-        update:
-          - $ref: '#/components/x-stackQL-resources/subdomain/methods/update'
+        update: []
         delete:
           - $ref: '#/components/x-stackQL-resources/subdomain/methods/delete'
-        replace: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/subdomain/methods/replace'
     usage_reports:
       id: sumologic.account.usage_reports
       name: usage_reports
@@ -1003,6 +1207,51 @@ components:
         delete:
           - $ref: '#/components/x-stackQL-resources/pending_update_request/methods/delete'
         replace: []
+    granular_usage_config:
+      id: sumologic.account.granular_usage_config
+      name: granular_usage_config
+      title: Granular Usage Config
+      methods:
+        get:
+          operation:
+            $ref: '#/paths/~1v1~1account~1usages~1granular~1config/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        replace:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v1~1account~1usages~1granular~1config/put'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+        provision_dashboard:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1v1~1account~1usages~1granular~1provision/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            mediaType: application/json
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/granular_usage_config/methods/get'
+        insert: []
+        update: []
+        delete: []
+        replace:
+          - $ref: '#/components/x-stackQL-resources/granular_usage_config/methods/replace'
 servers:
   - url: https://api.{region}.sumologic.com/api
     description: Sumo Logic deployment API endpoint

@@ -4,11 +4,11 @@ info:
   description: clickhouse organizations API
   version: '1.0'
 paths:
-  /v1/organizations:
+  /v1/whoami:
     get:
-      summary: Get list of available organizations
-      description: Returns a list with a single organization associated with the API key in the request.
-      operationId: organizationGetList
+      summary: Resolve the caller identity
+      description: '**Disclaimer:** This beta endpoint is evolving; the API contract may change. <br /><br /> Returns the identity of the authenticated caller. For a user (JWT or clickhousectl token) the result carries the user fields; for an organization API key it carries the key fields instead. Use `actorType` to tell the two apart.'
+      operationId: whoamiGet
       parameters: []
       responses:
         '200':
@@ -27,9 +27,96 @@ paths:
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
                   result:
+                    $ref: '#/components/schemas/Whoami'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      tags:
+        - User management
+      x-badges:
+        - name: Beta
+          position: after
+    servers:
+      - url: https://api.clickhouse.cloud
+  /v1/organizations:
+    get:
+      summary: Get list of available organizations
+      description: Returns the organizations available to the caller, oldest first. An API key resolves to the single organization it belongs to; a user token returns every organization the user is a member of. Results are capped at `limit` (default 250) per page; the server may return fewer and caps the value at its own maximum. Every response carries `limit` and `nextCursor`; pass `nextCursor` as the `cursor` query parameter to fetch the next page, repeating until it is null.
+      operationId: organizationGetList
+      parameters:
+        - in: query
+          name: limit
+          description: Maximum number of results to return.
+          schema:
+            type: integer
+            minimum: 1
+            default: 250
+        - in: query
+          name: cursor
+          description: Opaque cursor from a previous response's `nextCursor`, marking where to resume the list.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
                     type: array
+                    description: List of results.
                     items:
                       $ref: '#/components/schemas/Organization'
+                  limit:
+                    type: integer
+                    description: Maximum number of results returned in this page.
+                  nextCursor:
+                    type: string
+                    description: Cursor for the next page, to be sent as the `cursor` query parameter. Null on the last page.
+                    nullable: true
         '400':
           description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
           content:
@@ -137,6 +224,9 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
       tags:
         - Organization
     patch:
@@ -210,6 +300,9 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:manage
       tags:
         - Organization
     servers:
@@ -217,7 +310,14 @@ paths:
   /prometheus:
     get:
       summary: Get organization metrics
-      description: Returns Prometheus metrics for the services in an organization that the caller is authorized to view. Services the caller lacks view access to are omitted.
+      description: |-
+        DEPRECATED. This endpoint is disabled on 1 January 2027. It is already disabled for new organizations.
+
+        Migrate before then to the service discovery endpoint, `GET /v1/organizations/{organizationId}/prometheus/discovery`. It returns one scrape target per service in the [`http_sd`](https://prometheus.io/docs/prometheus/latest/http_sd/) format, and Prometheus picks up new and deleted services automatically. The [Prometheus integration guide](https://clickhouse.com/docs/integrations/prometheus) has a `prometheus.yml` example.
+
+        If you need this endpoint after 1 January 2027, contact ClickHouse support to have it enabled for your organization.
+
+        Returns Prometheus metrics for the services in the organization. Only services the API key is authorized to view are included.
       operationId: organizationPrometheusGet
       parameters:
         - in: query
@@ -226,6 +326,7 @@ paths:
           schema:
             type: string
             format: boolean
+            example: 'true'
       responses:
         '200':
           description: Successful response
@@ -269,40 +370,37 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      deprecated: true
       tags:
         - Prometheus
   /prometheus/discovery:
     get:
-      summary: Discover Prometheus scrape targets for an organization
+      summary: Get Prometheus service discovery targets
       description: |-
-        **Disclaimer:** This beta endpoint is evolving; the API contract may change. <br /><br /> Returns one Prometheus scrape target per service in the organization that the caller is authorized to view, in HTTP service discovery (http_sd) format. Services the caller lacks view access to, and services in a terminated, terminating, or (soft-)deleted state, are omitted — the response can have fewer groups than the organization has services. Point a Prometheus http_sd_configs job at this endpoint to discover and scrape all services automatically; targets are refreshed on every discovery poll, so created and deleted services are picked up without reconfiguration. Targets scrape with filtered_metrics=true by default; pass ?filtered_metrics=false to this endpoint to discover unfiltered targets.
+        Returns one Prometheus scrape target per service in the organization, in the [HTTP service discovery](https://prometheus.io/docs/prometheus/latest/http_sd/) (`http_sd`) format. By default only ClickHouse services are returned; pass `?service_type=postgres` for Managed Postgres services, or `?service_type=all` for both. Only services the API key is authorized to view are included; services that are being deleted or have been deleted are omitted.
 
-        Sample Prometheus scrape config:
+        Point an [`http_sd_configs`](https://prometheus.io/docs/prometheus/latest/configuration/configuration/#http_sd_config) job at this endpoint to discover and scrape all services in the organization automatically. Prometheus refreshes the target list on every discovery poll, so newly created and deleted services are picked up without configuration changes.
 
-        ```yaml
-        scrape_configs:
-          - job_name: clickhouse-cloud
-            http_sd_configs:
-              - url: https://api.clickhouse.cloud/v1/organizations/<organizationId>/prometheus/discovery
-                refresh_interval: 60s
-                basic_auth:
-                  username: <key-id>
-                  password: <key-secret>
-            basic_auth:
-              username: <key-id>
-              password: <key-secret>
-        ```
+        Filter targets in `relabel_configs` by `__meta_clickhouse_service_type` (`clickhouse` or `postgres`), `__meta_clickhouse_region`, `__meta_clickhouse_provider` or `__meta_clickhouse_tag_<key>`. Invalid label name characters in tag keys become `_`. `__meta_clickhouse_tagpresent_<key>` is `true` for every tag, including tags without a value.
 
-        The `basic_auth` block must be set both under `http_sd_configs` (used to authenticate discovery polls against this endpoint) and on the scrape job itself (used to authenticate the actual per-service scrapes) — omitting either one is the most common misconfiguration.
+        Discovered targets scrape with `filtered_metrics=true` by default; pass `?filtered_metrics=false` to this endpoint to discover unfiltered targets. Managed Postgres targets ignore `filtered_metrics`. See the [Prometheus integration guide](https://clickhouse.com/docs/integrations/prometheus) for more on the exported metrics.
       operationId: organizationPrometheusDiscoveryGet
       parameters:
         - in: query
           name: filtered_metrics
-          description: Whether discovered targets carry filtered_metrics=true or =false as a scrape param. Accepts true or false; defaults to true — the opposite default from the per-service prometheus endpoint.
+          description: Whether discovered targets scrape a filtered list of metrics. Sets the filtered_metrics parameter on each discovered target. Defaults to true.
           schema:
             type: string
             format: boolean
+            example: 'true'
           example: 'true'
+        - in: query
+          name: service_type
+          description: 'Which services to return targets for: `clickhouse`, `postgres` (Managed Postgres) or `all`. Defaults to `clickhouse`.'
+          schema:
+            type: string
+            default: clickhouse
+          example: postgres
       responses:
         '200':
           description: Successful response
@@ -348,9 +446,6 @@ paths:
                     format: uuid
       tags:
         - Prometheus
-      x-badges:
-        - name: Beta
-          position: after
   /quotas:
     get:
       summary: Get organization quotas
@@ -375,6 +470,7 @@ paths:
                     format: uuid
                   result:
                     type: array
+                    description: List of results.
                     items:
                       $ref: '#/components/schemas/OrganizationQuota'
         '400':
@@ -413,6 +509,9 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
       tags:
         - Organization
       x-badges:
@@ -430,6 +529,7 @@ paths:
           required: true
           schema:
             type: string
+            example: services-per-organization
       responses:
         '200':
           description: Successful response
@@ -484,29 +584,31 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
       tags:
         - Organization
       x-badges:
         - name: Beta
           position: after
-  /activities:
+  /serviceProfiles:
     get:
-      summary: List of organization activities
-      description: Returns a list of all organization activities.
-      operationId: activityGetList
+      summary: List available service profiles
+      description: Returns the custom instance profiles the organization can use in a region. Pass byoc_id to list the profiles configured for a BYOC infrastructure; the region is then taken from the infrastructure and region_id may be omitted. v2-default (Gen 2 hardware) is listed for organizations with Gen 2 enabled and included in their plan (SCALE or ENTERPRISE) or settings, in AWS regions where Gen 2 is available, and never for BYOC infrastructure. Some other profiles have their own availability rules; every other profile, v1-default included, is listed only when the organization has custom hardware profiles (through its plan or a per-organization override).
+      operationId: serviceProfilesList
       parameters:
         - in: query
-          name: from_date
-          description: A starting date for a search
+          name: region_id
+          description: Region to list profiles for, e.g. us-east-1. Required unless byoc_id is set; when both are set it must match the BYOC infrastructure's region.
           schema:
             type: string
-            format: date-time
         - in: query
-          name: to_date
-          description: An ending date for a search
+          name: byoc_id
+          description: ID of the BYOC infrastructure to list profiles for. BYOC profiles are only returned when this is set.
           schema:
             type: string
-            format: date-time
+            format: uuid
       responses:
         '200':
           description: Successful response
@@ -525,6 +627,653 @@ paths:
                     format: uuid
                   result:
                     type: array
+                    description: List of results.
+                    items:
+                      $ref: '#/components/schemas/ServiceProfile'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
+      tags:
+        - Service
+  /previews:
+    get:
+      summary: Get list of organization preview features
+      description: '**Disclaimer:** This beta endpoint is evolving; the API contract may change. <br /><br /> Returns the preview features offered to the organization, with whether each one is on and whether the caller can switch it.'
+      operationId: organizationPublicPreviewsGetList
+      parameters: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    type: array
+                    description: List of results.
+                    items:
+                      $ref: '#/components/schemas/PublicPreview'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
+      tags:
+        - Organization
+      x-badges:
+        - name: Beta
+          position: after
+  /previews/{previewId}:
+    patch:
+      summary: Update organization preview feature
+      description: '**Disclaimer:** This beta endpoint is evolving; the API contract may change. <br /><br /> Switches a preview feature on or off for the organization. Use an ID returned by the list endpoint; an unknown ID returns 404. Only previews offered to the organization can be switched on, otherwise the request returns 403; switching off is always allowed.'
+      operationId: organizationPublicPreviewPatch
+      parameters:
+        - in: path
+          name: previewId
+          description: ID of the requested preview feature.
+          required: true
+          schema:
+            type: string
+            example: preview-id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicPreviewPatchRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    $ref: '#/components/schemas/PublicPreview'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:manage
+      tags:
+        - Organization
+      x-badges:
+        - name: Beta
+          position: after
+  /regions:
+    get:
+      summary: List regions
+      description: '**Disclaimer:** This beta endpoint is evolving; the API contract may change. <br /><br /> Returns the public regions and the private regions open to the organization, ordered by provider and ID, and whether each one takes new services from the organization. A BYOC service or a service restored from a backup can still be created in a region that has limited capacity. Results are capped at `limit` (default and maximum 100) per page. Pass the returned `nextCursor` as `cursor` to fetch the next page, repeating until it is null.'
+      operationId: organizationRegionsGetList
+      parameters:
+        - in: query
+          name: limit
+          description: Maximum number of results to return.
+          schema:
+            type: integer
+            minimum: 1
+            default: 100
+        - in: query
+          name: cursor
+          description: Opaque cursor from a previous response's `nextCursor`, marking where to resume the list.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    type: array
+                    description: List of results.
+                    items:
+                      $ref: '#/components/schemas/Region'
+                  limit:
+                    type: integer
+                    description: Maximum number of results returned in this page.
+                  nextCursor:
+                    type: string
+                    description: Cursor for the next page, to be sent as the `cursor` query parameter. Null on the last page.
+                    nullable: true
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
+      tags:
+        - Organization
+      x-badges:
+        - name: Beta
+          position: after
+  /warehouses:
+    get:
+      summary: List of organization warehouses
+      description: '**This endpoint is in beta.** API contract is stable, and no breaking changes are expected in the future. <br /><br /> Returns the warehouses in the organization that contain at least one service the caller can view, ordered by creation date, oldest first. Archived warehouses are excluded. Results are capped at `limit` (default 250) per page; the server may return fewer and caps the value at its own maximum. Every response carries `limit`, `totalCount` and `nextCursor`; pass `nextCursor` as the `cursor` query parameter to fetch the next page, repeating until it is null.'
+      operationId: warehouseGetList
+      parameters:
+        - in: query
+          name: limit
+          description: Maximum number of results to return.
+          schema:
+            type: integer
+            minimum: 1
+            default: 250
+        - in: query
+          name: cursor
+          description: Opaque cursor from a previous response's `nextCursor`, marking where to resume the list.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    type: array
+                    description: List of results.
+                    items:
+                      $ref: '#/components/schemas/Warehouse'
+                  limit:
+                    type: integer
+                    description: Maximum number of results returned in this page.
+                  totalCount:
+                    type: integer
+                    description: Total number of results across all pages. It has only informative value, thus is not guaranteed and it is provided on a best-effort basis. Null if the total count is unknown.
+                    nullable: true
+                  nextCursor:
+                    type: string
+                    description: Cursor for the next page, to be sent as the `cursor` query parameter. Null on the last page.
+                    nullable: true
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
+            - control-plane:service:view
+      tags:
+        - Warehouse
+      x-badges:
+        - name: Beta
+          position: after
+  /warehouses/{warehouseId}:
+    get:
+      summary: Get warehouse details
+      description: '**This endpoint is in beta.** API contract is stable, and no breaking changes are expected in the future. <br /><br /> Returns a warehouse that belongs to the organization. The caller must be able to view at least one of its services.'
+      operationId: warehouseGet
+      parameters:
+        - in: path
+          name: warehouseId
+          description: ID of the requested warehouse.
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    $ref: '#/components/schemas/Warehouse'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '404':
+          description: The warehouse does not exist, belongs to another organization, or has no service the caller can view.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 404
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
+            - control-plane:service:view
+      tags:
+        - Warehouse
+      x-badges:
+        - name: Beta
+          position: after
+    patch:
+      summary: Update warehouse details
+      description: '**This endpoint is in beta.** API contract is stable, and no breaking changes are expected in the future. <br /><br /> Updates a warehouse that belongs to the organization and returns the updated warehouse. Only the fields sent are changed, and sending a field''s current value changes nothing. Requires the `control-plane:service:manage` permission on the warehouse''s primary service.'
+      operationId: warehouseUpdate
+      parameters:
+        - in: path
+          name: warehouseId
+          description: ID of the requested warehouse.
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WarehousePatchRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    $ref: '#/components/schemas/Warehouse'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '403':
+          description: The caller lacks the `control-plane:service:manage` permission on the warehouse's primary service.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 403
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '404':
+          description: The warehouse does not exist, belongs to another organization, or has no service the caller can view.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 404
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '409':
+          description: Another warehouse in the organization already has this name, ignoring case.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 409
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
+            - control-plane:service:manage
+      tags:
+        - Warehouse
+      x-badges:
+        - name: Beta
+          position: after
+  /activities:
+    get:
+      summary: List of organization activities
+      description: Returns a list of all organization activities.
+      operationId: activityGetList
+      parameters:
+        - in: query
+          name: from_date
+          description: A starting date for a search
+          schema:
+            type: string
+            format: date-time
+            example: '2026-03-26T00:00:00Z'
+        - in: query
+          name: to_date
+          description: An ending date for a search
+          schema:
+            type: string
+            format: date-time
+            example: '2026-03-27T00:00:00Z'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    type: array
+                    description: List of results.
                     items:
                       $ref: '#/components/schemas/Activity'
         '400':
@@ -563,6 +1312,9 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view-activities
       tags:
         - Organization
   /activities/{activityId}:
@@ -631,8 +1383,200 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view-activities
       tags:
         - Organization
+  /notifications:
+    get:
+      summary: List of organization notifications
+      description: Returns notifications for the organization, most recent first. Only notifications about resources the caller can access are returned, so two keys in the same organization can see different results. The [notification types endpoint](#tag/Notifications/operation/notificationTypesGetList) lists the types this organization can receive, so it shows what to expect here. Notifications are retained for 180 days. A page holds at most `limit` notifications (default 100, maximum 250; a larger value is clamped) and the server may return fewer. Every response carries `limit` and `nextCursor`; pass `nextCursor` as the `cursor` query parameter to fetch the next page, repeating until it is null.
+      operationId: notificationGetList
+      parameters:
+        - in: query
+          name: limit
+          description: Maximum number of results to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 250
+            default: 100
+        - in: query
+          name: cursor
+          description: Opaque cursor from a previous response's `nextCursor`, marking where to resume the list.
+          schema:
+            type: string
+        - in: query
+          name: severity
+          description: 'Filter to notifications of this severity: ''info'', ''warning'', ''critical''.'
+          schema:
+            type: string
+            example: warning
+        - in: query
+          name: type
+          description: Filter to notifications of this type. New types are added over time; the [notification types endpoint](#tag/Notifications/operation/notificationTypesGetList) lists the ones this organization can receive.
+          schema:
+            type: string
+        - in: query
+          name: resource_id
+          description: Filter to notifications about this resource. ClickPipe notifications are about the pipe, so filter them by ClickPipe ID rather than by the ID of the service hosting them.
+          schema:
+            type: string
+        - in: query
+          name: resource_type
+          description: Filter to notifications about resources of this kind. One of 'service', 'organization', 'clickpipe', 'postgres'.
+          schema:
+            type: string
+            example: service
+        - in: query
+          name: from_date
+          description: Return notifications created at or after this time. An RFC 3339 timestamp, not a bare date.
+          schema:
+            type: string
+            format: date-time
+            example: '2026-10-01T00:00:00Z'
+        - in: query
+          name: to_date
+          description: Return notifications created at or before this time. An RFC 3339 timestamp, not a bare date.
+          schema:
+            type: string
+            format: date-time
+            example: '2026-10-08T00:00:00Z'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    type: array
+                    description: List of results.
+                    items:
+                      $ref: '#/components/schemas/Notification'
+                  limit:
+                    type: integer
+                    description: Maximum number of results returned in this page.
+                  nextCursor:
+                    type: string
+                    description: Cursor for the next page, to be sent as the `cursor` query parameter. Null on the last page.
+                    nullable: true
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      tags:
+        - Notifications
+  /notificationTypes:
+    get:
+      summary: List notification types
+      description: Returns every notification type the organization is entitled to, each flagged with whether the caller may use it. Types the organization is not entitled to are omitted; types the caller lacks permission to use are returned with `isAvailable` set to false. Every type supports the `ui`, `email` and `slack` channels, so channels are a property of the API rather than of a type. The effective delivery default is a function of type, role and channel, so no per-type default is reported here.
+      operationId: notificationTypesGetList
+      parameters: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    type: array
+                    description: List of results.
+                    items:
+                      $ref: '#/components/schemas/NotificationType'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
+      tags:
+        - Notifications
   /usageCost:
     get:
       summary: Get organization usage costs
@@ -645,6 +1589,7 @@ paths:
           schema:
             type: string
             format: date
+            example: '2024-12-19'
           required: true
         - in: query
           name: to_date
@@ -652,6 +1597,7 @@ paths:
           schema:
             type: string
             format: date
+            example: '2024-12-20'
           required: true
         - in: query
           name: filter
@@ -660,6 +1606,9 @@ paths:
             type: array
             items:
               type: string
+            example:
+              - tag1=value1
+              - tag2=value2
           example:
             - tag:Environment=Production
             - tag:Department=Engineering
@@ -718,12 +1667,183 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
       tags:
         - Billing
+  /observabilityUsageCost:
+    get:
+      summary: Get organization ClickHouse Observability usage costs
+      description: '**Disclaimer:** This beta endpoint is evolving; the API contract may change. <br /><br /> Returns a grand total and a list of daily, per-service ClickHouse Observability usage cost records for the organization in the queried time period (maximum 31 days). All days in both the request and the response are evaluated based on the UTC timezone.'
+      operationId: observabilityUsageCostGet
+      parameters:
+        - in: query
+          name: from_date
+          description: Start date for the report, e.g. 2024-12-19.
+          schema:
+            type: string
+            format: date
+            example: '2024-12-19'
+          required: true
+        - in: query
+          name: to_date
+          description: End date (inclusive) for the report, e.g. 2024-12-20. This date cannot be more than 30 days after from_date (for a maximum queried period of 31 days).
+          schema:
+            type: string
+            format: date
+            example: '2024-12-20'
+          required: true
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    $ref: '#/components/schemas/ObservabilityUsageCost'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view-billing
+      tags:
+        - Billing
+      x-badges:
+        - name: Beta
+          position: after
+  /inferenceUsageCost:
+    get:
+      summary: Get organization AI inference usage costs
+      description: '**Disclaimer:** This beta endpoint is evolving; the API contract may change. <br /><br /> Returns a grand total and a list of daily AI inference usage cost records for the organization in the queried time period (maximum 31 days). There is one record per day, provider and model. Each record lists the tokens used, the average price and the cost for each metric, such as input, output, cache read and each cache write duration. All costs are at list price. All days in both the request and the response are evaluated based on the UTC timezone.'
+      operationId: inferenceUsageCostGet
+      parameters:
+        - in: query
+          name: from_date
+          description: Start date for the report, e.g. 2024-12-19.
+          schema:
+            type: string
+            format: date
+            example: '2024-12-19'
+          required: true
+        - in: query
+          name: to_date
+          description: End date (inclusive) for the report, e.g. 2024-12-20. This date cannot be more than 30 days after from_date (for a maximum queried period of 31 days).
+          schema:
+            type: string
+            format: date
+            example: '2024-12-20'
+          required: true
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    $ref: '#/components/schemas/InferenceUsageCost'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view-billing
+      tags:
+        - Billing
+      x-badges:
+        - name: Beta
+          position: after
   /activeBalances:
     get:
       summary: Get organization active prepaid balances
-      description: '**This endpoint is in beta.** API contract is stable, and no breaking changes are expected in the future. <br /><br /> Returns the active prepaid credit balances for the organization, each with its own balance ID and remaining credits, along with the total remaining credits across all active balances. A balance is active when it has started, has not expired, and has credits remaining. Balances are ordered by expiration date, soonest first, and the returned page is capped at `limit` (default and maximum 100). When `totalCount` exceeds the number of returned balances, page with `limit`/`offset` to retrieve them all. `totalRemainingPrepaidCredits` always covers every active balance, not just the returned page.'
+      description: DEPRECATED. Use the `/v1/organizations/{organizationId}/creditBalances` endpoint instead. <br /><br /> Returns the active prepaid credit balances for the organization, each with its own balance ID and remaining credits, along with the total remaining credits across all active balances. A balance is active when it has started, has not expired, and has credits remaining. Balances are ordered by expiration date, soonest first, and the returned page is capped at `limit` (default and maximum 100). When `totalCount` exceeds the number of returned balances, page with `limit`/`offset` to retrieve them all. `totalRemainingPrepaidCredits` always covers every active balance, not just the returned page.
       operationId: activeBalancesGet
       parameters:
         - in: query
@@ -795,6 +1915,75 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view-billing
+      deprecated: true
+      tags:
+        - Billing
+  /creditBalances:
+    get:
+      summary: Get organization active credit balances
+      description: '**Disclaimer:** This beta endpoint is evolving; the API contract may change. <br /><br /> Returns the active credit balances for the organization, each with its own balance ID, type and remaining credits, along with the total remaining credits across all of them. A balance is active when it has started, has not expired, and has credits remaining. Balances are ordered by expiration date, soonest first. The list is always present and is empty when the organization has no active balances.'
+      operationId: creditBalancesGet
+      parameters: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    $ref: '#/components/schemas/CreditBalances'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view-billing
       tags:
         - Billing
       x-badges:
@@ -803,7 +1992,7 @@ paths:
   /privateEndpointConfig:
     get:
       summary: Get private endpoint configuration for region within cloud provider for an organization
-      description: Deprecated. Please follow [documentation](https://clickhouse.com/docs/manage/security/aws-privatelink#add-endpoint-id-to-services-allow-list) for the updated process.
+      description: DEPRECATED. Please follow [documentation](https://clickhouse.com/docs/manage/security/aws-privatelink#add-endpoint-id-to-services-allow-list) for the updated process.
       operationId: organizationPrivateEndpointConfigGetList
       parameters:
         - in: query
@@ -872,6 +2061,9 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
       deprecated: true
       tags:
         - Organization
@@ -940,9 +2132,239 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:manage
       tags:
         - Organization
+  /byocInfrastructure/validate:
+    post:
+      summary: Validate BYOC infrastructure prerequisites
+      description: '**Disclaimer:** This beta endpoint is evolving; the API contract may change. <br /><br /> Preflight-validates that a cloud account is ready for BYOC infrastructure creation: simulates the cloud permissions ClickHouse needs (and, for BYO-VPC, checks the provided network resources) without creating anything. For restricted access, where ClickHouse holds no role in the account, it instead checks that the registration facts fit the account and region; malformed facts are still rejected with a 400. Takes the same parameters as infrastructure creation, so a payload that passes validation will not be rejected by create for the same inputs.'
+      operationId: organizationByocInfrastructureValidate
+      parameters: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ByocInfrastructureValidatePostRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    $ref: '#/components/schemas/ByocInfrastructureValidation'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:manage
+      tags:
+        - Organization
+      x-badges:
+        - name: Beta
+          position: after
+  /byocInfrastructure/{byocInfrastructureId}/enrollmentToken:
+    post:
+      summary: Create BYOC infrastructure enrollment token
+      description: '**This endpoint is in beta.** API contract is stable, and no breaking changes are expected in the future. <br /><br /> Restricted access only. Mints a token the connector enrolls the infrastructure with. Every call mints a new token; earlier tokens stay valid until they expire. Answers 409 until ClickHouse has admitted the roles the infrastructure registered, which follows creation within minutes.'
+      operationId: organizationByocInfrastructureEnrollmentTokenCreate
+      parameters:
+        - in: path
+          name: byocInfrastructureId
+          description: ID of the requested BYOC Infrastructure
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ByocInfrastructureEnrollmentTokenPostRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    $ref: '#/components/schemas/ByocInfrastructureEnrollmentToken'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:manage
+      tags:
+        - Organization
+      x-badges:
+        - name: Beta
+          position: after
   /byocInfrastructure/{byocInfrastructureId}:
+    get:
+      summary: Get BYOC infrastructure details
+      description: '**This endpoint is in beta.** API contract is stable, and no breaking changes are expected in the future. <br /><br /> Returns the full configuration of a BYOC infrastructure, including private link and load balancer state, network layout, and BYO-VPC settings read from the data plane.'
+      operationId: organizationByocInfrastructureGet
+      parameters:
+        - in: path
+          name: byocInfrastructureId
+          description: ID of the requested BYOC Infrastructure
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    $ref: '#/components/schemas/ByocInfrastructureDetails'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
+      tags:
+        - Organization
+      x-badges:
+        - name: Beta
+          position: after
     delete:
       summary: Remove a BYOC infrastructure
       description: Removes a BYOC Infrastructure from the organization
@@ -1007,11 +2429,14 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:manage
       tags:
         - Organization
     patch:
       summary: Update BYOC Infrastructure
-      description: Update configuration of the BYOC infrastructure. Returns the modified infrastructure
+      description: 'Update configuration of the BYOC infrastructure: rename it, toggle private link and load balancers, or replace its tags. The request is validated as a whole before anything is applied. If applying a field then fails in the data plane, client errors name the fields already applied, while internal errors return a generic message; retrying the same request is safe either way and converges the infrastructure to the requested state. Returns the modified infrastructure'
       operationId: organizationByocInfrastructureUpdate
       parameters:
         - in: path
@@ -1080,10 +2505,431 @@ paths:
                     type: string
                     description: Unique id assigned to every request. UUIDv4
                     format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:manage
       tags:
         - Organization
+  /byocInfrastructure/{byocInfrastructureId}/progress:
+    get:
+      summary: Get BYOC infrastructure provisioning progress
+      description: '**Disclaimer:** This beta endpoint is evolving; the API contract may change. <br /><br /> Returns the stage-by-stage provisioning progress of a BYOC infrastructure, more granular than the `state` field: overall status plus a tree of provisioning stages down to individual cloud resources.'
+      operationId: organizationByocInfrastructureProgressGet
+      parameters:
+        - in: path
+          name: byocInfrastructureId
+          description: ID of the requested BYOC Infrastructure
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    $ref: '#/components/schemas/ByocInfrastructureProgress'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
+      tags:
+        - Organization
+      x-badges:
+        - name: Beta
+          position: after
+  /byocInfrastructure/{byocInfrastructureId}/tags:
+    get:
+      summary: Get BYOC infrastructure tags
+      description: '**This endpoint is in beta.** API contract is stable, and no breaking changes are expected in the future. <br /><br /> Returns the additional tags currently applied to the cloud resources of the BYOC infrastructure. Tags are replaced as a whole through the infrastructure update endpoint.'
+      operationId: organizationByocInfrastructureTagsGet
+      parameters:
+        - in: path
+          name: byocInfrastructureId
+          description: ID of the requested BYOC Infrastructure
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    $ref: '#/components/schemas/ByocInfrastructureTagsResponse'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
+      tags:
+        - Organization
+      x-badges:
+        - name: Beta
+          position: after
+  /byocInfrastructure/{byocInfrastructureId}/privateEndpointConfig:
+    get:
+      summary: Get BYOC infrastructure private endpoint configuration
+      description: '**This endpoint is in beta.** API contract is stable, and no breaking changes are expected in the future. <br /><br /> Returns the private link endpoint service details of a BYOC infrastructure. For BYOC organizations this replaces the deprecated organization-level `privateEndpointConfig` endpoint.'
+      operationId: organizationByocInfrastructurePrivateEndpointConfigGet
+      parameters:
+        - in: path
+          name: byocInfrastructureId
+          description: ID of the requested BYOC Infrastructure
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    $ref: '#/components/schemas/ByocInfrastructurePrivateEndpointConfig'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
+      tags:
+        - Organization
+      x-badges:
+        - name: Beta
+          position: after
+  /byocInfrastructure/{byocInfrastructureId}/customerAuthorizedAccess:
+    get:
+      summary: Get BYOC infrastructure customer-authorized access
+      description: '**This endpoint is in beta.** API contract is stable, and no breaking changes are expected in the future. <br /><br /> Returns the customer setting that controls when ClickHouse personnel may access the BYOC infrastructure, together with the data plane verdict at the time of the request.'
+      operationId: organizationByocInfrastructureCustomerAuthorizedAccessGet
+      parameters:
+        - in: path
+          name: byocInfrastructureId
+          description: ID of the BYOC infrastructure.
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    $ref: '#/components/schemas/ByocCustomerAuthorizedAccess'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:view
+      tags:
+        - Organization
+      x-badges:
+        - name: Beta
+          position: after
+    patch:
+      summary: Update BYOC infrastructure customer-authorized access
+      description: '**This endpoint is in beta.** API contract is stable, and no breaking changes are expected in the future. <br /><br /> Replaces the customer setting that controls when ClickHouse personnel may access the BYOC infrastructure. Allow access with `mode: always`, deny it with `mode: never`, or allow it for a single window with `mode: window`, `startTimestamp` and `durationSeconds`. Returns the stored setting together with the data plane verdict.'
+      operationId: organizationByocInfrastructureCustomerAuthorizedAccessUpdate
+      parameters:
+        - in: path
+          name: byocInfrastructureId
+          description: ID of the BYOC infrastructure.
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ByocCustomerAuthorizedAccessPatchRequest'
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 200
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+                  result:
+                    $ref: '#/components/schemas/ByocCustomerAuthorizedAccess'
+        '400':
+          description: The request cannot be processed due to a client error. Please verify your request parameters and try again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: number
+                    description: HTTP status code.
+                    example: 400
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+        '500':
+          description: An internal server error has occurred. If this issue persists, please contact ClickHouse Cloud support for assistance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: integer
+                    description: HTTP status code.
+                    example: 500
+                  error:
+                    type: string
+                    description: Detailed error description.
+                  requestId:
+                    type: string
+                    description: Unique id assigned to every request. UUIDv4
+                    format: uuid
+      security:
+        - basicAuth:
+            - control-plane:organization:manage
+      tags:
+        - Organization
+      x-badges:
+        - name: Beta
+          position: after
 components:
   schemas:
+    Whoami:
+      properties:
+        actorType:
+          description: Discriminator identifying the caller as a user (JWT or clickhousectl token).
+          type: string
+          const: user
+        userId:
+          description: Unique ID of the user.
+          type: string
+          format: uuid
+        email:
+          description: Email address of the user.
+          type: string
+          format: email
+          example: jane.doe@example.com
+        name:
+          description: Full name of the user.
+          type: string
+        organizations:
+          type: array
+          description: Organizations the user belongs to.
+          items:
+            $ref: '#/components/schemas/WhoamiOrganization'
+        keyId:
+          description: Unique ID of the API key.
+          type: string
+        organizationId:
+          description: ID of the organization that owns the API key.
+          type: string
+          format: uuid
+      required:
+        - actorType
+        - userId
+        - email
+        - name
+        - organizations
+        - keyId
+        - organizationId
+      type: object
     Organization:
       properties:
         id:
@@ -1094,6 +2940,7 @@ components:
           description: The timestamp the organization was created. ISO-8601.
           type: string
           format: date-time
+          example: '2026-03-26T20:51:16Z'
         name:
           description: Name of the organization.
           type: string
@@ -1108,8 +2955,30 @@ components:
           items:
             $ref: '#/components/schemas/ByocConfig'
         enableCoreDumps:
-          description: Whether crash reports (core dumps) collection is enabled for services in the organization. When disabled at the organization level, individual services cannot enable crash reports.
+          description: Whether crash reports (core dumps) collection is enabled by default for new services in the organization. Each service can still turn crash reports on or off.
           type: boolean
+        isPciEnabled:
+          description: Whether PCI compliance is turned on for the organization. Creating a service with `complianceType` `pci` requires it, along with the Enterprise tier and a region that supports PCI.
+          type: boolean
+        isHipaaEnabled:
+          description: Whether the organization has a signed HIPAA business associate agreement. Creating a service with `complianceType` `hipaa` requires it, along with the Enterprise tier and a region that supports HIPAA.
+          type: boolean
+          readOnly: true
+        hipaaContractStatus:
+          description: 'Status of the organization''s HIPAA business associate agreement. Current values: ''not_requested'', ''in_progress'', ''signed''. New values may be added over time. Creating a service with `complianceType` `hipaa` requires `signed`. Read-only.'
+          type: string
+          example: signed
+          readOnly: true
+        capabilities:
+          $ref: '#/components/schemas/OrganizationCapabilities'
+        knowledgeBasedAiSupportEnabled:
+          description: Whether knowledge-based AI support, which answers support questions with an AI model trained on public documentation, is turned on in the organization's settings. Read-only.
+          type: boolean
+          readOnly: true
+        aiDataUseForProductImprovementEnabled:
+          description: Whether the organization's settings allow AI inputs, outputs and related metadata to be used for product improvement and support. Read-only.
+          type: boolean
+          readOnly: true
       type: object
     OrganizationPatchRequest:
       properties:
@@ -1119,7 +2988,10 @@ components:
         privateEndpoints:
           $ref: '#/components/schemas/OrganizationPrivateEndpointsPatch'
         enableCoreDumps:
-          description: Whether crash reports (core dumps) collection is enabled for services in the organization. When disabled at the organization level, individual services cannot enable crash reports.
+          description: Sets whether services in the organization collect crash reports (core dumps). Every request applies the value to all existing services and sets the default for new services. Regulated (HIPAA/PCI) and BYOC services are never turned on.
+          type: boolean
+        isPciEnabled:
+          description: Turns PCI compliance on or off for the organization. Sending the current value changes nothing. Turning it on requires the Enterprise tier. Turning it off is always allowed, and existing PCI services keep running.
           type: boolean
       type: object
     PrometheusDiscoveryTargetGroup:
@@ -1178,6 +3050,117 @@ components:
         - value
         - adjustable
       type: object
+    ServiceProfile:
+      properties:
+        profile:
+          description: Profile name to pass as `profile` when creating a service (e.g. 'v1-standard-byoc-4').
+          type: string
+        cpuCores:
+          description: 'Number of vCPUs per replica. For v2-default, ignore this value: a Gen 2 service''s size is set by the minReplicaMemoryGb and maxReplicaMemoryGb you send when creating or scaling it, not by the profile.'
+          type: number
+        memoryGi:
+          description: 'Memory per replica in GiB. A BYOC service pinned to this profile must send minReplicaMemoryGb and maxReplicaMemoryGb equal to this value. A BYOC service that scales vertically (no profile, minReplicaMemoryGb lower than maxReplicaMemoryGb) takes both bounds from the memoryGi values in this list. For v2-default, ignore this value: a Gen 2 service''s size is set by the minReplicaMemoryGb and maxReplicaMemoryGb you send when creating or scaling it, not by the profile.'
+          type: number
+      type: object
+    PublicPreview:
+      properties:
+        id:
+          description: Stable identifier of the preview feature.
+          type: string
+          example: preview-id
+        name:
+          description: Name of the preview feature.
+          type: string
+        description:
+          description: What the preview feature does.
+          type: string
+        docsUrl:
+          description: Link to the documentation of the preview feature.
+          type: string
+          example: https://clickhouse.com/docs
+        enabled:
+          description: Whether the preview feature is on for the organization.
+          type: boolean
+        canToggle:
+          description: Whether the caller may switch the preview feature on or off.
+          type: boolean
+      required:
+        - id
+        - name
+        - description
+        - docsUrl
+        - enabled
+        - canToggle
+      type: object
+    PublicPreviewPatchRequest:
+      properties:
+        enabled:
+          description: Whether the preview feature should be on.
+          type: boolean
+      required:
+        - enabled
+      type: object
+    Region:
+      properties:
+        id:
+          description: Region ID to pass as `region` when creating a service. A private region ID may not appear in the `region` enum of `POST /services`. The API still accepts it.
+          type: string
+          example: us-east-1
+        provider:
+          description: Cloud provider. One of 'aws', 'gcp', 'azure'.
+          type: string
+          example: aws
+        name:
+          description: Display name of the region.
+          type: string
+          example: N. Virginia
+        canCreateService:
+          description: Whether this region takes new services from the organization. It is false when the region has limited capacity and only takes new services from organizations that already run a service there or were given access. It is also false when the organization's marketplace subscription limits it to another cloud provider. It does not check limits that apply to the whole organization, such as its service count. Creating a service also needs the control-plane:organization:create-service permission.
+          type: boolean
+      required:
+        - id
+        - provider
+        - name
+        - canCreateService
+      type: object
+    Warehouse:
+      properties:
+        id:
+          description: Unique warehouse ID.
+          type: string
+          format: uuid
+        name:
+          description: Name of the warehouse.
+          type: string
+        provider:
+          description: Cloud provider the warehouse runs on. One of 'aws', 'gcp', 'azure'.
+          type: string
+          example: aws
+        region:
+          description: Region the warehouse and all of its services run in. One of 'ap-northeast-1', 'ap-northeast-2', 'ap-south-1', 'ap-southeast-1', 'ap-southeast-2', 'ca-central-1', 'eu-central-1', 'eu-west-1', 'eu-west-2', 'il-central-1', 'us-east-1', 'us-east-2', 'us-west-2', 'us-east1', 'us-central1', 'europe-west2', 'europe-west4', 'asia-southeast1', 'asia-northeast1', 'eastus', 'eastus2', 'westus3', 'germanywestcentral', 'centralus'.
+          type: string
+          example: us-east-1
+        createdAt:
+          description: Creation timestamp of the warehouse in ISO 8601 format.
+          type: string
+          format: date-time
+          example: '2026-03-14T09:21:00Z'
+        settings:
+          $ref: '#/components/schemas/WarehouseSettings'
+        services:
+          type: array
+          description: 'All services in the warehouse that the caller can view: the primary service first, then by creation date, oldest first. Use the services endpoints for full service details.'
+          items:
+            $ref: '#/components/schemas/WarehouseService'
+      type: object
+    WarehousePatchRequest:
+      properties:
+        name:
+          description: New name of the warehouse. Alphanumerical string with whitespaces up to 50 characters. Names are unique within the organization, ignoring case.
+          type: string
+          maxLength: 50
+          minLength: 1
+      type: object
     Activity:
       properties:
         id:
@@ -1187,128 +3170,11 @@ components:
           description: Timestamp of the activity. ISO-8601.
           type: string
           format: date-time
+          example: '2026-03-26T20:51:16Z'
         type:
-          description: Type of the activity.
+          description: Type of the activity. One of 'create_organization', 'delete_organization', 'organization_update_name', 'transfer_service_in', 'transfer_service_out', 'save_payment_method', 'marketplace_subscription', 'migrate_marketplace_billing_details_in', 'migrate_marketplace_billing_details_out', 'organization_update_tier', 'organization_invite_create', 'organization_invite_delete', 'organization_member_join', 'organization_member_add', 'organization_member_leave', 'organization_member_delete', 'organization_member_update_role', 'organization_member_update_roles', 'organization_member_update_mfa_method', 'organization_saml_connection_create', 'organization_saml_connection_update', 'user_login', 'user_login_failed', 'user_logout', 'key_create', 'key_delete', 'openapi_key_update', 'service_create', 'service_start', 'service_stop', 'service_awaken', 'service_idle', 'service_running', 'service_partially_running', 'service_delete', 'service_update_name', 'service_update_ip_access_list', 'service_update_autoscaling_memory', 'service_update_autoscaling_idling', 'service_update_password', 'service_update_autoscaling_replicas', 'service_update_max_allowable_replicas', 'service_update_backup_configuration', 'service_restore_backup', 'service_update_release_channel', 'service_update_gpt_usage_consent', 'service_update_private_endpoints', 'service_import_to_organization', 'service_export_from_organization', 'service_maintenance_start', 'service_maintenance_end', 'service_update_core_dump', 'service_update_deletion_protection', 'service_update_autoscaling_schedule', 'service_update_query_endpoints', 'service_update_direct_connection', 'service_update_sql_console_jwt_auth', 'service_update_snapshot_configuration', 'service_update_collector_ip_access_list', 'service_update_mysql_interface', 'service_update_clickhouse_settings', 'service_update_upgrade_window', 'service_delete_upgrade_window', 'service_trigger_failover', 'service_trigger_recovery', 'service_mcp_enabled', 'service_mcp_disabled', 'service_upgrade', 'service_scaled_down_for_tier_change', 'service_encryption_key_check_failed', 'service_encryption_key_rotation_failed', 'service_encryption_key_rotated', 'service_stop_encryption_key_inaccessible', 'service_restart_encryption_key_rotation', 'service_update_replica_aware_routing', 'service_update_profile', 'service_migrate_pricing_plan', 'service_sync_state', 'service_jwt_provider_create', 'service_jwt_provider_update', 'service_jwt_provider_delete', 'backup_delete', 'backup_bucket_create', 'backup_bucket_update', 'backup_bucket_delete', 'backup_bucket_archive', 'warehouse_update_name', 'warehouse_update_release_channel', 'role_create', 'role_update', 'role_delete', 'role_resources_delete', 'organization_member_remove_roles', 'scim_user_profile_update', 'scim_group_create', 'scim_group_update', 'scim_group_delete', 'organization_saml_connection_delete', 'organization_update_saml_query_ownership_migration', 'organization_approved_domain_verify', 'organization_approved_domain_update', 'organization_approved_domain_delete', 'organization_approved_domain_auto_join', 'organization_approved_domain_auto_invite', 'datadog_integration_create', 'datadog_integration_delete', 'organization_update_spend_alert', 'organization_update_core_dumps', 'organization_update_ai_support', 'organization_update_ai_data_sharing', 'organization_update_private_endpoints', 'organization_update_pci_compliance', 'organization_update_hipaa_status', 'organization_security_contact_add', 'organization_security_contact_remove', 'organization_security_contact_replace', 'organization_update_public_preview', 'byoc_infrastructure_update_customer_authorized_access', 'byoc_enrollment_token_create', 'transfer_credits_in', 'transfer_credits_out', 'promo_code_claim', 'organization_update_bill_date', 'organization_extend_payment_date', 'organization_lock_ai_data_protection', 'organization_update_property', 'schema_advisor_seed', 'schema_advisor_generate_plan', 'schema_advisor_approve_plan', 'schema_advisor_start_deployment', 'schema_advisor_start_benchmark', 'schema_advisor_run_benchmark', 'schema_advisor_start_promotion', 'schema_advisor_exchange_tables', 'schema_advisor_materialize', 'schema_advisor_drop_sandbox', 'udf_create', 'udf_update', 'udf_delete', 'udf_version_create', 'udf_version_delete', 'udf_attach', 'udf_detach', 'udf_update_services', 'udf_redeploy', 'udf_rebuild', 'claude_billing_link', 'claude_billing_unlink', 'postgres_action'. New values may be added; treat unknown values as valid.
           type: string
-          enum:
-            - create_organization
-            - delete_organization
-            - organization_update_name
-            - transfer_service_in
-            - transfer_service_out
-            - save_payment_method
-            - marketplace_subscription
-            - migrate_marketplace_billing_details_in
-            - migrate_marketplace_billing_details_out
-            - organization_update_tier
-            - organization_invite_create
-            - organization_invite_delete
-            - organization_member_join
-            - organization_member_add
-            - organization_member_leave
-            - organization_member_delete
-            - organization_member_update_role
-            - organization_member_update_roles
-            - organization_member_update_mfa_method
-            - organization_saml_connection_create
-            - organization_saml_connection_update
-            - user_login
-            - user_login_failed
-            - user_logout
-            - key_create
-            - key_delete
-            - openapi_key_update
-            - service_create
-            - service_start
-            - service_stop
-            - service_awaken
-            - service_idle
-            - service_running
-            - service_partially_running
-            - service_delete
-            - service_update_name
-            - service_update_ip_access_list
-            - service_update_autoscaling_memory
-            - service_update_autoscaling_idling
-            - service_update_password
-            - service_update_autoscaling_replicas
-            - service_update_max_allowable_replicas
-            - service_update_backup_configuration
-            - service_restore_backup
-            - service_update_release_channel
-            - service_update_gpt_usage_consent
-            - service_update_private_endpoints
-            - service_import_to_organization
-            - service_export_from_organization
-            - service_maintenance_start
-            - service_maintenance_end
-            - service_update_core_dump
-            - service_update_autoscaling_schedule
-            - service_update_query_endpoints
-            - service_update_direct_connection
-            - service_update_sql_console_jwt_auth
-            - service_update_snapshot_configuration
-            - service_update_collector_ip_access_list
-            - service_update_mysql_interface
-            - service_update_upgrade_window
-            - service_delete_upgrade_window
-            - service_trigger_failover
-            - service_trigger_recovery
-            - service_mcp_enabled
-            - service_mcp_disabled
-            - service_upgrade
-            - service_scaled_down_for_tier_change
-            - service_encryption_key_check_failed
-            - service_encryption_key_rotation_failed
-            - service_encryption_key_rotated
-            - service_stop_encryption_key_inaccessible
-            - service_restart_encryption_key_rotation
-            - backup_delete
-            - backup_bucket_create
-            - backup_bucket_update
-            - backup_bucket_delete
-            - backup_bucket_archive
-            - warehouse_update_name
-            - warehouse_update_release_channel
-            - role_create
-            - role_update
-            - role_delete
-            - role_resources_delete
-            - organization_member_remove_roles
-            - scim_user_profile_update
-            - scim_group_create
-            - scim_group_update
-            - scim_group_delete
-            - organization_saml_connection_delete
-            - datadog_integration_create
-            - datadog_integration_delete
-            - organization_update_spend_alert
-            - organization_update_core_dumps
-            - organization_update_private_endpoints
-            - organization_update_pci_compliance
-            - organization_update_hipaa_status
-            - transfer_credits_in
-            - transfer_credits_out
-            - promo_code_claim
-            - schema_advisor_seed
-            - schema_advisor_generate_plan
-            - schema_advisor_approve_plan
-            - schema_advisor_start_deployment
-            - schema_advisor_start_benchmark
-            - schema_advisor_run_benchmark
-            - schema_advisor_start_promotion
-            - schema_advisor_exchange_tables
-            - schema_advisor_drop_sandbox
-            - udf_create
-            - udf_update
-            - udf_delete
-            - udf_version_create
-            - udf_version_delete
-            - udf_attach
-            - udf_detach
-            - udf_update_services
-            - udf_redeploy
-            - udf_rebuild
+          example: service_create
         actorType:
           description: 'Type of the actor: ''user'', ''support'', ''system'', ''api''.'
           type: string
@@ -1373,6 +3239,101 @@ components:
           description: 'For ''role_resources_delete'' activities: IDs of the deleted resources the roles referenced.'
           items:
             type: string
+        deletionProtectionBypassed:
+          description: 'For ''service_delete'' activities: true when a deletion protection override was recorded for the delete. Omitted when none was recorded.'
+          type: boolean
+      type: object
+    Notification:
+      properties:
+        id:
+          description: Unique notification ID.
+          type: string
+          format: uuid
+          example: 1b7e0a94-2d0f-4c3a-8f1e-6c9b2d5a4e7f
+        type:
+          description: Notification type. New types are added over time, so treat this as an open set.
+          type: string
+          example: service_backup_failed
+        severity:
+          description: Severity of the notification. One of 'info', 'warning', 'critical'.
+          type: string
+          example: warning
+        resourceType:
+          description: Kind of resource the notification is about. One of 'service', 'organization', 'clickpipe', 'postgres'.
+          type: string
+          example: service
+        resourceId:
+          description: ID of the resource the notification is about.
+          type: string
+        resourceName:
+          description: Name the resource had when the notification was created. Absent for most notification types; use `resourceId` to identify the resource.
+          type: string
+        createdAt:
+          description: When the notification was created. ISO-8601.
+          type: string
+          format: date-time
+          example: '2026-10-07T09:30:00Z'
+        title:
+          description: Short human-readable summary.
+          type: string
+          example: Backup failed for analytics-prod
+        description:
+          description: Human-readable body as plain text, with any links written as "label (url)".
+          type: string
+          example: A scheduled backup for analytics-prod did not complete. Review the backup settings (https://console.clickhouse.cloud/services/abc/backups).
+      required:
+        - id
+        - type
+        - severity
+        - resourceType
+        - resourceId
+        - createdAt
+        - title
+        - description
+      type: object
+    NotificationType:
+      properties:
+        name:
+          description: Stable identifier of the notification type. Never renamed or reused.
+          type: string
+          example: service_backup_failed
+        title:
+          description: Human-readable name of the notification type.
+          type: string
+          example: Backup failed
+        description:
+          description: Longer explanation of what the notification reports. Omitted for types that have none.
+          type: string
+        category:
+          description: 'Broad grouping the notification type belongs to. Current values: billing, service, clickpipe, postgres. New values may be added over time.'
+          type: string
+          example: service
+        severity:
+          description: Relative importance of notifications of this type.
+          type: string
+          enum:
+            - info
+            - warning
+            - critical
+          example: warning
+        resourceType:
+          description: 'Kind of resource a notification of this type is about. Current values: service, organization, clickpipe, postgres. New values may be added over time.'
+          type: string
+          example: service
+        isConfigurable:
+          description: Whether the per-role delivery default can be changed. When false the role default is frozen; this does not mean the notification is always delivered.
+          type: boolean
+        isAvailable:
+          description: False when the caller lacks the permission this type requires. The type is still returned, just flagged.
+          type: boolean
+      required:
+        - name
+        - title
+        - category
+        - severity
+        - resourceType
+        - isConfigurable
+        - isAvailable
       type: object
     UsageCost:
       properties:
@@ -1385,6 +3346,28 @@ components:
           items:
             $ref: '#/components/schemas/UsageCostRecord'
       type: object
+    ObservabilityUsageCost:
+      properties:
+        grandTotalCHC:
+          description: Grand total cost of usage in ClickHouse Credits (CHCs).
+          type: number
+        costs:
+          type: array
+          description: List of daily, per-service ClickHouse Observability usage cost records.
+          items:
+            $ref: '#/components/schemas/ObservabilityUsageCostRecord'
+      type: object
+    InferenceUsageCost:
+      properties:
+        grandTotalCHC:
+          description: Grand total cost of AI inference usage in ClickHouse Credits (CHCs).
+          type: number
+        costs:
+          type: array
+          description: List of AI inference usage cost records, one per day, provider and model. Empty when the organization has no usage.
+          items:
+            $ref: '#/components/schemas/InferenceUsageCostRecord'
+      type: object
     ActiveBalances:
       properties:
         totalRemainingPrepaidCredits:
@@ -1395,6 +3378,17 @@ components:
           description: List of active prepaid balances for the organization.
           items:
             $ref: '#/components/schemas/ActiveBalance'
+      type: object
+    CreditBalances:
+      properties:
+        totalRemainingCredits:
+          description: Total remaining credits across all active balances, in ClickHouse Credits (CHCs).
+          type: number
+        balances:
+          type: array
+          description: List of active balances for the organization. Empty when the organization has none.
+          items:
+            $ref: '#/components/schemas/CreditBalance'
       type: object
     OrganizationCloudRegionPrivateEndpointConfig:
       properties:
@@ -1433,8 +3427,9 @@ components:
             - germanywestcentral
             - centralus
         accountId:
-          description: Cloud account ID the BYOC infrastructure is configured for
+          description: 'Cloud account ID the BYOC infrastructure is configured for: AWS account ID, GCP project ID, or Azure subscription ID'
           type: string
+          example: '123456789012'
         availabilityZoneSuffixes:
           type: array
           description: List of availability zone suffixes
@@ -1448,11 +3443,54 @@ components:
               - e
               - f
         vpcCidrRange:
-          description: CIDR range for VPC
+          description: CIDR range for the ClickHouse-managed VPC. Mutually exclusive with the BYO-VPC fields (`vpcId`, `privateSubnetIds`, `publicSubnetIds`)
           type: string
+          example: 10.0.0.0/16
+        externalId:
+          description: 'AWS only: ExternalID baked into the ClickHouse management role trust policy in your account'
+          type: string
+          example: ch-0a1b2c3d4e5f6789
+        tenantId:
+          description: 'Azure only (required for Azure regions): Entra tenant ID of the subscription'
+          type: string
+        servicePrincipalClientId:
+          description: 'Azure only (required for Azure regions): client ID of the service principal ClickHouse uses to manage the infrastructure'
+          type: string
+        vpcId:
+          description: 'BYO-VPC only (AWS and GCP): ID or network name of the customer-provided VPC to deploy into. Requires `privateSubnetIds`'
+          type: string
+          example: vpc-0abc1234def567890
+        privateSubnetIds:
+          type: array
+          description: 'BYO-VPC only: private subnet IDs or names (1-6 entries on AWS, exactly one on GCP)'
+          items:
+            type: string
+        publicSubnetIds:
+          type: array
+          description: 'AWS BYO-VPC only: public subnet IDs (at most 6 entries)'
+          items:
+            type: string
+        gcpPodCidrRangeNames:
+          type: array
+          description: 'GCP BYO-VPC only: secondary IP range names on the subnet to use for pod IPs. Omitted: all secondary ranges are used'
+          items:
+            type: string
+        gcpSharedVpcHostProjectId:
+          description: 'GCP BYO-VPC only: Shared VPC host project owning the VPC and subnet, when different from `accountId`'
+          type: string
+        tags:
+          $ref: '#/components/schemas/ByocInfrastructureTags'
+        accessModel:
+          description: How ClickHouse reaches the infrastructure. `standard` (default) provisions it through a management role in your account; `restricted` registers a cluster you own, reached only through the connector you install. `restricted` is AWS only and requires `restrictedFacts`
+          type: string
+        restrictedFacts:
+          $ref: '#/components/schemas/ByocRestrictedFacts'
         displayName:
           description: Human readable name for infrastructure
           type: string
+      required:
+        - regionId
+        - accountId
       type: object
     ByocConfig:
       properties:
@@ -1460,15 +3498,17 @@ components:
           description: Unique identifier of the BYOC configuration
           type: string
         state:
-          description: State of the infrastructure
+          description: 'State of the infrastructure. Current values: ''infra-provisioning'', ''infra-terminated'', ''infra-terminating'', ''infra-ready'', ''infra-degraded'', ''infra-upgrading'', ''infra-awaiting-connector''. New states may be added; treat an unknown state as not ready'
           type: string
-          enum:
-            - infra-ready
-            - infra-provisioning
-            - infra-terminated
+          example: infra-ready
+        accountId:
+          description: 'Cloud account ID the BYOC infrastructure is bound to: AWS account ID, GCP project ID, or Azure subscription ID'
+          type: string
+          example: '123456789012'
         accountName:
-          description: Name of the account
+          description: DEPRECATED. Use `accountId` instead. Cloud account ID the BYOC infrastructure is bound to
           type: string
+          deprecated: true
         regionId:
           description: Region for which the BYOC has been configured and where it is possible to create services
           type: string
@@ -1507,12 +3547,421 @@ components:
         displayName:
           description: Human readable name for infrastructure
           type: string
+        accessModel:
+          description: 'How ClickHouse reaches the infrastructure: `standard` through a management role in your account, or `restricted` through a connector you install in a cluster you own'
+          type: string
+          example: standard
+      type: object
+    ByocInfrastructureValidatePostRequest:
+      properties:
+        regionId:
+          description: Region in which the BYOC infrastructure will be located
+          type: string
+          enum:
+            - ap-northeast-1
+            - ap-northeast-2
+            - ap-south-1
+            - ap-southeast-1
+            - ap-southeast-2
+            - ca-central-1
+            - eu-central-1
+            - eu-west-1
+            - eu-west-2
+            - il-central-1
+            - us-east-1
+            - us-east-2
+            - us-west-2
+            - us-east1
+            - us-central1
+            - europe-west2
+            - europe-west4
+            - asia-southeast1
+            - asia-northeast1
+            - eastus
+            - eastus2
+            - westus3
+            - germanywestcentral
+            - centralus
+        accountId:
+          description: 'Cloud account ID the BYOC infrastructure is configured for: AWS account ID, GCP project ID, or Azure subscription ID'
+          type: string
+          example: '123456789012'
+        availabilityZoneSuffixes:
+          type: array
+          description: List of availability zone suffixes
+          items:
+            type: string
+            enum:
+              - a
+              - b
+              - c
+              - d
+              - e
+              - f
+        vpcCidrRange:
+          description: CIDR range for the ClickHouse-managed VPC. Mutually exclusive with the BYO-VPC fields (`vpcId`, `privateSubnetIds`, `publicSubnetIds`)
+          type: string
+          example: 10.0.0.0/16
+        externalId:
+          description: 'AWS only: ExternalID baked into the ClickHouse management role trust policy in your account'
+          type: string
+          example: ch-0a1b2c3d4e5f6789
+        tenantId:
+          description: 'Azure only (required for Azure regions): Entra tenant ID of the subscription'
+          type: string
+        servicePrincipalClientId:
+          description: 'Azure only (required for Azure regions): client ID of the service principal ClickHouse uses to manage the infrastructure'
+          type: string
+        vpcId:
+          description: 'BYO-VPC only (AWS and GCP): ID or network name of the customer-provided VPC to deploy into. Requires `privateSubnetIds`'
+          type: string
+          example: vpc-0abc1234def567890
+        privateSubnetIds:
+          type: array
+          description: 'BYO-VPC only: private subnet IDs or names (1-6 entries on AWS, exactly one on GCP)'
+          items:
+            type: string
+        publicSubnetIds:
+          type: array
+          description: 'AWS BYO-VPC only: public subnet IDs (at most 6 entries)'
+          items:
+            type: string
+        gcpPodCidrRangeNames:
+          type: array
+          description: 'GCP BYO-VPC only: secondary IP range names on the subnet to use for pod IPs. Omitted: all secondary ranges are used'
+          items:
+            type: string
+        gcpSharedVpcHostProjectId:
+          description: 'GCP BYO-VPC only: Shared VPC host project owning the VPC and subnet, when different from `accountId`'
+          type: string
+        tags:
+          $ref: '#/components/schemas/ByocInfrastructureTags'
+        accessModel:
+          description: How ClickHouse reaches the infrastructure. `standard` (default) provisions it through a management role in your account; `restricted` registers a cluster you own, reached only through the connector you install. `restricted` is AWS only and requires `restrictedFacts`
+          type: string
+        restrictedFacts:
+          $ref: '#/components/schemas/ByocRestrictedFacts'
+      required:
+        - regionId
+        - accountId
+      type: object
+    ByocInfrastructureValidation:
+      properties:
+        cloudProvider:
+          description: Cloud provider of the requested region
+          type: string
+          enum:
+            - gcp
+            - aws
+            - azure
+        allPassed:
+          description: True when every check passed
+          type: boolean
+        anyPassed:
+          description: True when at least one check passed
+          type: boolean
+        supported:
+          description: Whether preflight validation is implemented for the requested cloud and configuration. When false, an empty check list means nothing was verified rather than everything passed
+          type: boolean
+        checks:
+          type: array
+          description: 'Individual checks with their outcomes: simulated permissions, or for restricted access the checks on the registration facts'
+          items:
+            $ref: '#/components/schemas/ByocInfrastructureValidationCheck'
+      type: object
+    ByocInfrastructureEnrollmentTokenPostRequest:
+      properties:
+        ttlSeconds:
+          description: 'Lifetime of the token in seconds: whole minutes between 3600 and 86400. Omitted: four hours'
+          type: integer
+          minimum: 3600
+          maximum: 86400
+      type: object
+    ByocInfrastructureEnrollmentToken:
+      properties:
+        token:
+          description: One-time token the connector enrolls with. It cannot be read again after this response
+          type: string
+        expiresAt:
+          description: When the token expires. ISO-8601
+          type: string
+          format: date-time
+          example: '2026-03-27T20:51:16Z'
+        enrollEndpoint:
+          description: URL the connector redeems the token at
+          type: string
+          example: https://a1b2c3d4e5.enroll.amer-aws.pcm.clickhouse.cloud
+      required:
+        - token
+        - expiresAt
+      type: object
+    ByocInfrastructureDetails:
+      properties:
+        id:
+          description: Unique identifier of the BYOC infrastructure
+          type: string
+        state:
+          description: 'State of the infrastructure. Current values: ''infra-provisioning'', ''infra-terminated'', ''infra-terminating'', ''infra-ready'', ''infra-degraded'', ''infra-upgrading'', ''infra-awaiting-connector''. New states may be added; treat an unknown state as not ready'
+          type: string
+          example: infra-ready
+        accountId:
+          description: 'Cloud account ID the BYOC infrastructure is bound to: AWS account ID, GCP project ID, or Azure subscription ID'
+          type: string
+          example: '123456789012'
+        regionId:
+          description: Region the BYOC infrastructure is located in
+          type: string
+          enum:
+            - ap-northeast-1
+            - ap-northeast-2
+            - ap-south-1
+            - ap-southeast-1
+            - ap-southeast-2
+            - ca-central-1
+            - eu-central-1
+            - eu-west-1
+            - eu-west-2
+            - il-central-1
+            - us-east-1
+            - us-east-2
+            - us-west-2
+            - us-east1
+            - us-central1
+            - europe-west2
+            - europe-west4
+            - asia-southeast1
+            - asia-northeast1
+            - eastus
+            - eastus2
+            - westus3
+            - germanywestcentral
+            - centralus
+        cloudProvider:
+          description: Cloud provider of the region
+          type: string
+          enum:
+            - gcp
+            - aws
+            - azure
+        displayName:
+          description: Human readable name for infrastructure
+          type: string
+        enablePrivateLink:
+          description: Whether private link connectivity is enabled on the infrastructure
+          type: boolean
+        enablePrivateLoadBalancer:
+          description: Whether the private load balancer is enabled on the infrastructure
+          type: boolean
+        enablePublicLoadBalancer:
+          description: Whether the public load balancer is enabled on the infrastructure
+          type: boolean
+        vpcCidrRange:
+          description: CIDR range of the ClickHouse-managed VPC. Absent for BYO-VPC infrastructures
+          type: string
+          example: 10.0.0.0/16
+        vpcAvailabilityZoneList:
+          type: array
+          description: Availability zones the infrastructure spans
+          items:
+            type: string
+          example:
+            - us-east-1a
+            - us-east-1b
+            - us-east-1c
+        isByoVpc:
+          description: True when the infrastructure runs in a customer-provided VPC (BYO-VPC) instead of a ClickHouse-managed one
+          type: boolean
+        byoVpcId:
+          description: Customer VPC ID or network name (BYO-VPC only)
+          type: string
+          example: vpc-0abc1234def567890
+        byoVpcPrivateSubnetIds:
+          type: array
+          description: Customer private subnet IDs or names (BYO-VPC only; exactly one entry on GCP)
+          items:
+            type: string
+        byoVpcPodCidrRangeNames:
+          type: array
+          description: Secondary IP range names pinned for pod IPs (GCP BYO-VPC only). Absent when all secondary ranges are used
+          items:
+            type: string
+        byoVpcSharedVpcHostProjectId:
+          description: Shared VPC host project owning the VPC and subnet (GCP BYO-VPC only). Absent when the VPC lives in the service project
+          type: string
+        gcpPscSubnetId:
+          description: Customer-provided Private Service Connect NAT subnet name configured for private link (GCP BYO-VPC only)
+          type: string
+        accessModel:
+          description: 'Access model of the infrastructure: `standard` or `restricted`. With `restricted`, private link, load balancer and VPC fields are false or absent'
+          type: string
+          example: standard
+        restrictedFacts:
+          $ref: '#/components/schemas/ByocReportedRestrictedFacts'
+        connector:
+          $ref: '#/components/schemas/ByocConnector'
       type: object
     ByocInfrastructurePatchRequest:
       properties:
         displayName:
           description: Human readable name for infrastructure object
           type: string
+        enablePrivateLink:
+          description: Enable or disable private link connectivity on the infrastructure. Disabling is rejected while any service in the organization has active private endpoints
+          type: boolean
+        gcpPscSubnetId:
+          description: 'GCP BYO-VPC only: customer-provided Private Service Connect NAT subnet name required to enable private link. Only accepted together with `enablePrivateLink: true`'
+          type: string
+        enablePrivateLoadBalancer:
+          description: Enable or disable the private (internal) load balancer of the infrastructure
+          type: boolean
+        enablePublicLoadBalancer:
+          description: Enable or disable the public (internet-facing) load balancer of the infrastructure
+          type: boolean
+        tags:
+          $ref: '#/components/schemas/ByocInfrastructureTags'
+      type: object
+    ByocInfrastructureProgress:
+      properties:
+        id:
+          description: Unique identifier of the BYOC infrastructure
+          type: string
+        status:
+          description: Overall provisioning status of the infrastructure
+          type: string
+          enum:
+            - not_started
+            - pending
+            - waiting
+            - in_progress
+            - ready
+            - failed
+          example: in_progress
+        updatedAt:
+          description: Timestamp the overall status last changed. ISO-8601
+          type: string
+          format: date-time
+          example: '2026-03-26T21:04:52Z'
+        stages:
+          type: array
+          description: Top-level provisioning stages with their nested resources
+          items:
+            $ref: '#/components/schemas/ByocInfrastructureProgressStage'
+      type: object
+    ByocInfrastructureTagsResponse:
+      properties:
+        tags:
+          $ref: '#/components/schemas/ByocInfrastructureTags'
+      required:
+        - tags
+      type: object
+    ByocInfrastructurePrivateEndpointConfig:
+      properties:
+        endpointName:
+          description: 'Cloud-provider identifier of the private link endpoint service of the infrastructure: VPC endpoint service name on AWS, Private Service Connect service attachment on GCP, or Private Link service on Azure'
+          type: string
+        privateDnsHostname:
+          description: Private DNS hostname under which services of the infrastructure are reachable over private link
+          type: string
+      required:
+        - endpointName
+        - privateDnsHostname
+      type: object
+    ByocCustomerAuthorizedAccess:
+      properties:
+        mode:
+          description: 'When ClickHouse personnel may access the infrastructure. Current values: always, never, window. New values may be added over time. When the setting has never been configured this is `always`, the data plane default'
+          type: string
+          example: window
+        startTimestamp:
+          description: Start of the access window. ISO-8601. Present only when `mode` is `window`
+          type: string
+          format: date-time
+          example: '2026-03-26T20:00:00Z'
+        durationSeconds:
+          description: Length of the access window in seconds, counted from `startTimestamp`. Present only when `mode` is `window`
+          type: integer
+          example: 14400
+        allowed:
+          description: Whether the data plane currently allows ClickHouse personnel access, evaluated at the time of the request
+          type: boolean
+        windowEndTimestamp:
+          description: End of the current access window. ISO-8601. Present only while access is allowed until a deadline
+          type: string
+          format: date-time
+          example: '2026-03-26T22:00:00Z'
+      required:
+        - mode
+        - allowed
+      type: object
+    ByocCustomerAuthorizedAccessPatchRequest:
+      properties:
+        mode:
+          description: 'When ClickHouse personnel may access the infrastructure. Current values: always, never, window. New values may be added over time. `always` allows access, `never` denies it, and `window` allows it during a single time window described by `startTimestamp` and `durationSeconds`'
+          type: string
+          example: window
+        startTimestamp:
+          description: Start of the access window. ISO-8601. Required when `mode` is `window`, not allowed otherwise
+          type: string
+          format: date-time
+          example: '2026-03-26T20:00:00Z'
+        durationSeconds:
+          description: Length of the access window in seconds, from 1 to 172800 (48 hours). Required when `mode` is `window`, not allowed otherwise
+          type: integer
+          example: 14400
+      required:
+        - mode
+      type: object
+    WhoamiUser:
+      properties:
+        actorType:
+          description: Discriminator identifying the caller as a user (JWT or clickhousectl token).
+          type: string
+          const: user
+        userId:
+          description: Unique ID of the user.
+          type: string
+          format: uuid
+        email:
+          description: Email address of the user.
+          type: string
+          format: email
+          example: jane.doe@example.com
+        name:
+          description: Full name of the user.
+          type: string
+        organizations:
+          type: array
+          description: Organizations the user belongs to.
+          items:
+            $ref: '#/components/schemas/WhoamiOrganization'
+      required:
+        - actorType
+        - userId
+        - email
+        - name
+        - organizations
+      type: object
+    WhoamiApiKey:
+      properties:
+        actorType:
+          description: Discriminator identifying the caller as an organization API key.
+          type: string
+          const: apiKey
+        keyId:
+          description: Unique ID of the API key.
+          type: string
+        name:
+          description: Name of the API key.
+          type: string
+        organizationId:
+          description: ID of the organization that owns the API key.
+          type: string
+          format: uuid
+      required:
+        - actorType
+        - keyId
+        - name
+        - organizationId
       type: object
     OrganizationPrivateEndpoint:
       properties:
@@ -1558,6 +4007,12 @@ components:
             - germanywestcentral
             - centralus
       type: object
+    OrganizationCapabilities:
+      properties:
+        snapshots:
+          description: Whether the organization is eligible to enable snapshots on its primary services.
+          type: boolean
+      type: object
     OrganizationPrivateEndpointsPatch:
       properties:
         add:
@@ -1584,6 +4039,7 @@ components:
           description: Value passed as the filtered_metrics query parameter on each scrape.
           type: string
           format: boolean
+          example: 'true'
         clickhouse_org_id:
           description: Organization ID the service belongs to.
           type: string
@@ -1595,6 +4051,46 @@ components:
         clickhouse_discovery_service_name:
           description: Service name.
           type: string
+        __meta_clickhouse_region:
+          description: Service region, for example `us-east-1`.
+          type: string
+        __meta_clickhouse_provider:
+          description: Cloud provider, for example `aws`.
+          type: string
+        __meta_clickhouse_service_type:
+          description: 'Type of service the target scrapes: `clickhouse` or `postgres`.'
+          type: string
+          example: clickhouse
+      additionalProperties:
+        type: string
+      type: object
+    WarehouseSettings:
+      properties:
+        releaseChannel:
+          description: Release channel configured for the warehouse. One of 'slow', 'default', 'fast'.
+          type: string
+          example: default
+          readOnly: true
+      type: object
+    WarehouseService:
+      properties:
+        id:
+          description: Unique service ID.
+          type: string
+          format: uuid
+        name:
+          description: Name of the service.
+          type: string
+        isPrimary:
+          description: True if this is the primary service of the warehouse.
+          type: boolean
+        isReadonly:
+          description: True if this service is read-only.
+          type: boolean
+        state:
+          description: Current state of the service. One of 'starting', 'stopping', 'terminating', 'softdeleting', 'awaking', 'partially_running', 'provisioning', 'running', 'stopped', 'terminated', 'softdeleted', 'degraded', 'failed', 'idle'.
+          type: string
+          example: running
       type: object
     UsageCostRecord:
       properties:
@@ -1611,6 +4107,7 @@ components:
           description: Date of the usage. ISO-8601 date, based on the UTC timezone.
           type: string
           format: date
+          example: '2024-12-19'
         entityType:
           description: Type of the entity.
           type: string
@@ -1629,6 +4126,66 @@ components:
           $ref: '#/components/schemas/UsageCostMetrics'
         totalCHC:
           description: Total cost of usage in ClickHouse Credits (CHCs) for this entity.
+          type: number
+        locked:
+          description: When true, the record is immutable. Unlocked records are subject to change until locked.
+          type: boolean
+      type: object
+    ObservabilityUsageCostRecord:
+      properties:
+        date:
+          description: Date of the usage. ISO-8601 date, based on the UTC timezone.
+          type: string
+          format: date
+          example: '2024-12-19'
+        entityId:
+          description: Unique ID of the ClickHouse Observability service.
+          type: string
+        entityName:
+          description: Name of the ClickHouse Observability service.
+          type: string
+        cloudProvider:
+          description: Cloud provider in which the ClickHouse Observability service is located. One of 'aws', 'gcp', 'azure'. New providers may be added, so clients must accept unknown values.
+          type: string
+          example: aws
+        metrics:
+          type: array
+          description: Usage and cost for each signal that has usage. The costs add up to `totalCHC`.
+          items:
+            $ref: '#/components/schemas/ObservabilityUsageCostMetric'
+        totalCHC:
+          description: Total cost of usage in ClickHouse Credits (CHCs) for this service.
+          type: number
+        locked:
+          description: When true, the record is immutable. Unlocked records are subject to change until locked.
+          type: boolean
+      type: object
+    InferenceUsageCostRecord:
+      properties:
+        date:
+          description: Date of the usage. ISO-8601 date, based on the UTC timezone.
+          type: string
+          format: date
+          example: '2026-10-01'
+        provider:
+          description: Provider of the model.
+          type: string
+          example: anthropic
+        model:
+          description: ID of the model. This is the raw model ID; `modelName` has the display name.
+          type: string
+          example: claude-opus-4-8
+        modelName:
+          description: Display name of the model, as the usage page and the usage statement CSV show it.
+          type: string
+          example: Claude Opus 4.8
+        metrics:
+          type: array
+          description: Usage and cost for each metric that has usage. The costs add up to `totalCHC`.
+          items:
+            $ref: '#/components/schemas/InferenceUsageCostMetric'
+        totalCHC:
+          description: Total cost of usage in ClickHouse Credits (CHCs) for this model on this date.
           type: number
         locked:
           description: When true, the record is immutable. Unlocked records are subject to change until locked.
@@ -1653,10 +4210,246 @@ components:
           description: Date the balance became active. ISO-8601, based on the UTC timezone.
           type: string
           format: date-time
+          example: '2026-03-01T00:00:00Z'
         expirationDate:
           description: Date the balance expires. ISO-8601, based on the UTC timezone.
           type: string
           format: date-time
+          example: '2027-03-01T00:00:00Z'
+      type: object
+    CreditBalance:
+      properties:
+        id:
+          description: Unique ID of the balance.
+          type: string
+          format: uuid
+        type:
+          description: Type of the balance.
+          type: string
+          enum:
+            - prepaid
+            - trial
+        remainingCredits:
+          description: Remaining credits available on this balance, in ClickHouse Credits (CHCs).
+          type: number
+        totalAmount:
+          description: Total credits granted on this balance, in ClickHouse Credits (CHCs).
+          type: number
+        amountSpent:
+          description: Credits spent from this balance, in ClickHouse Credits (CHCs).
+          type: number
+        startDate:
+          description: Date the balance became active. ISO-8601, based on the UTC timezone.
+          type: string
+          format: date-time
+          example: '2026-03-01T00:00:00Z'
+        expirationDate:
+          description: Date the balance expires. ISO-8601, based on the UTC timezone.
+          type: string
+          format: date-time
+          example: '2027-03-01T00:00:00Z'
+      type: object
+    ByocInfrastructureTags:
+      type: object
+      additionalProperties:
+        type: string
+      maxProperties: 50
+    ByocRestrictedFacts:
+      properties:
+        clusterName:
+          description: Name of the EKS cluster the connector runs in
+          type: string
+        platformNodeGroup:
+          description: 'Node group the platform components run on. Omitted: `system`'
+          type: string
+        availabilityZones:
+          type: array
+          description: 'At least three distinct availability zones of the region. Omitted: the zones of the cluster''s private subnets, which the connector reads when installed'
+          items:
+            type: string
+        namespacePrefix:
+          description: 'Prefix of the namespace each service runs in. Must match the executor configuration. Omitted: `ns-`'
+          type: string
+        executorRoleArn:
+          description: 'Direct image mode only (required there): IAM role of the connector executor, in `accountId`'
+          type: string
+        nodeRoleArns:
+          type: array
+          description: 'Direct image mode only (required there): IAM roles of the cluster nodes, in `accountId`'
+          items:
+            type: string
+        imageMode:
+          description: 'How the connector pulls platform images: `direct` from the ClickHouse registry, or `bundle` from `imageRegistry`'
+          type: string
+          example: bundle
+        imageRegistry:
+          description: 'Bundle image mode only (required there): OCI repository root holding the platform images'
+          type: string
+        dataBucket:
+          description: S3 bucket services store data in
+          type: string
+        backupBucket:
+          description: S3 bucket services store backups in
+          type: string
+        storageRoleArn:
+          description: IAM role services assume to reach the buckets, in `accountId`
+          type: string
+        scraperEndpoint:
+          description: Remote-write URL of the connector scraper. Required unless `enableMonitoring` is false
+          type: string
+          example: http://clicklink-connector-scraper.clicklink.svc.cluster.local:9093/api/v1/write
+        enableMonitoring:
+          description: Install the monitoring components. Default true
+          type: boolean
+        enableAutoscaler:
+          description: Install the ClickHouse autoscaler. Default false
+          type: boolean
+      required:
+        - clusterName
+        - imageMode
+        - dataBucket
+        - backupBucket
+        - storageRoleArn
+      type: object
+    ByocInfrastructureValidationCheck:
+      properties:
+        name:
+          description: Human readable name of the check
+          type: string
+          example: Create EKS cluster
+        action:
+          description: Cloud permission or action the check simulated. For restricted access, a stable check identifier such as restricted:image-mode
+          type: string
+          example: eks:CreateCluster
+        allowed:
+          description: Whether the account allowed the simulated action, or the check passed
+          type: boolean
+        reason:
+          description: Detail for a denied or failed check, e.g. an IAM decision reason or what to fix in the restricted-access facts
+          type: string
+          example: implicitDeny
+        group:
+          description: Free-form grouping of related checks, e.g. base, vpc-write or restricted. Groupings may change as validations evolve
+          type: string
+      type: object
+    ByocReportedRestrictedFacts:
+      properties:
+        clusterName:
+          description: Name of the EKS cluster the connector runs in
+          type: string
+        platformNodeGroup:
+          description: Node group the platform components run on
+          type: string
+        availabilityZones:
+          type: array
+          description: 'Availability zones as registered, in registration order. Absent when none were registered: the connector uses the zones of the cluster''s private subnets'
+          items:
+            type: string
+        namespacePrefix:
+          description: Prefix of the namespace each service runs in
+          type: string
+        executorRoleArn:
+          description: 'Direct image mode only: IAM role of the connector executor'
+          type: string
+        nodeRoleArns:
+          type: array
+          description: 'Direct image mode only: IAM roles of the cluster nodes, in registration order'
+          items:
+            type: string
+        imageMode:
+          description: 'How the connector pulls platform images: `direct` or `bundle`'
+          type: string
+        imageRegistry:
+          description: 'Bundle image mode only: OCI repository root holding the platform images'
+          type: string
+        dataBucket:
+          description: 'S3 bucket services store data in. Optional only for data plane rows without storage: this API always registers it'
+          type: string
+        backupBucket:
+          description: 'S3 bucket services store backups in. Optional only for data plane rows without storage: this API always registers it'
+          type: string
+        storageRoleArn:
+          description: 'IAM role services assume to reach the buckets. Optional only for data plane rows without storage: this API always registers it'
+          type: string
+        scraperEndpoint:
+          description: Remote-write URL of the connector scraper. Absent when none was registered, which `enableMonitoring` false allows
+          type: string
+        enableMonitoring:
+          description: Whether the monitoring components are installed
+          type: boolean
+        enableAutoscaler:
+          description: Whether the ClickHouse autoscaler is installed
+          type: boolean
+      required:
+        - clusterName
+        - platformNodeGroup
+        - namespacePrefix
+        - imageMode
+        - enableMonitoring
+        - enableAutoscaler
+      type: object
+    ByocConnector:
+      properties:
+        lastHeartbeatAt:
+          description: Last heartbeat of the connector. ISO-8601. Absent until the connector first reports
+          type: string
+          format: date-time
+          example: '2026-03-26T21:04:52Z'
+        components:
+          type: array
+          description: Components the connector reports on
+          items:
+            $ref: '#/components/schemas/ByocConnectorComponent'
+        platformState:
+          description: State of the platform layer the connector installs
+          type: string
+        platformDetail:
+          description: What you need to do when the platform layer waits on you
+          type: string
+      type: object
+    ByocInfrastructureProgressStage:
+      properties:
+        name:
+          description: Name of the provisioning stage or resource
+          type: string
+          example: vpc
+        status:
+          description: Status of this stage
+          type: string
+          enum:
+            - not_started
+            - pending
+            - waiting
+            - in_progress
+            - ready
+            - failed
+          example: ready
+        updatedAt:
+          description: Timestamp the stage status last changed. ISO-8601
+          type: string
+          format: date-time
+          example: '2026-03-26T21:04:52Z'
+        message:
+          description: Human readable detail for the current status, e.g. an error message
+          type: string
+        subStages:
+          type: array
+          description: Nested stages; leaf entries are individual cloud resources
+          items:
+            $ref: '#/components/schemas/ByocInfrastructureProgressStage'
+      type: object
+    WhoamiOrganization:
+      properties:
+        organizationId:
+          description: ID of the organization the user belongs to.
+          type: string
+          format: uuid
+        organizationName:
+          description: Name of the organization.
+          type: string
+      required:
+        - organizationId
+        - organizationName
       type: object
     OrganizationPatchPrivateEndpoint:
       properties:
@@ -1708,7 +4501,7 @@ components:
           description: Cost of storage in ClickHouse Credits (CHCs). Applies to dataWarehouse entities.
           type: number
         backupCHC:
-          description: Cost of backup in ClickHouse Credits (CHCs). Applies to dataWarehouse entities.
+          description: Cost of backup in ClickHouse Credits (CHCs). Applies to dataWarehouse entities and Postgres service entities.
           type: number
         computeCHC:
           description: Cost of compute in ClickHouse Credits (CHCs). Applies to service and clickpipe entities.
@@ -1735,6 +4528,60 @@ components:
           description: Cost of tier4 inter-region data transfer in ClickHouse Credits (CHCs). Applies to service entities.
           type: number
       type: object
+    ObservabilityUsageCostMetric:
+      properties:
+        metric:
+          description: 'Signal the usage is for: `logs`, `traces`, `metrics` or `sessionReplays`. New values can appear.'
+          type: string
+          example: logs
+        unit:
+          description: 'Unit the `usage` is measured in: `GB` for logs, traces and session replays; `datapointMillions` for metrics. New values can appear.'
+          type: string
+          example: GB
+        usage:
+          description: Amount of usage, measured in `unit`. For example, 1.5 with unit `GB` means 1.5 GB ingested.
+          type: number
+        unitPriceCHC:
+          description: 'Average price per unit in ClickHouse Credits (CHCs): `totalCHC` divided by `usage`. It is an average because the price can change within a day. Zero when there was no usage.'
+          type: number
+        totalCHC:
+          description: Cost of this signal in ClickHouse Credits (CHCs).
+          type: number
+      type: object
+    InferenceUsageCostMetric:
+      properties:
+        metric:
+          description: 'Name of the metric: `input`, `output`, `cache_read`, `cache_write_5m`, `cache_write_30m` or `cache_write_1h`. New values can appear.'
+          type: string
+          example: cache_write_5m
+        tokensMillions:
+          description: Number of tokens used, in millions. For example, 1.5 means 1,500,000 tokens.
+          type: number
+        pricePerMillionTokensCHC:
+          description: 'Average price per million tokens in ClickHouse Credits (CHCs): `totalCHC` divided by `tokensMillions`. It is an average because one model can have more than one price. Zero when no tokens were used.'
+          type: number
+        totalCHC:
+          description: Cost of the tokens used in ClickHouse Credits (CHCs).
+          type: number
+      type: object
+    ByocConnectorComponent:
+      properties:
+        name:
+          description: Connector component, e.g. scraper, executor or troubleshooter
+          type: string
+          example: scraper
+        state:
+          description: State the component last reported
+          type: string
+        version:
+          description: Version the component last reported
+          type: string
+        lastHeartbeatAt:
+          description: Last heartbeat of the component. ISO-8601
+          type: string
+          format: date-time
+          example: '2026-03-26T21:04:52Z'
+      type: object
     OrganizationPrometheusDiscoveryGetResponse:
       type: object
       properties:
@@ -1743,6 +4590,27 @@ components:
           items:
             $ref: '#/components/schemas/PrometheusDiscoveryTargetGroup'
   x-stackQL-resources:
+    whoami:
+      id: clickhouse.organizations.whoami
+      name: whoami
+      title: Whoami
+      methods:
+        get:
+          operation:
+            $ref: '#/paths/~1v1~1whoami/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/whoami/methods/get'
+        insert: []
+        update: []
+        delete: []
+        replace: []
     organizations:
       id: clickhouse.organizations.organizations
       name: organizations
@@ -1846,6 +4714,124 @@ components:
         update: []
         delete: []
         replace: []
+    service_profiles:
+      id: clickhouse.organizations.service_profiles
+      name: service_profiles
+      title: Service Profiles
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1serviceProfiles/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/service_profiles/methods/list'
+        insert: []
+        update: []
+        delete: []
+        replace: []
+    previews:
+      id: clickhouse.organizations.previews
+      name: previews
+      title: Previews
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1previews/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result
+          request:
+            nativeCasing: camel
+        update:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1previews~1{previewId}/patch'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/previews/methods/list'
+        insert: []
+        update:
+          - $ref: '#/components/x-stackQL-resources/previews/methods/update'
+        delete: []
+        replace: []
+    regions:
+      id: clickhouse.organizations.regions
+      name: regions
+      title: Regions
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1regions/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/regions/methods/list'
+        insert: []
+        update: []
+        delete: []
+        replace: []
+    warehouses:
+      id: clickhouse.organizations.warehouses
+      name: warehouses
+      title: Warehouses
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1warehouses/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result
+          request:
+            nativeCasing: camel
+        get:
+          operation:
+            $ref: '#/paths/~1warehouses~1{warehouseId}/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result
+          request:
+            nativeCasing: camel
+        update:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1warehouses~1{warehouseId}/patch'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/warehouses/methods/get'
+          - $ref: '#/components/x-stackQL-resources/warehouses/methods/list'
+        insert: []
+        update:
+          - $ref: '#/components/x-stackQL-resources/warehouses/methods/update'
+        delete: []
+        replace: []
     activities:
       id: clickhouse.organizations.activities
       name: activities
@@ -1877,6 +4863,48 @@ components:
         update: []
         delete: []
         replace: []
+    notifications:
+      id: clickhouse.organizations.notifications
+      name: notifications
+      title: Notifications
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1notifications/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/notifications/methods/list'
+        insert: []
+        update: []
+        delete: []
+        replace: []
+    notification_types:
+      id: clickhouse.organizations.notification_types
+      name: notification_types
+      title: Notification Types
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1notificationTypes/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/notification_types/methods/list'
+        insert: []
+        update: []
+        delete: []
+        replace: []
     usage_costs:
       id: clickhouse.organizations.usage_costs
       name: usage_costs
@@ -1898,6 +4926,48 @@ components:
         update: []
         delete: []
         replace: []
+    observability_usage_costs:
+      id: clickhouse.organizations.observability_usage_costs
+      name: observability_usage_costs
+      title: Observability Usage Costs
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1observabilityUsageCost/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result.costs
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/observability_usage_costs/methods/list'
+        insert: []
+        update: []
+        delete: []
+        replace: []
+    inference_usage_costs:
+      id: clickhouse.organizations.inference_usage_costs
+      name: inference_usage_costs
+      title: Inference Usage Costs
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1inferenceUsageCost/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result.costs
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/inference_usage_costs/methods/list'
+        insert: []
+        update: []
+        delete: []
+        replace: []
     active_balances:
       id: clickhouse.organizations.active_balances
       name: active_balances
@@ -1915,6 +4985,27 @@ components:
       sqlVerbs:
         select:
           - $ref: '#/components/x-stackQL-resources/active_balances/methods/list'
+        insert: []
+        update: []
+        delete: []
+        replace: []
+    credit_balances:
+      id: clickhouse.organizations.credit_balances
+      name: credit_balances
+      title: Credit Balances
+      methods:
+        list:
+          operation:
+            $ref: '#/paths/~1creditBalances/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result.balances
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/credit_balances/methods/list'
         insert: []
         update: []
         delete: []
@@ -1956,6 +5047,26 @@ components:
             openAPIDocKey: '200'
           request:
             nativeCasing: camel
+        validate:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1byocInfrastructure~1validate/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+        get:
+          operation:
+            $ref: '#/paths/~1byocInfrastructure~1{byocInfrastructureId}/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result
+          request:
+            nativeCasing: camel
         delete:
           operation:
             $ref: '#/paths/~1byocInfrastructure~1{byocInfrastructureId}/delete'
@@ -1976,7 +5087,8 @@ components:
           request:
             nativeCasing: camel
       sqlVerbs:
-        select: []
+        select:
+          - $ref: '#/components/x-stackQL-resources/byoc_infrastructures/methods/get'
         insert:
           - $ref: '#/components/x-stackQL-resources/byoc_infrastructures/methods/create'
         update:
@@ -1984,9 +5096,136 @@ components:
         delete:
           - $ref: '#/components/x-stackQL-resources/byoc_infrastructures/methods/delete'
         replace: []
+    byoc_enrollment_tokens:
+      id: clickhouse.organizations.byoc_enrollment_tokens
+      name: byoc_enrollment_tokens
+      title: Byoc Enrollment Tokens
+      methods:
+        create:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1byocInfrastructure~1{byocInfrastructureId}~1enrollmentToken/post'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select: []
+        insert:
+          - $ref: '#/components/x-stackQL-resources/byoc_enrollment_tokens/methods/create'
+        update: []
+        delete: []
+        replace: []
+    byoc_progress:
+      id: clickhouse.organizations.byoc_progress
+      name: byoc_progress
+      title: Byoc Progress
+      methods:
+        get:
+          operation:
+            $ref: '#/paths/~1byocInfrastructure~1{byocInfrastructureId}~1progress/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/byoc_progress/methods/get'
+        insert: []
+        update: []
+        delete: []
+        replace: []
+    byoc_tags:
+      id: clickhouse.organizations.byoc_tags
+      name: byoc_tags
+      title: Byoc Tags
+      methods:
+        get:
+          operation:
+            $ref: '#/paths/~1byocInfrastructure~1{byocInfrastructureId}~1tags/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/byoc_tags/methods/get'
+        insert: []
+        update: []
+        delete: []
+        replace: []
+    byoc_private_endpoint_configs:
+      id: clickhouse.organizations.byoc_private_endpoint_configs
+      name: byoc_private_endpoint_configs
+      title: Byoc Private Endpoint Configs
+      methods:
+        get:
+          operation:
+            $ref: '#/paths/~1byocInfrastructure~1{byocInfrastructureId}~1privateEndpointConfig/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/byoc_private_endpoint_configs/methods/get'
+        insert: []
+        update: []
+        delete: []
+        replace: []
+    byoc_customer_authorized_access:
+      id: clickhouse.organizations.byoc_customer_authorized_access
+      name: byoc_customer_authorized_access
+      title: Byoc Customer Authorized Access
+      methods:
+        get:
+          operation:
+            $ref: '#/paths/~1byocInfrastructure~1{byocInfrastructureId}~1customerAuthorizedAccess/get'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+            objectKey: $.result
+          request:
+            nativeCasing: camel
+        update:
+          config:
+            requestBodyTranslate:
+              algorithm: naive
+          operation:
+            $ref: '#/paths/~1byocInfrastructure~1{byocInfrastructureId}~1customerAuthorizedAccess/patch'
+          response:
+            mediaType: application/json
+            openAPIDocKey: '200'
+          request:
+            nativeCasing: camel
+      sqlVerbs:
+        select:
+          - $ref: '#/components/x-stackQL-resources/byoc_customer_authorized_access/methods/get'
+        insert: []
+        update:
+          - $ref: '#/components/x-stackQL-resources/byoc_customer_authorized_access/methods/update'
+        delete: []
+        replace: []
 servers:
   - url: https://api.clickhouse.cloud/v1/organizations/{organization_id}
     variables:
       organization_id:
         description: ClickHouse Cloud organization ID. Resolved from the CLICKHOUSE_ORG_ID environment variable when it is set (x-stackQL-envVar); otherwise it must be supplied on every query as WHERE organization_id = <uuid>. A WHERE value always takes precedence over the environment.
         x-stackQL-envVar: CLICKHOUSE_ORG_ID
+x-stackQL-config:
+  pagination:
+    requestToken:
+      key: cursor
+      location: query
+    responseToken:
+      key: $.nextCursor
+      location: body
